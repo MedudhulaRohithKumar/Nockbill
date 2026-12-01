@@ -507,49 +507,49 @@ export const MarketingPage: React.FC = () => {
   }, [filteredFarmers, rosterSearch]);
 
   return (
-    <div className="p-3 sm:p-6 max-w-7xl mx-auto space-y-6 bg-slate-50 min-h-screen">
+    <div className="p-2.5 sm:p-6 max-w-7xl w-full overflow-x-hidden mx-auto space-y-4 sm:space-y-6 bg-slate-50 min-h-screen">
       
       {/* Top Breadcrumb & Status Badges Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1 sm:gap-2 text-[10px] sm:text-xs font-semibold text-slate-500 mb-1">
             <span>NockBill ERP</span>
-            <ChevronRight className="w-3.5 h-3.5" />
+            <ChevronRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             <span>Marketing &amp; Agronomy</span>
-            <ChevronRight className="w-3.5 h-3.5" />
+            <ChevronRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             <span className="text-emerald-800 font-bold">WhatsApp Broadcast &amp; Campaigns</span>
-            <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ml-1">
+            <span className="bg-emerald-100 text-emerald-800 text-[9px] sm:text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
               {season} Cycle Active
             </span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+          <h1 className="text-base sm:text-2xl font-black text-slate-900 tracking-tight break-words">
             WhatsApp Broadcast &amp; Crop Campaigns
           </h1>
-          <p className="text-xs text-slate-600 mt-0.5">
+          <p className="text-[11px] sm:text-xs text-slate-600 mt-0.5 leading-snug">
             Personalized English advisories, disease outbreak alerts, and automated Khata credit recovery over WhatsApp.
           </p>
         </div>
 
         {/* Status Chips */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 px-3 py-1.5 rounded-full shadow-xs">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full shadow-xs">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider">
-              WhatsApp Business API: Connected
+            <span className="text-[10px] sm:text-[11px] font-bold text-emerald-800 uppercase tracking-wider">
+              WhatsApp API: Connected
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-1.5 rounded-full shadow-xs">
-            <Zap className="w-3.5 h-3.5 text-sky-600" />
-            <span className="text-[11px] font-medium text-slate-700">
-              Audience Opt-In: <strong className="text-emerald-800 font-bold">{totalFarmersCount}</strong>
+          <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full shadow-xs">
+            <Zap className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-sky-600" />
+            <span className="text-[10px] sm:text-[11px] font-medium text-slate-700">
+              Opt-In: <strong className="text-emerald-800 font-bold">{totalFarmersCount}</strong>
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 bg-sky-50 border border-sky-200 text-sky-800 px-3 py-1.5 rounded-full">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span className="text-[11px] font-bold uppercase tracking-wider">
-              Agri-Stack Gateway Synced
+          <div className="flex items-center gap-1.5 bg-sky-50 border border-sky-200 text-sky-800 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full">
+            <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+            <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
+              Agri-Stack Synced
             </span>
           </div>
         </div>
@@ -593,13 +593,13 @@ export const MarketingPage: React.FC = () => {
       )}
 
       {/* Section 1: KPI Ribbon (Strictly from Live Data) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         
         {/* Stat 1: Total Farmer Reach */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between transition-colors">
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Total Farmer Reach</span>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl p-3 sm:p-4 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between transition-colors min-w-0">
+          <div className="flex items-center justify-between mb-1.5 sm:mb-2 gap-1">
+            <div className="flex items-center gap-1 min-w-0">
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">Total Reach</span>
               <MetricInfoTooltip
                 title="Total Farmer Reach"
                 description="Total registered growers with verified 10-digit mobile numbers in your store contact ledger."
@@ -611,16 +611,16 @@ export const MarketingPage: React.FC = () => {
               <Users className="w-4 h-4" />
             </div>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">
+          <div className="flex items-baseline gap-1.5 flex-wrap">
+            <span className="text-base sm:text-2xl font-black text-slate-900 dark:text-white font-mono">
               {totalFarmersCount.toLocaleString('en-IN')}
             </span>
-            <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-              Verified Mobiles
+            <span className="text-[10px] sm:text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+              Mobiles
             </span>
           </div>
-          <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-            <span className="text-slate-500 dark:text-slate-400">Active Opt-In</span>
+          <div className="mt-2 sm:mt-3 pt-1.5 sm:pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] sm:text-xs">
+            <span className="text-slate-500 dark:text-slate-400">Opt-In</span>
             <span className="font-bold text-emerald-700 dark:text-emerald-400 font-mono">
               {totalFarmersCount > 0 ? '100%' : '0%'}
             </span>
@@ -628,10 +628,10 @@ export const MarketingPage: React.FC = () => {
         </div>
 
         {/* Stat 2: Deliverability & Read Rate */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between transition-colors">
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Deliverability &amp; Read Rate</span>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl p-3 sm:p-4 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between transition-colors min-w-0">
+          <div className="flex items-center justify-between mb-1.5 sm:mb-2 gap-1">
+            <div className="flex items-center gap-1 min-w-0">
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">Deliverability</span>
               <MetricInfoTooltip
                 title="WhatsApp Deliverability"
                 description="Percentage of broadcast messages successfully delivered and read on grower smartphones."
@@ -639,18 +639,18 @@ export const MarketingPage: React.FC = () => {
                 tip="Personalized name tags ({{farmer_name}}) ensure 90%+ read rates without spam flags."
               />
             </div>
-            <div className="w-8 h-8 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-400 flex items-center justify-center">
-              <CheckCheck className="w-4 h-4" />
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-400 flex items-center justify-center shrink-0">
+              <CheckCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">
+          <div className="flex items-baseline gap-1.5 flex-wrap">
+            <span className="text-base sm:text-2xl font-black text-slate-900 dark:text-white font-mono">
               {savedCampaigns.length > 0 ? '100.0%' : '0.0%'}
             </span>
-            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Delivered</span>
+            <span className="text-[10px] sm:text-[11px] font-medium text-slate-500 dark:text-slate-400">Delivered</span>
           </div>
-          <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-            <span className="text-slate-500 dark:text-slate-400">Read Rate (&lt;2 hrs)</span>
+          <div className="mt-2 sm:mt-3 pt-1.5 sm:pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] sm:text-xs">
+            <span className="text-slate-500 dark:text-slate-400">Read (&lt;2h)</span>
             <span className="font-bold text-emerald-700 dark:text-emerald-400 font-mono">
               {savedCampaigns.length > 0 ? '100.0%' : '0.0%'}
             </span>
@@ -658,10 +658,10 @@ export const MarketingPage: React.FC = () => {
         </div>
 
         {/* Stat 3: Khata Recovery via Reminders */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between transition-colors">
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Credit Exposure / Balance</span>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl p-3 sm:p-4 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between transition-colors min-w-0">
+          <div className="flex items-center justify-between mb-1.5 sm:mb-2 gap-1">
+            <div className="flex items-center gap-1 min-w-0">
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">Credit Balance</span>
               <MetricInfoTooltip
                 title="Khata Credit Exposure"
                 description="Total unsettled receivables eligible for 1-click WhatsApp payment reminders with UPI QR codes."
@@ -669,27 +669,27 @@ export const MarketingPage: React.FC = () => {
                 tip="Recover dues before harvest ends by sending automated UPI payment links."
               />
             </div>
-            <div className="w-8 h-8 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 flex items-center justify-center">
-              <Wallet className="w-4 h-4" />
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <Wallet className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black text-amber-700 dark:text-amber-400 font-mono">
+          <div className="flex items-baseline gap-1.5 flex-wrap">
+            <span className="text-base sm:text-2xl font-black text-amber-700 dark:text-amber-400 font-mono truncate">
               ₹{formatCurrency(totalOutstandingKhata)}
             </span>
-            <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">Total Dues</span>
+            <span className="text-[10px] sm:text-[11px] font-semibold text-amber-700 dark:text-amber-400">Dues</span>
           </div>
-          <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-            <span className="text-slate-500 dark:text-slate-400">Farmers with Balance</span>
+          <div className="mt-2 sm:mt-3 pt-1.5 sm:pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] sm:text-xs">
+            <span className="text-slate-500 dark:text-slate-400">Due</span>
             <span className="font-bold text-amber-700 dark:text-amber-400 font-mono">{totalKhataDueFarmers} Farmers</span>
           </div>
         </div>
 
         {/* Stat 4: Seasonal Broadcasts */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between transition-colors">
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Seasonal Broadcasts</span>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl p-3 sm:p-4 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between transition-colors min-w-0">
+          <div className="flex items-center justify-between mb-1.5 sm:mb-2 gap-1">
+            <div className="flex items-center gap-1 min-w-0">
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">Broadcasts</span>
               <MetricInfoTooltip
                 title="Dispatched Broadcasts"
                 description="Total WhatsApp campaign dispatches executed for disease advisories, subsidy notices, and promotions."
@@ -697,20 +697,20 @@ export const MarketingPage: React.FC = () => {
                 tip="Complies with Meta Business Tier-2 sending volume policies."
               />
             </div>
-            <div className="w-8 h-8 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-400 flex items-center justify-center">
-              <Zap className="w-4 h-4" />
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-400 flex items-center justify-center shrink-0">
+              <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">
+          <div className="flex items-baseline gap-1.5 flex-wrap">
+            <span className="text-base sm:text-2xl font-black text-slate-900 dark:text-white font-mono">
               {savedCampaigns.length}
             </span>
-            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">{season} Cycle</span>
+            <span className="text-[10px] sm:text-[11px] font-medium text-slate-500 dark:text-slate-400">{season}</span>
           </div>
-          <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-            <span className="text-slate-500 dark:text-slate-400">Meta Tier 2 Rep</span>
-            <span className="text-[10px] font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full">
-              0 Spam Reports
+          <div className="mt-2 sm:mt-3 pt-1.5 sm:pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] sm:text-xs">
+            <span className="text-slate-500 dark:text-slate-400">Status</span>
+            <span className="text-[9px] sm:text-[10px] font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/60 px-1.5 sm:px-2 py-0.5 rounded-full">
+              0 Spam
             </span>
           </div>
         </div>
@@ -718,10 +718,10 @@ export const MarketingPage: React.FC = () => {
       </div>
 
       {/* Section 2: Two-Column Interactive Campaign Builder & Dispatch Console */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
         
         {/* LEFT COLUMN: Campaign Setup & Dynamic Template Composer (7 Cols) */}
-        <div className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col gap-4 transition-colors">
+        <div className="lg:col-span-7 min-w-0 bg-white dark:bg-slate-900 rounded-2xl p-3.5 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col gap-3.5 sm:gap-4 transition-colors">
           
           {/* 1. Campaign Season Context */}
           <div>
@@ -971,24 +971,24 @@ export const MarketingPage: React.FC = () => {
         </div>
 
         {/* RIGHT COLUMN: Authentic Smartphone Preview & Granular Audience (5 Cols) */}
-        <div className="lg:col-span-5 flex flex-col gap-5">
+        <div className="lg:col-span-5 min-w-0 flex flex-col gap-4 sm:gap-5">
           
           {/* Authentic WhatsApp Smartphone Frame */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm transition-colors">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-                <span className="text-xs font-bold text-slate-800">Live WhatsApp Chat Simulator</span>
+          <div className="bg-white dark:bg-slate-900 rounded-2xl p-3 sm:p-4 border border-slate-200 dark:border-slate-800 shadow-sm transition-colors">
+            <div className="flex items-center justify-between mb-2.5 sm:mb-3 gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0"></span>
+                <span className="text-[11px] sm:text-xs font-bold text-slate-800 truncate">Live WhatsApp Chat Simulator</span>
               </div>
-              <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full uppercase">
-                Device Synced
+              <span className="text-[9px] sm:text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full uppercase shrink-0">
+                Synced
               </span>
             </div>
 
             {/* Phone Shell Container */}
-            <div className="w-full max-w-[340px] mx-auto bg-slate-900 rounded-[2.5rem] p-3 shadow-xl">
+            <div className="w-full max-w-full sm:max-w-[340px] mx-auto bg-slate-900 rounded-2xl sm:rounded-[2.5rem] p-2 sm:p-3 shadow-xl">
               {/* Screen Glass */}
-              <div className="w-full bg-[#efeae2] rounded-[2rem] overflow-hidden flex flex-col min-h-[460px]">
+              <div className="w-full bg-[#efeae2] rounded-xl sm:rounded-[2rem] overflow-hidden flex flex-col min-h-[340px] sm:min-h-[460px]">
                 
                 {/* WhatsApp Chat Header */}
                 <div className="bg-[#075e54] text-white px-3 py-2.5 flex items-center justify-between shadow-xs">
@@ -1046,7 +1046,7 @@ export const MarketingPage: React.FC = () => {
                     </div>
 
                     {/* Text Body */}
-                    <div className="text-[11px] text-slate-800 whitespace-pre-wrap leading-relaxed font-sans">
+                    <div className="text-[10px] sm:text-[11px] text-slate-800 whitespace-pre-wrap leading-relaxed font-sans break-words">
                       {compiledPreviewText}
                     </div>
 
@@ -1106,7 +1106,7 @@ export const MarketingPage: React.FC = () => {
                 id="segment-village-select"
                 value={selectedVillage}
                 onChange={(e) => setSelectedVillage(e.target.value)}
-                className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full min-w-0 truncate text-[11px] sm:text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
               >
                 <option value="">All Villages &amp; Localities</option>
                 {villages.map(v => (
@@ -1230,59 +1230,59 @@ export const MarketingPage: React.FC = () => {
       </div>
 
       {/* STICKY DISPATCH ACTION BAR */}
-      <div className="sticky bottom-4 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl p-4 shadow-xl border border-slate-200 dark:border-slate-800 flex flex-col md:flex-row items-center justify-between gap-4 text-slate-900 dark:text-white transition-colors">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
-            <Send className="w-5 h-5" />
+      <div className="sticky bottom-16 md:bottom-4 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl p-3 sm:p-4 shadow-xl border border-slate-200 dark:border-slate-800 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5 sm:gap-4 text-slate-900 dark:text-white transition-colors">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
+            <Send className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
-          <div className="flex flex-col">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-bold text-slate-900">
-                Ready to Dispatch: {filteredFarmers.length} Verified Farmers
+          <div className="flex flex-col min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-xs sm:text-sm font-bold text-slate-900">
+                Ready: {filteredFarmers.length} Farmers
               </span>
-              <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full uppercase">
-                Meta Tier-2 Ready
+              <span className="text-[9px] sm:text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full uppercase">
+                Meta Tier-2
               </span>
             </div>
-            <span className="text-xs text-slate-500">
-              Template: {selectedTemplateId} with {activeMedia.label}
+            <span className="text-[10px] sm:text-xs text-slate-500 truncate">
+              {selectedTemplateId} • {activeMedia.label}
             </span>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto justify-end">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full md:w-auto justify-end">
           <button
             type="button"
             onClick={handleSendTestMessage}
-            className="h-10 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 transition-colors"
+            className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
           >
-            <Phone className="w-3.5 h-3.5 text-emerald-700" />
-            Send Test (+91 {settings.phone ? settings.phone.slice(-10) : 'Owner'})
+            <Phone className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-700 shrink-0" />
+            <span className="truncate">Send Test</span>
           </button>
 
           <button
             type="button"
             onClick={handleScheduleCampaign}
-            className="h-10 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 transition-colors"
+            className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
           >
-            <Clock className="w-3.5 h-3.5 text-sky-700" />
-            Schedule (06:30 AM)
+            <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-sky-700 shrink-0" />
+            <span className="truncate">Schedule</span>
           </button>
 
           <button
             type="button"
             disabled={isSavingCampaign || filteredFarmers.length === 0}
             onClick={handleLaunchBroadcast}
-            className="h-10 px-5 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 shadow-sm transition-all"
+            className="col-span-2 sm:col-span-1 h-9 sm:h-10 px-4 sm:px-5 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:opacity-50 text-white text-[11px] sm:text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-all"
           >
-            <Zap className="w-4 h-4 text-emerald-300" />
-            {isSavingCampaign ? 'Preparing Broadcast...' : `Launch WhatsApp Broadcast Now (${filteredFarmers.length})`}
+            <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-300 shrink-0" />
+            {isSavingCampaign ? 'Preparing...' : `Launch Broadcast (${filteredFarmers.length})`}
           </button>
         </div>
       </div>
 
       {/* Section 3: Recent Broadcasts & Campaign Ledger Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col gap-4 transition-colors">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-3.5 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col gap-3 sm:gap-4 transition-colors">
         
         {/* Table Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

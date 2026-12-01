@@ -193,6 +193,7 @@ export const authApi = {
     email?: string;
     phone?: string;
     role: 'OWNER' | 'STAFF';
+    module_permissions?: Record<string, boolean>;
   }): Promise<IamUser> => {
     const res = await api.post<IamUser>('/auth/users', payload);
     return res.data;
@@ -207,6 +208,7 @@ export const authApi = {
       phone?: string;
       role?: 'OWNER' | 'STAFF';
       is_active?: boolean;
+      module_permissions?: Record<string, boolean>;
     },
   ): Promise<IamUser> => {
     const res = await api.put<IamUser>(`/auth/users/${userId}`, payload);

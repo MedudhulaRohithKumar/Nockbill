@@ -14,7 +14,7 @@ from app.models.models import (
     AuditLog, AuditAction, User, ShopSettings
 )
 from app.reports.invoice_pdf import generate_purchase_pdf
-from app.utils.auth import get_current_user, get_user_shop_id, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, require_permission
 from app.utils.errors import internal_server_error
 from app.utils.helpers import (
     sanitize_text,
@@ -148,7 +148,7 @@ def create_purchase(
     payload: FlexPurchaseCreate,
     request: Request = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(require_permission("purchases")),
 ):
     try:
         shop_id = get_user_shop_id(current_user)

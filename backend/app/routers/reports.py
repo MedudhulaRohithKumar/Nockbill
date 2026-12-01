@@ -24,10 +24,11 @@ from app.models.models import (
 )
 from app.reports.ledger_pdfs import generate_structured_table_pdf
 from app.schemas.schemas import GstReportRow, GstReportSummary
-from app.utils.auth import get_current_user, get_user_shop_id, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, require_permission
 from app.utils.helpers import sanitize_download_filename
 
 router = APIRouter(prefix="/api/reports", tags=["Reports"])
+_REQUIRE_REPORTS_ACCESS = require_permission("reports")
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 _DEFAULT_CATEGORY_PRODUCTS_LIMIT = 50
@@ -166,7 +167,7 @@ def gst_report(
     skip: int = Query(0, ge=0),
     limit: int = Query(500, ge=1, le=5000),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(_REQUIRE_REPORTS_ACCESS),
 ):
     shop_id = get_user_shop_id(current_user)
     base_query = db.query(GstTransaction).filter(GstTransaction.shop_id == shop_id)
@@ -370,7 +371,7 @@ def profit_loss(
     from_date: Optional[date] = None,
     to_date: Optional[date] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(_REQUIRE_REPORTS_ACCESS),
 ):
     shop_id = get_user_shop_id(current_user)
     sale_filters = [Sale.shop_id == shop_id]
@@ -764,7 +765,7 @@ def get_analytics(
     preset: Optional[str] = Query("this_month", description="today | yesterday | last_7_days | this_month | last_month | all"),
     include_all_products: bool = Query(False, description="Return all products per category instead of top 50"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(_REQUIRE_REPORTS_ACCESS),
 ):
     shop_id = get_user_shop_id(current_user)
     dt_start, dt_end = _resolve_date_window(preset, start_date, end_date)
@@ -1151,7 +1152,7 @@ def export_report_pdf(
     to_date: Optional[date] = None,
     inline: bool = Query(default=False),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(_REQUIRE_REPORTS_ACCESS),
 ):
     """Generate a standalone statutory/financial PDF report (never screen-printing web UI)."""
     shop_id = get_user_shop_id(current_user)

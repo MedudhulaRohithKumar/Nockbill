@@ -26,12 +26,13 @@ from app.models.models import (
     ShopSettings,
     User,
 )
-from app.utils.auth import get_current_user, get_user_shop_id, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, require_permission
 from app.utils.helpers import sanitize_text, validate_phone
 
 router = APIRouter(prefix="/api/campaigns", tags=["Marketing & WhatsApp Broadcast"])
 
 _DEC_ZERO = Decimal("0.00")
+_REQUIRE_WHATSAPP_ACCESS = require_permission("whatsapp_broadcast")
 
 DEFAULT_CAMPAIGN_TEMPLATES = [
     {
@@ -152,7 +153,7 @@ def get_farmer_segments(
     category: Optional[str] = Query(default=None, description="Category filter: Seeds, Pesticide, Fertilizer, All"),
     village: Optional[str] = Query(default=None, description="Filter by village / address"),
     khata_filter: str = Query(default="ALL", description="ALL, ZERO_DUE, WITH_UDHAR"),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(_REQUIRE_WHATSAPP_ACCESS),
     db: Session = Depends(get_db),
 ):
     """
@@ -334,7 +335,7 @@ def get_farmer_segments(
 @router.post("", response_model=CampaignResponse, status_code=status.HTTP_201_CREATED)
 def create_campaign(
     payload: CampaignCreateRequest,
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(_REQUIRE_WHATSAPP_ACCESS),
     db: Session = Depends(get_db),
 ):
     """Create a new broadcast campaign record for tracking."""
@@ -372,7 +373,7 @@ def list_campaigns(
 @router.put("/{campaign_id}/increment", response_model=CampaignResponse)
 def increment_sent_count(
     campaign_id: int,
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(_REQUIRE_WHATSAPP_ACCESS),
     db: Session = Depends(get_db),
 ):
     """Increment sent count as owner dispatches via WhatsApp deck."""

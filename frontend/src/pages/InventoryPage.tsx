@@ -41,6 +41,7 @@ import { filterByAlert, mergeProductsById } from '../utils/inventoryFilters';
 import { CustomSelect } from '../components/common/CustomSelect';
 import { useShop } from '../context/ShopContext';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { BarcodePrintModal } from '../components/inventory/BarcodePrintModal';
 import { ProductFormModal } from '../components/inventory/ProductFormModal';
 import { MetricInfoTooltip } from '../components/common/MetricInfoTooltip';
@@ -118,7 +119,12 @@ function getExpiryBadge(expiryDate?: string | null) {
 
 export const InventoryPage: React.FC = () => {
   const { settings } = useShop();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const canManageInventory = hasPermission('inventory_manage');
+  const canRefillStock = hasPermission('inventory_refill');
+  const canViewPriceLists = hasPermission('price_lists');
+  const isReadOnlyInventory = !canManageInventory && !canRefillStock;
+  const { showToast } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -330,6 +336,19 @@ export const InventoryPage: React.FC = () => {
       nearExpiryValue: expiringVal,
     };
   }, [catalog, pageItems, categoryCounts]);
+
+  const resolvedCategoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { ...categoryCounts };
+    const sourceList = catalog.length > 0 ? catalog : pageItems;
+    if (sourceList.length > 0 && (!counts.ALL || counts.ALL === 0)) {
+      counts.ALL = sourceList.length;
+      for (const p of sourceList) {
+        const cat = normalizeCategory(p.category);
+        counts[cat] = (counts[cat] || 0) + 1;
+      }
+    }
+    return counts;
+  }, [categoryCounts, catalog, pageItems]);
 
   // Load the visible table page
   const loadPage = useCallback(async () => {
@@ -647,26 +666,26 @@ export const InventoryPage: React.FC = () => {
     e.preventDefault();
     if (!editingProduct) return;
     if (duplicateAlert?.exists && !editingProduct.id) {
-      alert('This product already exists. Please use Refill Stock instead to avoid creating duplicate barcodes.');
+      showToast('This product already exists. Use Refill Stock instead of creating duplicate barcodes.', 'warning');
       return;
     }
 
     const catConfig = getCategoryConfig(editingProduct.category);
     const prodName = sanitizeTextInput(editingProduct.name || (editingProduct as any).product_name || '', 200).trim();
     if (!prodName) {
-      alert('Please enter a valid Product Name.');
+      showToast('Please enter a valid Product Name.', 'error');
       return;
     }
 
     const cleanHsn = sanitizeCodeInput(editingProduct.hsn_code || '', 30).trim();
     if (catConfig.hsnRequired && !cleanHsn) {
-      alert(`HSN Code is mandatory for ${catConfig.label} products.`);
+      showToast(`HSN Code is mandatory for ${catConfig.label} products.`, 'error');
       return;
     }
 
     const cleanBatch = sanitizeCodeInput(editingProduct.batch_number || '', 60).trim();
     if (catConfig.batchField.required && !cleanBatch) {
-      alert(`${catConfig.batchField.label} is mandatory for ${catConfig.label} products.`);
+      showToast(`${catConfig.batchField.label} is mandatory for ${catConfig.label} products.`, 'error');
       return;
     }
 
@@ -676,11 +695,11 @@ export const InventoryPage: React.FC = () => {
       : '';
 
     if (catConfig.dateFields.showMfgDate && catConfig.dateFields.mfgRequired && !cleanMfgDate) {
-      alert(`${catConfig.dateFields.mfgLabel} is mandatory for ${catConfig.label} products.`);
+      showToast(`${catConfig.dateFields.mfgLabel} is mandatory for ${catConfig.label} products.`, 'error');
       return;
     }
     if (catConfig.dateFields.showExpiryDate && catConfig.dateFields.expiryRequired && !cleanExpiryDate) {
-      alert(`${catConfig.dateFields.expiryLabel} is mandatory for ${catConfig.label} products.`);
+      showToast(`${catConfig.dateFields.expiryLabel} is mandatory for ${catConfig.label} products.`, 'error');
       return;
     }
 
@@ -746,19 +765,23 @@ export const InventoryPage: React.FC = () => {
       setProductVariants([]);
       setTradeNameManuallyEdited(false);
       void loadProducts();
+      showToast(
+        editingProduct.id ? `Updated "${prodName}" successfully.` : `Added "${prodName}" to inventory.`,
+        'success'
+      );
     } catch (err: any) {
-      alert(getErrorMessage(err, 'Failed to save product'));
+      showToast(getErrorMessage(err, 'Failed to save product'), 'error');
     }
   };
 
   const handleRefillSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!refillProductId) {
-      alert('Please select a product to refill.');
+      showToast('Please select a product to refill.', 'warning');
       return;
     }
     if (refillQty <= 0) {
-      alert('Refill quantity must be greater than 0.');
+      showToast('Refill quantity must be greater than 0.', 'error');
       return;
     }
 
@@ -794,12 +817,13 @@ export const InventoryPage: React.FC = () => {
       }
       setIsRefillModalOpen(false);
       await loadProducts();
-      alert(
+      showToast(
         res?.message ||
-          `Stock refilled (+${refillQty} ${normalizeUnit(refillUnit)}). Total stock: ${res?.product?.current_stock ?? ''}`
+          `Stock refilled (+${refillQty} ${normalizeUnit(refillUnit)}). Total stock: ${res?.product?.current_stock ?? ''}`,
+        'success'
       );
     } catch (err: any) {
-      alert(getErrorMessage(err, 'Failed to refill stock'));
+      showToast(getErrorMessage(err, 'Failed to refill stock'), 'error');
     } finally {
       setRefillSubmitting(false);
     }
@@ -809,7 +833,7 @@ export const InventoryPage: React.FC = () => {
     e.preventDefault();
     if (!adjustingProduct) return;
     if (!adjustQty || adjustQty === 0) {
-      alert('Please enter a non-zero quantity adjustment.');
+      showToast('Please enter a non-zero quantity adjustment.', 'warning');
       return;
     }
 
@@ -823,8 +847,9 @@ export const InventoryPage: React.FC = () => {
       setIsAdjustModalOpen(false);
       setAdjustingProduct(null);
       void loadProducts();
+      showToast('Stock adjustment saved.', 'success');
     } catch (err: any) {
-      alert(getErrorMessage(err, 'Failed to adjust stock'));
+      showToast(getErrorMessage(err, 'Failed to adjust stock'), 'error');
     }
   };
 
@@ -863,7 +888,7 @@ export const InventoryPage: React.FC = () => {
   const handleExportStock = () => {
     const source = catalog.length > 0 ? catalog : pageItems;
     if (source.length === 0) {
-      alert('No inventory items to export.');
+      showToast('No inventory items to export.', 'info');
       return;
     }
     const headers = [
@@ -915,56 +940,60 @@ export const InventoryPage: React.FC = () => {
   };
 
   return (
-    <div className="px-3 py-4 sm:p-space-lg max-w-[1680px] mx-auto space-y-space-md">
+    <div className="px-2.5 py-3 sm:p-space-lg max-w-[1680px] w-full overflow-x-hidden mx-auto space-y-4 sm:space-y-space-md">
       {/* =====================================================================
           1. INTERACTIVE TOP ACTION HEADER & BREADCRUMB
       ===================================================================== */}
-      <div className="bg-surface-container-lowest rounded-2xl p-space-md shadow-sm border border-outline-variant/30 flex flex-col xl:flex-row xl:items-center justify-between gap-space-md">
-        <div className="flex flex-col gap-1">
-          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+      <div className="bg-surface-container-lowest rounded-2xl p-3.5 sm:p-space-md shadow-sm border border-outline-variant/30 flex flex-col xl:flex-row xl:items-center justify-between gap-3 sm:gap-space-md min-w-0">
+        <div className="flex flex-col gap-1 min-w-0">
+          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 sm:gap-2">
             <button
               type="button"
               onClick={() => navigate('/dashboard')}
-              className="text-body-sm text-on-surface-variant hover:text-primary cursor-pointer flex items-center gap-1 font-medium"
+              className="text-[11px] sm:text-body-sm text-on-surface-variant hover:text-primary cursor-pointer flex items-center gap-1 font-medium"
             >
-              <Warehouse className="w-4 h-4 text-forest-emerald" />
+              <Warehouse className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-forest-emerald" />
               <span>Dashboard</span>
             </button>
-            <span className="text-outline-variant text-[14px]">/</span>
-            <span className="text-body-sm text-on-surface-variant">Warehouse &amp; Godown</span>
-            <span className="text-outline-variant text-[14px]">/</span>
-            <span className="text-body-sm text-primary font-semibold">Inventory &amp; Stock</span>
+            <span className="text-outline-variant text-xs">/</span>
+            <span className="text-[11px] sm:text-body-sm text-on-surface-variant">Warehouse &amp; Godown</span>
+            <span className="text-outline-variant text-xs">/</span>
+            <span className="text-[11px] sm:text-body-sm text-primary font-semibold">Inventory &amp; Stock</span>
           </nav>
 
-          <div className="flex flex-wrap items-center gap-space-sm mt-1">
-            <h1 className="text-2xl font-black text-on-surface tracking-tight font-display">
+          <div className="flex flex-wrap items-center gap-2 mt-1 min-w-0">
+            <h1 className="text-lg sm:text-2xl font-black text-on-surface tracking-tight font-display break-words leading-tight">
               Inventory &amp; Godown Stock
             </h1>
-            <span className="font-label-code text-label-code bg-surface-container-high text-on-surface px-2.5 py-1 rounded-md font-bold uppercase tracking-wider">
+            <span className="font-label-code text-[10px] sm:text-label-code bg-surface-container-high text-on-surface px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md font-bold uppercase tracking-wider">
               /inventory
             </span>
-            <span className="font-label-badge text-label-badge bg-sprout-tint text-forest-emerald px-2.5 py-1 rounded-full font-bold flex items-center gap-1 border border-forest-emerald/20">
+            <span className="font-label-badge text-[10px] sm:text-label-badge bg-sprout-tint text-forest-emerald px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full font-bold flex items-center gap-1 border border-forest-emerald/20">
               <span className="w-1.5 h-1.5 rounded-full bg-forest-emerald animate-pulse"></span>
               FCO / CIB COMPLIANT
             </span>
+            {isReadOnlyInventory && (
+              <span className="font-label-badge text-[10px] sm:text-label-badge bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 px-2.5 py-0.5 rounded-full font-bold border border-amber-300/60">
+                Read-Only Stock Access
+              </span>
+            )}
           </div>
 
-          <p className="text-body-sm text-on-surface-variant max-w-3xl">
+          <p className="text-[11px] sm:text-body-sm text-on-surface-variant max-w-3xl leading-relaxed">
             Real-time physical stock balancing, statutory batch shelf-life control, dynamic chemical formulations &amp; ESC/POS thermal barcode labeling.
           </p>
         </div>
 
         {/* Action Bar */}
-        <div className="flex flex-wrap items-center gap-2.5 self-start xl:self-center">
-          {/* Owner Price Lists */}
-          {user?.role === 'owner' && (
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full xl:w-auto">
+          {canViewPriceLists && (
             <button
               type="button"
               onClick={() => navigate('/price-lists')}
-              className="px-3.5 py-2.5 rounded-xl bg-surface-container-low text-on-surface hover:bg-surface-container font-semibold text-xs border border-outline-variant/30 flex items-center gap-2 transition-all active:scale-95"
+              className="px-2.5 py-2 sm:px-3.5 sm:py-2.5 rounded-xl bg-surface-container-low text-on-surface hover:bg-surface-container font-semibold text-[11px] sm:text-xs border border-outline-variant/30 flex items-center justify-center gap-1.5 sm:gap-2 transition-all active:scale-95"
             >
-              <Tag className="w-3.5 h-3.5 text-amber-600" />
-              <span>Price Lists</span>
+              <Tag className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span className="truncate">Price Lists</span>
             </button>
           )}
 
@@ -972,10 +1001,10 @@ export const InventoryPage: React.FC = () => {
           <button
             type="button"
             onClick={handleExportStock}
-            className="px-3.5 py-2.5 rounded-xl bg-surface-container-low text-on-surface hover:bg-surface-container font-semibold text-xs border border-outline-variant/30 flex items-center gap-2 transition-all active:scale-95"
+            className="px-2.5 py-2 sm:px-3.5 sm:py-2.5 rounded-xl bg-surface-container-low text-on-surface hover:bg-surface-container font-semibold text-[11px] sm:text-xs border border-outline-variant/30 flex items-center justify-center gap-1.5 sm:gap-2 transition-all active:scale-95"
           >
-            <Download className="w-3.5 h-3.5 text-slate-700" />
-            <span>Export Stock</span>
+            <Download className="w-3.5 h-3.5 text-slate-700 shrink-0" />
+            <span className="truncate">Export Stock</span>
           </button>
 
           {/* 50x25mm Thermal Engine */}
@@ -986,58 +1015,64 @@ export const InventoryPage: React.FC = () => {
                 setSelectedBarcodeProduct(previewProduct);
                 setIsBarcodeModalOpen(true);
               } else {
-                alert('Please select or onboard a product to generate barcode labels.');
+                showToast('Select or add a product first to generate barcode labels.', 'info');
               }
             }}
-            className="px-3.5 py-2.5 rounded-xl bg-surface-container-low text-forest-emerald hover:bg-sprout-tint font-bold text-xs border border-forest-emerald/30 flex items-center gap-2 transition-all active:scale-95"
+            className="px-2.5 py-2 sm:px-3.5 sm:py-2.5 rounded-xl bg-surface-container-low text-forest-emerald hover:bg-sprout-tint font-bold text-[11px] sm:text-xs border border-forest-emerald/30 flex items-center justify-center gap-1.5 sm:gap-2 transition-all active:scale-95"
           >
-            <Barcode className="w-3.5 h-3.5" />
-            <span>50x25mm Engine</span>
+            <Barcode className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">50x25mm Engine</span>
           </button>
 
           {/* Stock Audit Correction */}
-          <button
-            type="button"
-            onClick={() => {
-              if (previewProduct) {
-                setAdjustingProduct(previewProduct);
-                setAdjustQty(0);
-                setAdjustReason('');
-                setIsAdjustModalOpen(true);
-              } else if (pageItems[0]) {
-                setAdjustingProduct(pageItems[0]);
-                setAdjustQty(0);
-                setAdjustReason('');
-                setIsAdjustModalOpen(true);
-              } else {
-                openRefillModal(null);
-              }
-            }}
-            className="px-3.5 py-2.5 rounded-xl bg-surface-container-low text-on-surface hover:bg-surface-container font-bold text-xs border border-outline-variant/40 flex items-center gap-2 transition-all active:scale-95"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-slate-700" />
-            <span>Stock Audit +/-</span>
-          </button>
+          {canManageInventory && (
+            <button
+              type="button"
+              onClick={() => {
+                if (previewProduct) {
+                  setAdjustingProduct(previewProduct);
+                  setAdjustQty(0);
+                  setAdjustReason('');
+                  setIsAdjustModalOpen(true);
+                } else if (pageItems[0]) {
+                  setAdjustingProduct(pageItems[0]);
+                  setAdjustQty(0);
+                  setAdjustReason('');
+                  setIsAdjustModalOpen(true);
+                } else {
+                  openRefillModal(null);
+                }
+              }}
+              className="px-2.5 py-2 sm:px-3.5 sm:py-2.5 rounded-xl bg-surface-container-low text-on-surface hover:bg-surface-container font-bold text-[11px] sm:text-xs border border-outline-variant/40 flex items-center justify-center gap-1.5 sm:gap-2 transition-all active:scale-95"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-slate-700 shrink-0" />
+              <span className="truncate">Stock Audit +/-</span>
+            </button>
+          )}
 
           {/* Refill Inward Stock */}
-          <button
-            type="button"
-            onClick={() => openRefillModal(null)}
-            className="px-4 py-2.5 rounded-xl bg-forest-emerald text-white hover:bg-canopy-deep font-bold text-xs flex items-center gap-2 shadow-sm transition-all active:scale-95"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Refill Stock</span>
-          </button>
+          {canRefillStock && (
+            <button
+              type="button"
+              onClick={() => openRefillModal(null)}
+              className="px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-forest-emerald text-white hover:bg-canopy-deep font-bold text-[11px] sm:text-xs flex items-center justify-center gap-1.5 sm:gap-2 shadow-sm transition-all active:scale-95"
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Refill Stock</span>
+            </button>
+          )}
 
           {/* Onboard New SKU */}
-          <button
-            type="button"
-            onClick={() => openAddProductModal()}
-            className="px-4 py-2.5 rounded-xl bg-slate-900 text-white hover:bg-slate-800 font-bold text-xs flex items-center gap-2 shadow-md transition-all active:scale-95"
-          >
-            <Plus className="w-4 h-4" />
-            <span>+ New SKU Onboard</span>
-          </button>
+          {canManageInventory && (
+            <button
+              type="button"
+              onClick={() => openAddProductModal()}
+              className="col-span-2 sm:col-span-1 px-3 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-slate-900 text-white hover:bg-slate-800 font-bold text-[11px] sm:text-xs flex items-center justify-center gap-1.5 sm:gap-2 shadow-md transition-all active:scale-95"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>New SKU Onboard</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1279,14 +1314,16 @@ export const InventoryPage: React.FC = () => {
                     <span className="text-[10px] text-slate-500">
                       Sold {rec.units_sold_30d} {rec.unit} in 30d
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => matchedProd && openRefillModal(matchedProd, rec.suggested_refill_quantity)}
-                      className="px-2 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-xs"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      Refill {rec.suggested_refill_quantity}
-                    </button>
+                    {canRefillStock && (
+                      <button
+                        type="button"
+                        onClick={() => matchedProd && openRefillModal(matchedProd, rec.suggested_refill_quantity)}
+                        className="px-2 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-xs"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Refill {rec.suggested_refill_quantity}
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -1298,11 +1335,11 @@ export const InventoryPage: React.FC = () => {
       {/* =====================================================================
           3. CATEGORY NAV PILLS
       ===================================================================== */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar max-w-full">
         <button
           type="button"
           onClick={() => handleCategorySelect('ALL')}
-          className={`flex items-center gap-2 px-space-md py-2.5 rounded-xl font-semibold text-xs transition-all shadow-sm ${
+          className={`flex items-center gap-2 px-3 py-2 sm:px-space-md sm:py-2.5 rounded-xl font-semibold text-[11px] sm:text-xs transition-all shadow-sm whitespace-nowrap shrink-0 ${
             selectedCategory === 'ALL'
               ? 'bg-primary text-on-primary'
               : 'bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:bg-surface-container border border-outline-variant/30'
@@ -1316,20 +1353,20 @@ export const InventoryPage: React.FC = () => {
                 : 'bg-surface-container-high text-on-surface-variant'
             }`}
           >
-            {categoryCounts.ALL || 0}
+            {resolvedCategoryCounts.ALL || 0}
           </span>
         </button>
 
         {INVENTORY_CATEGORIES.map((catId) => {
           const cfg = INVENTORY_CATEGORY_CONFIGS[catId];
           const isSelected = selectedCategory === catId;
-          const count = categoryCounts[catId] || 0;
+          const count = resolvedCategoryCounts[catId] || 0;
           return (
             <button
               key={catId}
               type="button"
               onClick={() => handleCategorySelect(catId)}
-              className={`flex items-center gap-2 px-space-md py-2.5 rounded-xl font-semibold text-xs transition-all shadow-sm whitespace-nowrap ${
+              className={`flex items-center gap-2 px-3 py-2 sm:px-space-md sm:py-2.5 rounded-xl font-semibold text-[11px] sm:text-xs transition-all shadow-sm whitespace-nowrap shrink-0 ${
                 isSelected
                   ? 'bg-primary text-on-primary'
                   : 'bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:bg-surface-container border border-outline-variant/30'
@@ -1354,24 +1391,24 @@ export const InventoryPage: React.FC = () => {
       {/* =====================================================================
           4. OMNIBAR & FAST FILTER STRIP
       ===================================================================== */}
-      <div className="bg-surface-container-lowest rounded-2xl p-space-md shadow-sm border border-outline-variant/30 flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-space-md">
+      <div className="bg-surface-container-lowest rounded-2xl p-3 sm:p-space-md shadow-sm border border-outline-variant/30 flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-2.5 sm:gap-space-md min-w-0">
         {/* Search Input with Monospace Hint */}
-        <div className="relative flex-1">
+        <div className="relative flex-1 min-w-0">
           <label htmlFor="inventory-search" className="sr-only">
             Search Inventory
           </label>
           <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-on-surface-variant">
-            <Search className="w-5 h-5 text-on-surface-variant" />
+            <Search className="w-4 h-4 sm:w-5 sm:h-5 text-on-surface-variant" />
           </div>
           <input
             id="inventory-search"
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by Brand Name, Active Chemical Molecule (e.g. Fipronil, Mancozeb), HSN, or Batch No..."
-            className="w-full h-12 pl-10 pr-16 bg-surface-container-low rounded-xl font-body-md text-body-md text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:bg-sprout-tint focus:ring-2 focus:ring-forest-emerald transition-all border border-transparent focus:border-forest-emerald"
+            placeholder="Search Brand, Molecule, HSN, or Batch No..."
+            className="w-full h-11 sm:h-12 pl-10 pr-12 sm:pr-16 bg-surface-container-low rounded-xl text-xs sm:text-body-md text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:bg-sprout-tint focus:ring-2 focus:ring-forest-emerald transition-all border border-transparent focus:border-forest-emerald"
           />
-          <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
+          <div className="hidden sm:flex absolute inset-y-0 right-0 pr-3 items-center pointer-events-none">
             <span className="font-label-code text-label-code bg-surface-container text-on-surface-variant px-2 py-0.5 rounded font-bold border border-outline-variant/40">
               F2
             </span>
@@ -1379,9 +1416,9 @@ export const InventoryPage: React.FC = () => {
         </div>
 
         {/* Godown Dropdown Selector & Quick Toggles */}
-        <div className="flex flex-wrap items-center gap-space-sm">
-          <div className="flex items-center gap-2 bg-surface-container-low px-3 py-2 rounded-xl text-on-surface border border-outline-variant/30">
-            <Warehouse className="w-5 h-5 text-forest-emerald shrink-0" />
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 sm:gap-space-sm min-w-0">
+          <div className="w-full sm:w-auto flex items-center gap-2 bg-surface-container-low px-3 py-2 rounded-xl text-on-surface border border-outline-variant/30 min-w-0">
+            <Warehouse className="w-4 h-4 sm:w-5 sm:h-5 text-forest-emerald shrink-0" />
             <label htmlFor="storage-bay-select" className="sr-only">
               Filter by storage bay
             </label>
@@ -1390,12 +1427,12 @@ export const InventoryPage: React.FC = () => {
               aria-label="Filter by storage bay"
               value={selectedLocation}
               onChange={(e) => setSelectedLocation(e.target.value)}
-              className="bg-transparent font-title-sm text-body-sm text-on-surface focus:outline-none cursor-pointer"
+              className="w-full min-w-0 truncate bg-transparent font-title-sm text-xs sm:text-body-sm text-on-surface focus:outline-none cursor-pointer"
             >
-              <option value="all">All Godown Locations (Bay A, B, Cold Storage, Counter)</option>
-              <option value="bay-a">Main Godown Bay A (Fertilizers)</option>
-              <option value="bay-b">Godown Bay B (DAP/Potash)</option>
-              <option value="cold-cellar">Cold Cellar C1 (Hybrid Seeds)</option>
+              <option value="all">All Godown Locations</option>
+              <option value="bay-a">Bay A (Fertilizers)</option>
+              <option value="bay-b">Bay B (DAP/Potash)</option>
+              <option value="cold-cellar">Cold Cellar C1 (Seeds)</option>
               <option value="counter">Counter Shelf &amp; Displays</option>
             </select>
           </div>
@@ -1405,26 +1442,26 @@ export const InventoryPage: React.FC = () => {
               type="button"
               id="toggle-low-stock"
               onClick={() => setFilterType((prev) => (prev === 'LOW_STOCK' ? 'ALL' : 'LOW_STOCK'))}
-              className={`px-2.5 py-1.5 rounded-lg text-body-sm font-semibold transition-all flex items-center gap-1 cursor-pointer ${
+              className={`flex-1 sm:flex-initial justify-center px-2.5 py-1.5 rounded-lg text-[11px] sm:text-body-sm font-semibold transition-all flex items-center gap-1 cursor-pointer ${
                 filterType === 'LOW_STOCK'
                   ? 'bg-khata-amber text-white shadow-xs'
                   : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
               }`}
             >
-              <AlertTriangle className="w-4 h-4 text-khata-amber" />
+              <AlertTriangle className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-khata-amber" />
               <span>Low Stock</span>
             </button>
             <button
               type="button"
               id="toggle-near-expiry"
               onClick={() => setFilterType((prev) => (prev === 'NEAR_EXPIRY' ? 'ALL' : 'NEAR_EXPIRY'))}
-              className={`px-2.5 py-1.5 rounded-lg text-body-sm font-semibold transition-all flex items-center gap-1 cursor-pointer ${
+              className={`flex-1 sm:flex-initial justify-center px-2.5 py-1.5 rounded-lg text-[11px] sm:text-body-sm font-semibold transition-all flex items-center gap-1 cursor-pointer ${
                 filterType === 'NEAR_EXPIRY'
                   ? 'bg-critical-rose text-white shadow-xs'
                   : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
               }`}
             >
-              <Clock className="w-4 h-4 text-critical-rose" />
+              <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-critical-rose" />
               <span>Near Expiry</span>
             </button>
           </div>
@@ -1439,8 +1476,8 @@ export const InventoryPage: React.FC = () => {
         <div className="2xl:col-span-8 flex flex-col gap-space-md">
           <div className="bg-surface-container-lowest rounded-2xl shadow-sm border border-outline-variant/30 overflow-hidden">
             {/* Table Header Metabar */}
-            <div className="px-space-md py-space-sm bg-surface-container-low flex items-center justify-between text-on-surface-variant font-label-code text-label-code border-b border-outline-variant/20">
-              <div className="flex items-center gap-2">
+            <div className="px-3 sm:px-space-md py-2.5 sm:py-space-sm bg-surface-container-low flex flex-wrap items-center justify-between gap-2 text-on-surface-variant font-label-code text-[10px] sm:text-label-code border-b border-outline-variant/20">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-bold uppercase tracking-wider text-on-surface">
                   Registered SKUs &amp; Active Batches
                 </span>
@@ -1449,17 +1486,131 @@ export const InventoryPage: React.FC = () => {
                   Showing {pageRange.start}–{pageRange.end} of {pageTotal} Records
                 </span>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2 sm:gap-3">
                 <span className="flex items-center gap-1 text-forest-emerald font-bold">
                   <span className="w-2 h-2 rounded-full bg-forest-emerald animate-pulse" />
-                  FIFO Rule Active
+                  FIFO Active
                 </span>
-                <span>Sorted by Velocity</span>
+                <span className="hidden sm:inline">Sorted by Velocity</span>
               </div>
             </div>
 
-            {/* Table Container */}
-            <div className="overflow-x-auto">
+            {/* Mobile Card List (< md) */}
+            <div className="md:hidden divide-y divide-surface-container-high">
+              {filteredProducts.length === 0 ? (
+                <div className="py-10 px-4 text-center text-on-surface-variant text-xs">
+                  {isLoading ? 'Loading live godown inventory...' : 'No products match your search or filter.'}
+                </div>
+              ) : (
+                filteredProducts.map((p) => {
+                  const catCfg = getCategoryConfig(p.category);
+                  const isLow = safeNumber(p.current_stock) <= safeNumber(p.min_stock_level ?? (p as any).minimum_stock ?? 20);
+                  const costPrice = safeNumber(p.cost_price ?? p.purchase_price);
+                  const sellingPrice = safeNumber(p.selling_price);
+                  const prodName = p.name || p.product_name || 'Agri Product';
+                  const batchNo = p.batch_number || p.product_code || 'BAT-01';
+                  const unitStr = normalizeUnit(p.unit);
+                  const expiryBadge = getExpiryBadge(p.expiry_date);
+                  const currentStock = safeNumber(p.current_stock);
+                  const activeBatches = p.batches?.filter((b) => safeNumber(b.current_stock) > 0) || [];
+
+                  return (
+                    <div
+                      key={`mob-${p.id}`}
+                      onClick={() => setSelectedPreviewProductId(p.id)}
+                      className={`p-3 space-y-2 ${previewProduct?.id === p.id ? 'bg-sprout-tint/30' : ''}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-on-surface break-words">{prodName}</div>
+                          <div className="text-[10px] text-on-surface-variant truncate">
+                            {p.company_name ? `${p.company_name} • ` : ''}{catCfg.label}
+                            {p.hsn_code ? ` • HSN ${p.hsn_code}` : ''}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-xs font-black text-forest-emerald font-mono">
+                            ₹{formatCurrency(sellingPrice)}
+                          </div>
+                          <div className="text-[10px] text-on-surface-variant font-mono">
+                            CP ₹{formatCurrency(costPrice)} • {safeNumber(p.gst_rate)}%
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono font-bold text-on-surface">
+                            Batch: {batchNo}
+                          </span>
+                          <span className={`px-1.5 py-0.5 rounded-full font-bold ${expiryBadge.colorClass}`}>
+                            {expiryBadge.label}
+                          </span>
+                        </div>
+                        <span className={`font-mono font-bold ${isLow ? 'text-critical-rose' : 'text-forest-emerald'}`}>
+                          {currentStock} {unitStr}
+                        </span>
+                      </div>
+
+                      {activeBatches.length > 1 && (
+                        <div className="text-[10px] font-mono text-emerald-700 dark:text-emerald-400 break-words">
+                          {activeBatches.length} Batches:{' '}
+                          {activeBatches.slice(0, 3).map((b) => `${b.batch_number} (${safeNumber(b.current_stock)})`).join(' • ')}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-end gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
+                        {canManageInventory && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAdjustingProduct(p);
+                              setAdjustQty(0);
+                              setAdjustReason('');
+                              setIsAdjustModalOpen(true);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-surface-container text-[10px] font-bold text-on-surface-variant"
+                          >
+                            Adjust
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedBarcodeProduct(p);
+                            setIsBarcodeModalOpen(true);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-surface-container text-[10px] font-bold text-on-surface-variant"
+                        >
+                          Barcode
+                        </button>
+                        {canRefillStock && (
+                          <button
+                            type="button"
+                            onClick={() => openRefillModal(p)}
+                            className="px-2.5 py-1 rounded-lg bg-forest-emerald text-white text-[10px] font-bold"
+                          >
+                            Refill
+                          </button>
+                        )}
+                        {canManageInventory && (
+                          <button
+                            type="button"
+                            onClick={() => openEditProductModal(p)}
+                            className="px-2 py-1 rounded-lg bg-surface-container text-[10px] font-bold text-on-surface-variant"
+                          >
+                            Edit
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop Table Container (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-surface-container-low/50 text-on-surface-variant font-label-badge text-label-badge uppercase tracking-wider border-b border-outline-variant/20">
@@ -1610,19 +1761,21 @@ export const InventoryPage: React.FC = () => {
                           {/* Col 5: Row Actions */}
                           <td className="py-space-md pl-space-sm pr-space-md text-right">
                             <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setAdjustingProduct(p);
-                                  setAdjustQty(0);
-                                  setAdjustReason('');
-                                  setIsAdjustModalOpen(true);
-                                }}
-                                className="w-8 h-8 rounded-lg bg-surface-container hover:bg-primary hover:text-white flex items-center justify-center text-on-surface-variant transition-all active:scale-95"
-                                title="Stock Adjustment"
-                              >
-                                <SlidersHorizontal className="w-4 h-4" />
-                              </button>
+                              {canManageInventory && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAdjustingProduct(p);
+                                    setAdjustQty(0);
+                                    setAdjustReason('');
+                                    setIsAdjustModalOpen(true);
+                                  }}
+                                  className="w-8 h-8 rounded-lg bg-surface-container hover:bg-primary hover:text-white flex items-center justify-center text-on-surface-variant transition-all active:scale-95"
+                                  title="Stock Adjustment"
+                                >
+                                  <SlidersHorizontal className="w-4 h-4" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1634,22 +1787,26 @@ export const InventoryPage: React.FC = () => {
                               >
                                 <Barcode className="w-4 h-4" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => openRefillModal(p)}
-                                className="w-8 h-8 rounded-lg bg-surface-container hover:bg-forest-emerald hover:text-white flex items-center justify-center text-on-surface-variant transition-all active:scale-95"
-                                title="Refill Stock"
-                              >
-                                <RotateCcw className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openEditProductModal(p)}
-                                className="w-8 h-8 rounded-lg bg-surface-container hover:bg-surface-container-highest text-on-surface-variant flex items-center justify-center transition-all active:scale-95"
-                                title="Edit SKU"
-                              >
-                                <Edit className="w-4 h-4" />
-                              </button>
+                              {canRefillStock && (
+                                <button
+                                  type="button"
+                                  onClick={() => openRefillModal(p)}
+                                  className="w-8 h-8 rounded-lg bg-surface-container hover:bg-forest-emerald hover:text-white flex items-center justify-center text-on-surface-variant transition-all active:scale-95"
+                                  title="Refill Stock"
+                                >
+                                  <RotateCcw className="w-4 h-4" />
+                                </button>
+                              )}
+                              {canManageInventory && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditProductModal(p)}
+                                  className="w-8 h-8 rounded-lg bg-surface-container hover:bg-surface-container-highest text-on-surface-variant flex items-center justify-center transition-all active:scale-95"
+                                  title="Edit SKU"
+                                >
+                                  <Edit className="w-4 h-4" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1769,7 +1926,7 @@ export const InventoryPage: React.FC = () => {
 
             {/* 50x25mm Label Simulator Box */}
             <div className="bg-surface-container-low p-space-md rounded-xl flex items-center justify-center border border-outline-variant/30">
-              <div data-keep-light="true" className="w-[280px] bg-white rounded-md p-3 shadow-md flex flex-col items-center justify-between text-black select-none border border-black/10">
+              <div data-keep-light="true" className="w-full max-w-[280px] bg-white rounded-md p-3 shadow-md flex flex-col items-center justify-between text-black select-none border border-black/10">
                 {/* Header info on label */}
                 <div className="w-full flex justify-between items-start border-b border-black/20 pb-1 text-[10px] leading-tight font-sans">
                   <span className="font-bold tracking-tight uppercase truncate max-w-[150px]">

@@ -13,11 +13,11 @@ from app.schemas.schemas import (
     PriceListCreate, PriceListUpdate,
     PriceListAssignRequest, PriceListUnassignRequest
 )
-from app.utils.auth import get_current_user, get_user_shop_id, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, require_permission
 
 router = APIRouter(prefix="/api/price-lists", tags=["Price Lists"])
 
-require_owner_user = require_owner
+require_owner_user = require_permission("price_lists")
 
 
 def compute_adjusted_price(base_price: Decimal, price_list: Optional[PriceList]) -> Decimal:

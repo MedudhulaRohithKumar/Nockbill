@@ -61,6 +61,7 @@ class TokenResponse(BaseModel):
     role: UserRole
     subscription_status: Optional[str] = "ACTIVE"
     credentials: Optional[dict] = None
+    module_permissions: Optional[Dict[str, bool]] = None
 
 class UserCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
@@ -69,6 +70,7 @@ class UserCreate(BaseModel):
     email: Optional[str] = None
     phone: Optional[str] = None
     role: UserRole = UserRole.STAFF
+    module_permissions: Optional[Dict[str, bool]] = None
 
     @model_validator(mode="after")
     def sanitize_user_create(self) -> "UserCreate":
@@ -89,6 +91,7 @@ class UserUpdate(BaseModel):
     phone: Optional[str] = Field(default=None, max_length=20)
     role: Optional[UserRole] = Field(default=None)
     is_active: Optional[bool] = Field(default=None)
+    module_permissions: Optional[Dict[str, bool]] = None
 
     @model_validator(mode="after")
     def sanitize_user_update(self) -> "UserUpdate":
@@ -121,6 +124,7 @@ class UserResponse(BaseModel):
     shop_account_id: Optional[str] = None
     subscription_status: Optional[str] = "ACTIVE"
     is_active: bool
+    module_permissions: Optional[Dict[str, bool]] = None
     created_at: datetime
 
     class Config:

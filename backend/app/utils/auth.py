@@ -220,6 +220,56 @@ def is_owner(user: User) -> bool:
     return role_val.upper() == UserRole.OWNER.value
 
 
+DEFAULT_STAFF_PERMISSIONS: dict[str, bool] = {
+    "billing": True,
+    "inventory_view": True,
+    "inventory_manage": False,
+    "inventory_refill": False,
+    "returns": False,
+    "whatsapp_broadcast": False,
+    "khata": False,
+    "purchases": False,
+    "reports": False,
+    "expenses": False,
+    "price_lists": False,
+}
+
+
+def get_effective_permissions(user: User) -> dict[str, bool]:
+    """Return resolved module permission flags for any user (Owner gets full access)."""
+    if is_owner(user):
+        return {k: True for k in DEFAULT_STAFF_PERMISSIONS}
+    perms = dict(DEFAULT_STAFF_PERMISSIONS)
+    raw = getattr(user, "module_permissions", None)
+    if raw:
+        try:
+            import json
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                for key in DEFAULT_STAFF_PERMISSIONS:
+                    if key in parsed and parsed[key] is not None:
+                        perms[key] = bool(parsed[key])
+        except Exception:
+            pass
+    if perms.get("inventory_manage") or perms.get("inventory_refill"):
+        perms["inventory_view"] = True
+    return perms
+
+
+def serialize_module_permissions(raw: Optional[dict[str, bool]]) -> Optional[str]:
+    """Sanitize and serialize staff module permissions JSON using explicit defaults."""
+    import json
+    if raw is None:
+        return None
+    normalized = dict(DEFAULT_STAFF_PERMISSIONS)
+    for key in DEFAULT_STAFF_PERMISSIONS:
+        if key in raw and raw[key] is not None:
+            normalized[key] = bool(raw[key])
+    if normalized.get("inventory_manage") or normalized.get("inventory_refill"):
+        normalized["inventory_view"] = True
+    return json.dumps(normalized)
+
+
 def require_owner(current_user: User = Depends(get_current_user)) -> User:
     if not is_owner(current_user):
         raise HTTPException(
@@ -227,3 +277,18 @@ def require_owner(current_user: User = Depends(get_current_user)) -> User:
             detail="Owner access required",
         )
     return current_user
+
+
+def require_permission(*perm_keys: str):
+    """Dependency enforcing Owner OR Staff with any of the specified module permissions."""
+    def _checker(current_user: User = Depends(get_current_user)) -> User:
+        if is_owner(current_user):
+            return current_user
+        effective = get_effective_permissions(current_user)
+        if any(effective.get(key, False) for key in perm_keys):
+            return current_user
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions for this module. Ask shop owner to enable access.",
+        )
+    return _checker

@@ -26,7 +26,7 @@ from app.models.models import (
 )
 from app.routers.products import serialize_product
 from app.schemas.schemas import SaleCreate, SaleResponse
-from app.utils.auth import get_current_user, get_user_shop_id, is_owner
+from app.utils.auth import get_current_user, get_user_shop_id, is_owner, require_permission
 from app.utils.errors import internal_server_error
 from app.utils.helpers import generate_invoice_number, resolve_trade_name
 from app.utils.stock_sync import (
@@ -260,7 +260,7 @@ def _allocate_invoice_number(
 def create_sale(
     payload: SaleCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission("billing")),
 ):
     shop_id = get_user_shop_id(current_user)
     caller_is_owner = is_owner(current_user)

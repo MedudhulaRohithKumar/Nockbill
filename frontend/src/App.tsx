@@ -2,6 +2,8 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ShopProvider } from './context/ShopContext';
+import { ToastProvider } from './context/ToastContext';
+import { ModulePermissionKey } from './types';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { OrbitalLoader } from './components/common/OrbitalLoader';
 import { HomePage } from './pages/HomePage';
@@ -58,12 +60,29 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
   return <>{children}</>;
 };
 
+const PermissionRoute: React.FC<{
+  permission?: ModulePermissionKey;
+  ownerOnly?: boolean;
+  children: React.ReactNode;
+}> = ({ permission, ownerOnly = false, children }) => {
+  const { user, hasPermission } = useAuth();
+  const isOwner = user?.role === 'owner';
+  if (ownerOnly && !isOwner) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  if (permission && !isOwner && !hasPermission(permission)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return <ErrorBoundary>{children}</ErrorBoundary>;
+};
+
 export const App: React.FC = () => {
   return (
     <ErrorBoundary>
       <BrowserRouter>
         <AuthProvider>
           <ShopProvider>
+            <ToastProvider>
             <Suspense fallback={<RouteLoading />}>
               <Routes>
                 {/* Public Marketing & Landing Page */}
@@ -81,26 +100,27 @@ export const App: React.FC = () => {
                   }
                 >
                   <Route path="/dashboard" element={<ErrorBoundary><DashboardPage /></ErrorBoundary>} />
-                  <Route path="/billing" element={<ErrorBoundary><BillingPage /></ErrorBoundary>} />
-                  <Route path="/pos" element={<ErrorBoundary><BillingPage /></ErrorBoundary>} />
-                  <Route path="/returns" element={<ErrorBoundary><SalesReturnPage /></ErrorBoundary>} />
-                  <Route path="/sales-returns" element={<ErrorBoundary><SalesReturnPage /></ErrorBoundary>} />
-                  <Route path="/khata" element={<ErrorBoundary><KhataPage /></ErrorBoundary>} />
-                  <Route path="/campaigns" element={<ErrorBoundary><MarketingPage /></ErrorBoundary>} />
-                  <Route path="/marketing" element={<ErrorBoundary><MarketingPage /></ErrorBoundary>} />
-                  <Route path="/inventory" element={<ErrorBoundary><InventoryPage /></ErrorBoundary>} />
-                  <Route path="/products" element={<ErrorBoundary><InventoryPage /></ErrorBoundary>} />
-                  <Route path="/price-lists" element={<ErrorBoundary><PriceListsPage /></ErrorBoundary>} />
-                  <Route path="/purchases" element={<ErrorBoundary><PurchasesPage /></ErrorBoundary>} />
+                  <Route path="/billing" element={<PermissionRoute permission="billing"><BillingPage /></PermissionRoute>} />
+                  <Route path="/pos" element={<PermissionRoute permission="billing"><BillingPage /></PermissionRoute>} />
+                  <Route path="/returns" element={<PermissionRoute permission="returns"><SalesReturnPage /></PermissionRoute>} />
+                  <Route path="/sales-returns" element={<PermissionRoute permission="returns"><SalesReturnPage /></PermissionRoute>} />
+                  <Route path="/khata" element={<PermissionRoute permission="khata"><KhataPage /></PermissionRoute>} />
+                  <Route path="/campaigns" element={<PermissionRoute permission="whatsapp_broadcast"><MarketingPage /></PermissionRoute>} />
+                  <Route path="/marketing" element={<PermissionRoute permission="whatsapp_broadcast"><MarketingPage /></PermissionRoute>} />
+                  <Route path="/inventory" element={<PermissionRoute permission="inventory_view"><InventoryPage /></PermissionRoute>} />
+                  <Route path="/products" element={<PermissionRoute permission="inventory_view"><InventoryPage /></PermissionRoute>} />
+                  <Route path="/price-lists" element={<PermissionRoute permission="price_lists"><PriceListsPage /></PermissionRoute>} />
+                  <Route path="/purchases" element={<PermissionRoute permission="purchases"><PurchasesPage /></PermissionRoute>} />
                   <Route path="/expenses" element={<Navigate to="/dashboard" replace />} />
-                  <Route path="/reports" element={<ErrorBoundary><ReportsPage /></ErrorBoundary>} />
-                  <Route path="/analytics" element={<ErrorBoundary><AnalyticsPage /></ErrorBoundary>} />
-                  <Route path="/settings" element={<ErrorBoundary><SettingsPage /></ErrorBoundary>} />
+                  <Route path="/reports" element={<PermissionRoute permission="reports"><ReportsPage /></PermissionRoute>} />
+                  <Route path="/analytics" element={<PermissionRoute permission="reports"><AnalyticsPage /></PermissionRoute>} />
+                  <Route path="/settings" element={<PermissionRoute ownerOnly><SettingsPage /></PermissionRoute>} />
                 </Route>
 
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </Suspense>
+            </ToastProvider>
           </ShopProvider>
         </AuthProvider>
       </BrowserRouter>

@@ -3413,6 +3413,107 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         finally:
             db.close()
 
+    def test_staff_granular_module_permissions_rbac(self):
+        """Verify staff default to Billing + Read-Only Inventory and admin can grant/revoke module access."""
+        prod_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "RBAC Urea Bag",
+                "category": "Fertilizer",
+                "unit": "Bags",
+                "purchase_price": "240",
+                "selling_price": "266.50",
+                "current_stock": "30",
+                "batch_number": "RBAC-U1",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(prod_res.status_code, (200, 201), prod_res.text)
+        prod_id = prod_res.json()["id"]
+
+        # 1. Default staff sees billing=True & inventory_view=True in /api/auth/me
+        me_default = self.client.get("/api/auth/me", headers=self.staff_a_headers)
+        self.assertEqual(me_default.status_code, 200, me_default.text)
+        perms = me_default.json()["module_permissions"]
+        self.assertTrue(perms["billing"])
+        self.assertTrue(perms["inventory_view"])
+        self.assertFalse(perms["inventory_refill"])
+        self.assertFalse(perms["returns"])
+        self.assertFalse(perms["whatsapp_broadcast"])
+
+        # Read-only inventory works for default staff, while refill/returns/whatsapp return 403
+        self.assertEqual(self.client.get("/api/products", headers=self.staff_a_headers).status_code, 200)
+        sale_res = self.client.post(
+            "/api/sales",
+            json={
+                "payment_method": "CASH",
+                "items": [{"product_id": prod_id, "product_name": "RBAC Urea Bag", "quantity": 1, "price": 266.50, "gst_rate": 5}],
+            },
+            headers=self.staff_a_headers,
+        )
+        self.assertIn(sale_res.status_code, (200, 201), sale_res.text)
+        sale_data = sale_res.json()
+        sale_id = sale_data["id"]
+        invoice_number = sale_data["invoice_number"]
+        sale_item_id = sale_data["items"][0]["id"]
+
+        self.assertEqual(
+            self.client.post(
+                "/api/products/refill",
+                json={"product_id": prod_id, "additional_quantity": 5, "new_batch_number": "RBAC-U2"},
+                headers=self.staff_a_headers,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(self.client.get("/api/campaigns/segments", headers=self.staff_a_headers).status_code, 403)
+
+        # 2. Owner enables inventory_refill, returns, and whatsapp_broadcast for staff_a
+        upd = self.client.put(
+            f"/api/auth/users/{self.staff_a.id}",
+            json={
+                "module_permissions": {
+                    "billing": True,
+                    "inventory_view": True,
+                    "inventory_manage": False,
+                    "inventory_refill": True,
+                    "returns": True,
+                    "whatsapp_broadcast": True,
+                }
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(upd.status_code, 200, upd.text)
+        self.assertTrue(upd.json()["module_permissions"]["inventory_refill"])
+
+        # Staff can now refill stock, view WhatsApp segments, and issue sales return
+        refill_ok = self.client.post(
+            "/api/products/refill",
+            json={"product_id": prod_id, "additional_quantity": 5, "new_batch_number": "RBAC-U2"},
+            headers=self.staff_a_headers,
+        )
+        self.assertEqual(refill_ok.status_code, 200, refill_ok.text)
+        self.assertEqual(self.client.get("/api/campaigns/segments", headers=self.staff_a_headers).status_code, 200)
+
+        ret_ok = self.client.post(
+            "/api/returns",
+            json={
+                "sale_id": sale_id,
+                "invoice_number": invoice_number,
+                "reason": "Damaged bag",
+                "refund_payment_method": "CASH",
+                "items": [{"sale_item_id": sale_item_id, "product_id": prod_id, "returned_quantity": 1}],
+            },
+            headers=self.staff_a_headers,
+        )
+        self.assertIn(ret_ok.status_code, (200, 201), ret_ok.text)
+
+        # Unchecked modules remain strictly 403
+        self.assertEqual(
+            self.client.post("/api/expenses", json={"expense_name": "Blocked", "amount": 100}, headers=self.staff_a_headers).status_code,
+            403,
+        )
+        self.assertEqual(self.client.put("/api/settings", json={"shop_name": "Hack"}, headers=self.staff_a_headers).status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

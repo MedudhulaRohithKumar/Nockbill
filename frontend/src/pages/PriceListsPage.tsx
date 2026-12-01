@@ -93,6 +93,7 @@ export const PriceListsPage: React.FC = () => {
   const [assignSelectedIds, setAssignSelectedIds] = useState<number[]>([]);
   const [assignSearchQuery, setAssignSearchQuery] = useState<string>('');
   const [assignCategoryFilter, setAssignCategoryFilter] = useState<string>('All');
+  const [pendingDeletePriceList, setPendingDeletePriceList] = useState<PriceList | null>(null);
 
   // Quick Rule Builder Form State (Embedded In-Page)
   const [qbTitle, setQbTitle] = useState<string>('Rabi 2024 Early Bird Seed & Micronutrient Incentive');
@@ -322,17 +323,17 @@ export const PriceListsPage: React.FC = () => {
     }
   };
 
-  const handleDeletePriceList = async (pl: PriceList) => {
-    if (
-      !window.confirm(
-        `Delete price list "${pl.name}"? All ${pl.product_count} assigned products will revert to their original base selling price.`
-      )
-    ) {
-      return;
-    }
+  const handleDeletePriceList = (pl: PriceList) => {
+    setPendingDeletePriceList(pl);
+  };
+
+  const confirmDeletePriceList = async () => {
+    if (!pendingDeletePriceList) return;
+    const pl = pendingDeletePriceList;
     setActionLoading(true);
     try {
       await priceListsApi.delete(pl.id);
+      setPendingDeletePriceList(null);
       showNotification('success', `Deleted price list "${pl.name}" and restored base prices.`);
       await fetchData();
     } catch (err: any) {
@@ -2170,6 +2171,37 @@ export const PriceListsPage: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {pendingDeletePriceList && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 w-full max-w-sm p-5 shadow-xl space-y-4">
+            <h3 className="text-sm font-black text-slate-900 dark:text-white">
+              Delete Price List?
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Delete price list &ldquo;{pendingDeletePriceList.name}&rdquo;? All{' '}
+              {pendingDeletePriceList.product_count} assigned products will revert to their original base selling price.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeletePriceList(null)}
+                className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={() => void confirmDeletePriceList()}
+                className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold"
+              >
+                {actionLoading ? 'Deleting...' : 'Delete Price List'}
+              </button>
+            </div>
           </div>
         </div>
       )}

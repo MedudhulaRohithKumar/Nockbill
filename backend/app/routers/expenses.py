@@ -7,13 +7,14 @@ from decimal import Decimal
 from datetime import date, datetime
 from app.database.base import get_db
 from app.models.models import Expense, AuditLog, AuditAction, User, ExpenseCategory
-from app.utils.auth import get_current_user, get_user_shop_id, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, require_permission
 from app.utils.errors import internal_server_error
 from app.utils.helpers import sanitize_text
 from app.utils.idempotency import get_idempotent_replay, resolve_idempotency_key, save_idempotent_response
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/expenses", tags=["Expenses"])
+_REQUIRE_EXPENSES_ACCESS = require_permission("expenses")
 
 # ── Category normalizer ──────────────────────────────────────────────────────
 # Maps frontend strings (any case) to DB enum values
@@ -147,7 +148,7 @@ def create_expense(
     payload: FlexibleExpenseCreate,
     request: Request = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(_REQUIRE_EXPENSES_ACCESS),
 ):
     shop_id = get_user_shop_id(current_user)
     idem_key = resolve_idempotency_key(request, payload.idempotency_key)
@@ -193,7 +194,7 @@ def update_expense(
     expense_id: int,
     payload: FlexibleExpenseCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(_REQUIRE_EXPENSES_ACCESS),
 ):
     shop_id = get_user_shop_id(current_user)
     expense = db.query(Expense).filter(
@@ -219,7 +220,7 @@ def update_expense(
 def delete_expense(
     expense_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(_REQUIRE_EXPENSES_ACCESS),
 ):
     shop_id = get_user_shop_id(current_user)
     expense = db.query(Expense).filter(

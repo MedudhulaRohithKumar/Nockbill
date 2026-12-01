@@ -1,5 +1,34 @@
 export type UserRole = 'owner' | 'operator';
 
+export type ModulePermissionKey =
+  | 'billing'
+  | 'inventory_view'
+  | 'inventory_manage'
+  | 'inventory_refill'
+  | 'returns'
+  | 'whatsapp_broadcast'
+  | 'khata'
+  | 'purchases'
+  | 'reports'
+  | 'expenses'
+  | 'price_lists';
+
+export type ModulePermissions = Record<ModulePermissionKey, boolean>;
+
+export const DEFAULT_STAFF_PERMISSIONS: ModulePermissions = {
+  billing: true,
+  inventory_view: true,
+  inventory_manage: false,
+  inventory_refill: false,
+  returns: false,
+  whatsapp_broadcast: false,
+  khata: false,
+  purchases: false,
+  reports: false,
+  expenses: false,
+  price_lists: false,
+};
+
 export type InvoiceTemplateId = 'CLASSIC_GST' | 'MODERN_CORPORATE' | 'COMPACT_RETAIL' | 'THERMAL_80MM';
 
 export interface IamUser {
@@ -13,6 +42,7 @@ export interface IamUser {
   shop_account_id?: string | null;
   subscription_status?: string;
   is_active: boolean;
+  module_permissions?: ModulePermissions;
   created_at: string;
 }
 
@@ -25,6 +55,7 @@ export interface User {
   phone?: string;
   subscription_status?: string;
   is_active: boolean;
+  module_permissions?: ModulePermissions;
 }
 
 export interface ShopSettings {

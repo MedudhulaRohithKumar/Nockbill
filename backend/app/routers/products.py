@@ -15,7 +15,7 @@ from app.models.models import (
     Sale, SaleItem, ShopSettings
 )
 from app.schemas.schemas import ProductCreate, ProductUpdate, ProductResponse, ProductSearchResult, ProductRefillRequest
-from app.utils.auth import get_current_user, get_user_shop_id, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, require_permission
 from app.utils.errors import internal_server_error
 from app.utils.helpers import resolve_trade_name, sanitize_download_filename, AGRO_TRADE_NAME_CATALOG
 from app.utils.idempotency import get_idempotent_replay, resolve_idempotency_key, save_idempotent_response
@@ -747,7 +747,7 @@ def refill_stock(
     payload: ProductRefillRequest,
     request: Request = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(require_permission("inventory_refill")),
 ):
     """
     Refill stock for an existing product:
@@ -1090,7 +1090,7 @@ def get_product(
 def create_product(
     payload: ProductCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(require_permission("inventory_manage")),
 ):
     shop_id = get_user_shop_id(current_user)
     clean_name = payload.product_name.strip()
@@ -1251,7 +1251,7 @@ def update_product(
     product_id: int,
     payload: ProductUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(require_permission("inventory_manage")),
 ):
     shop_id = get_user_shop_id(current_user)
     product = db.query(Product).filter(
@@ -1356,7 +1356,7 @@ def update_product(
 def delete_product(
     product_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(require_permission("inventory_manage")),
 ):
     shop_id = get_user_shop_id(current_user)
     product = db.query(Product).filter(

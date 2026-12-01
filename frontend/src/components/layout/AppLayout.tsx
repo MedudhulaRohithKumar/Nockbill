@@ -54,7 +54,7 @@ interface NavItemDef {
 }
 
 export const AppLayout: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user, logout, hasPermission } = useAuth();
   const { settings } = useShop();
   const navigate = useNavigate();
   const location = useLocation();
@@ -126,28 +126,28 @@ export const AppLayout: React.FC = () => {
         return;
       }
 
-      if (e.key === 'F1') {
+      if (e.key === 'F1' && hasPermission('billing')) {
         e.preventDefault();
         navigate('/pos');
-      } else if (e.key === 'F2') {
+      } else if (e.key === 'F2' && hasPermission('inventory_view')) {
         e.preventDefault();
         navigate('/inventory');
-      } else if (e.key === 'F3' && isOwner) {
+      } else if (e.key === 'F3' && hasPermission('price_lists')) {
         e.preventDefault();
         navigate('/price-lists');
-      } else if (e.key === 'F4') {
+      } else if (e.key === 'F4' && hasPermission('purchases')) {
         e.preventDefault();
         navigate('/purchases');
-      } else if (e.key === 'F6') {
+      } else if (e.key === 'F6' && hasPermission('khata')) {
         e.preventDefault();
         navigate('/khata');
-      } else if (e.key === 'F7') {
+      } else if (e.key === 'F7' && hasPermission('returns')) {
         e.preventDefault();
         navigate('/returns');
-      } else if (e.key === 'F8') {
+      } else if (e.key === 'F8' && hasPermission('whatsapp_broadcast')) {
         e.preventDefault();
         navigate('/campaigns');
-      } else if (e.key === 'F10') {
+      } else if (e.key === 'F10' && hasPermission('reports')) {
         e.preventDefault();
         navigate('/analytics');
       }
@@ -155,7 +155,7 @@ export const AppLayout: React.FC = () => {
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [navigate, isOwner]);
+  }, [navigate, hasPermission]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -192,165 +192,181 @@ export const AppLayout: React.FC = () => {
     navigate('/login');
   };
 
-  const navItems: NavItemDef[] = useMemo(() => [
-    {
-      to: '/dashboard',
-      label: 'Dashboard',
-      icon: LayoutDashboard,
-      badge: 'LIVE',
-      flyoutTitle: 'Modern Fluid ERP Dashboard',
-      flyoutBadge: 'OVERVIEW',
-      flyoutItems: [
-        { to: '/dashboard', label: '🌾 Today’s Gross & Kharif Cycle' },
-        { to: '/dashboard', label: '⚡ Counter Till & Fast-Till Radar' },
-        { to: '/dashboard', label: '⚠️ FIFO Expiry Radar (<30 Days)' },
-        { to: '/khata?tab=compliance', label: '📜 Form O Allocated Quotas' },
-      ],
-    },
-    {
-      to: '/pos',
-      label: 'POS Billing',
-      icon: Receipt,
-      badge: 'Quick',
-      flyoutTitle: 'POS Quick Billing Terminal',
-      flyoutBadge: 'ACTIVE TILL',
-      flyoutItems: [
-        { to: '/pos', label: '⚡ New Invoice' },
-        { to: '/pos', label: '⚡ Fast Counter Bill' },
-        { to: '/pos?mode=invoices', label: '📜 Recent Invoices & 80mm Slips' },
-        { to: '/pos', label: '🔍 Instant Farmer Mobile Lookup' },
-      ],
-    },
-    {
-      to: '/returns',
-      label: 'Sales Returns',
-      icon: RotateCcw,
-      flyoutTitle: 'Sales Returns & Credit Notes',
-      flyoutBadge: 'REFUNDS',
-      flyoutItems: [
-        { to: '/returns', label: '🔄 Reverse Bill Search' },
-        { to: '/returns?mode=credit-note', label: '🧾 Issue GST Credit Note' },
-        { to: '/returns?mode=defect', label: '📦 Batch Defect & Quarantine' },
-      ],
-    },
-    {
-      to: '/khata',
-      label: 'Khata & Compliance',
-      icon: BookOpen,
-      badge: 'Credit',
-      flyoutTitle: 'Farmer Khata & Form O Compliance',
-      flyoutBadge: 'LEDGER',
-      flyoutItems: [
-        { to: '/khata?tab=farmers', label: '👥 Farmer Credit Ledger (Khata)' },
-        { to: '/khata?tab=suppliers', label: '🚚 Supplier Payables Ledger' },
-        { to: '/khata?tab=compliance', label: '🛡️ Form O Statutory Audit Register' },
-        { to: '/khata?tab=farmers', label: '💬 WhatsApp 1-Click Payment Chaser' },
-      ],
-    },
-    {
-      to: '/campaigns',
-      label: 'WhatsApp Broadcast',
-      icon: Send,
-      badge: 'Marketing',
-      flyoutTitle: 'WhatsApp Broadcast & Crop Campaigns',
-      flyoutBadge: 'META CLOUD',
-      flyoutItems: [
-        { to: '/campaigns', label: '📢 Seasonal Kharif/Rabi Outbreak Alert' },
-        { to: '/campaigns', label: '💬 Meta Cloud API Dispatcher' },
-        { to: '/campaigns', label: '📱 Live Smartphone Chat Simulator' },
-        { to: '/campaigns', label: '🏷️ Audience Cluster Matcher' },
-      ],
-    },
-    {
-      to: '/inventory',
-      label: 'Inventory & Stock',
-      icon: Package,
-      flyoutTitle: 'Inventory & Godown Stock Management',
-      flyoutBadge: 'STOCK',
-      flyoutItems: [
-        { to: '/inventory', label: '📦 SKU Master & FIFO Batches' },
-        { to: '/inventory', label: '🏷️ 50x25mm Barcode Label Simulator' },
-        { to: '/inventory', label: '⚠️ Near-Expiry Alerts (<45 Days)' },
-        { to: '/inventory', label: '📍 Godown Bay Allocation (Bays A-D)' },
-      ],
-    },
-    ...(isOwner
-      ? [
-          {
-            to: '/price-lists',
-            label: 'Price Lists',
-            icon: Tag,
-            badge: 'Owner',
-            flyoutTitle: 'Price Lists & Tier Pricing',
-            flyoutBadge: 'MARGINS',
-            flyoutItems: [
-              { to: '/price-lists', label: '🏷️ 4-Tier Price Matrix' },
-              { to: '/price-lists', label: '📊 Automated Margin Guardrails' },
-              { to: '/price-lists', label: '📜 Form O APMC Price Board PDF' },
-            ],
-          },
-        ]
-      : []),
-    {
-      to: '/purchases',
-      label: 'Inward Purchases',
-      icon: ShoppingBag,
-      flyoutTitle: 'Inward / Godown Purchases',
-      flyoutBadge: 'GRN',
-      flyoutItems: [
-        { to: '/purchases', label: '🚚 Inward Delivery Challan Entry' },
-        { to: '/purchases?mode=new', label: '📑 Supplier GST Tax Inward' },
-        { to: '/purchases', label: '📦 Godown Bay Intake Reconciliation' },
-      ],
-    },
-    {
-      to: '/reports',
-      label: 'GST & Reports',
-      icon: BarChart3,
-      flyoutTitle: 'GST & Statutory Reports',
-      flyoutBadge: 'AUDIT',
-      flyoutItems: [
-        { to: '/reports', label: '📊 GSTR-1 & B2C Daily Registers' },
-        { to: '/reports?type=form-o', label: '🌾 Form O State APMC Filings' },
-        { to: '/reports?type=hsn', label: '📑 HSN-wise Fertilizer & Pesticide Tax' },
-      ],
-    },
-    {
-      to: '/analytics',
-      label: 'Analytics',
-      icon: TrendingUp,
-      badge: 'Live',
-      flyoutTitle: 'Business Analytics & Insights',
-      flyoutBadge: 'METRICS',
-      flyoutItems: [
-        { to: '/analytics', label: '📈 Seasonal Margin Velocity Curve' },
-        { to: '/analytics', label: '🍩 Category Profit Mix (FCO vs CIB vs Seeds)' },
-        { to: '/analytics', label: '⏳ Credit Aging Risk Brackets' },
-        { to: '/analytics', label: '🤖 Agri Doctor Restocking Radar' },
-      ],
-    },
-    {
-      to: '/settings',
-      label: 'Settings & Config',
-      icon: Settings,
-      flyoutTitle: 'Store Settings & Hardware Config',
-      flyoutBadge: 'ADMIN',
-      flyoutItems: [
-        { to: '/settings', label: '🏪 Dealership & APMC Profile' },
-        { to: '/settings', label: '🖨️ ESC/POS 80mm Thermal Hardware' },
-        { to: '/settings', label: '💳 Canara Bank Merchant Dynamic UPI QR' },
-        { to: '/settings', label: '👥 Cashier & RBAC Terminal PINs' },
-      ],
-    },
-  ], [isOwner]);
+  const navItems: NavItemDef[] = useMemo(() => {
+    const items: NavItemDef[] = [
+      {
+        to: '/dashboard',
+        label: 'Dashboard',
+        icon: LayoutDashboard,
+        badge: 'LIVE',
+        flyoutTitle: 'Modern Fluid ERP Dashboard',
+        flyoutBadge: 'OVERVIEW',
+        flyoutItems: [
+          { to: '/dashboard', label: 'Today’s Gross & Sales Summary' },
+          { to: '/dashboard', label: 'Counter Till & Fast-Till Radar' },
+          { to: '/dashboard', label: 'FIFO Expiry Radar (<30 Days)' },
+        ],
+      },
+    ];
+    if (hasPermission('billing')) {
+      items.push({
+        to: '/pos',
+        label: 'POS Billing',
+        icon: Receipt,
+        badge: 'Quick',
+        flyoutTitle: 'POS Quick Billing Terminal',
+        flyoutBadge: 'ACTIVE TILL',
+        flyoutItems: [
+          { to: '/pos', label: 'New Invoice' },
+          { to: '/pos', label: 'Fast Counter Bill' },
+          { to: '/pos?mode=invoices', label: 'Recent Invoices & 80mm Slips' },
+          { to: '/pos', label: 'Instant Farmer Mobile Lookup' },
+        ],
+      });
+    }
+    if (hasPermission('returns')) {
+      items.push({
+        to: '/returns',
+        label: 'Sales Returns',
+        icon: RotateCcw,
+        flyoutTitle: 'Sales Returns & Credit Notes',
+        flyoutBadge: 'REFUNDS',
+        flyoutItems: [
+          { to: '/returns', label: 'Reverse Bill Search' },
+          { to: '/returns?mode=credit-note', label: 'Issue GST Credit Note' },
+          { to: '/returns?mode=defect', label: 'Batch Defect & Quarantine' },
+        ],
+      });
+    }
+    if (hasPermission('khata')) {
+      items.push({
+        to: '/khata',
+        label: 'Khata & Compliance',
+        icon: BookOpen,
+        badge: 'Credit',
+        flyoutTitle: 'Farmer Khata & Form O Compliance',
+        flyoutBadge: 'LEDGER',
+        flyoutItems: [
+          { to: '/khata?tab=farmers', label: 'Farmer Credit Ledger (Khata)' },
+          { to: '/khata?tab=suppliers', label: 'Supplier Payables Ledger' },
+          { to: '/khata?tab=compliance', label: 'Form O Statutory Audit Register' },
+        ],
+      });
+    }
+    if (hasPermission('whatsapp_broadcast')) {
+      items.push({
+        to: '/campaigns',
+        label: 'WhatsApp Broadcast',
+        icon: Send,
+        badge: 'Marketing',
+        flyoutTitle: 'WhatsApp Broadcast & Crop Campaigns',
+        flyoutBadge: 'META CLOUD',
+        flyoutItems: [
+          { to: '/campaigns', label: 'Seasonal Outbreak Alert' },
+          { to: '/campaigns', label: 'WhatsApp Campaign Dispatcher' },
+          { to: '/campaigns', label: 'Audience Cluster Matcher' },
+        ],
+      });
+    }
+    if (hasPermission('inventory_view')) {
+      items.push({
+        to: '/inventory',
+        label: 'Inventory & Stock',
+        icon: Package,
+        badge: hasPermission('inventory_manage') || hasPermission('inventory_refill') ? undefined : 'Read Only',
+        flyoutTitle: 'Inventory & Godown Stock Management',
+        flyoutBadge: 'STOCK',
+        flyoutItems: [
+          { to: '/inventory', label: 'SKU Master & FIFO Batches' },
+          { to: '/inventory', label: '50x25mm Barcode Label Simulator' },
+          { to: '/inventory', label: 'Near-Expiry Alerts (<45 Days)' },
+        ],
+      });
+    }
+    if (hasPermission('price_lists')) {
+      items.push({
+        to: '/price-lists',
+        label: 'Price Lists',
+        icon: Tag,
+        badge: 'Owner',
+        flyoutTitle: 'Price Lists & Tier Pricing',
+        flyoutBadge: 'MARGINS',
+        flyoutItems: [
+          { to: '/price-lists', label: '4-Tier Price Matrix' },
+          { to: '/price-lists', label: 'Automated Margin Guardrails' },
+        ],
+      });
+    }
+    if (hasPermission('purchases')) {
+      items.push({
+        to: '/purchases',
+        label: 'Inward Purchases',
+        icon: ShoppingBag,
+        flyoutTitle: 'Inward / Godown Purchases',
+        flyoutBadge: 'GRN',
+        flyoutItems: [
+          { to: '/purchases', label: 'Inward Delivery Challan Entry' },
+          { to: '/purchases?mode=new', label: 'Supplier GST Tax Inward' },
+        ],
+      });
+    }
+    if (hasPermission('reports')) {
+      items.push(
+        {
+          to: '/reports',
+          label: 'GST & Reports',
+          icon: BarChart3,
+          flyoutTitle: 'GST & Statutory Reports',
+          flyoutBadge: 'AUDIT',
+          flyoutItems: [
+            { to: '/reports', label: 'GSTR-1 & B2C Daily Registers' },
+            { to: '/reports?type=form-o', label: 'Form O State Filings' },
+            { to: '/reports?type=hsn', label: 'HSN-wise Tax Summary' },
+          ],
+        },
+        {
+          to: '/analytics',
+          label: 'Analytics',
+          icon: TrendingUp,
+          badge: 'Live',
+          flyoutTitle: 'Business Analytics & Insights',
+          flyoutBadge: 'METRICS',
+          flyoutItems: [
+            { to: '/analytics', label: 'Seasonal Margin Velocity Curve' },
+            { to: '/analytics', label: 'Category Profit Mix' },
+            { to: '/analytics', label: 'Credit Aging Risk Brackets' },
+          ],
+        },
+      );
+    }
+    if (isOwner) {
+      items.push({
+        to: '/settings',
+        label: 'Settings & Config',
+        icon: Settings,
+        flyoutTitle: 'Store Settings & Invoice Studio',
+        flyoutBadge: 'ADMIN',
+        flyoutItems: [
+          { to: '/settings', label: 'Store & Licenses Profile' },
+          { to: '/settings', label: 'Custom Invoice Templates' },
+          { to: '/settings', label: 'Bank & Merchant UPI QR' },
+          { to: '/settings', label: 'Staff & RBAC Permissions' },
+        ],
+      });
+    }
+    return items;
+  }, [hasPermission, isOwner]);
 
-  const bottomNavItems = [
-    { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { to: '/pos', label: 'Billing', icon: Receipt },
-    { to: '/inventory', label: 'Stock', icon: Package },
-    { to: '/khata', label: 'Credit', icon: BookOpen },
-    { to: '/reports', label: 'Reports', icon: BarChart3 },
-  ];
+  const bottomNavItems = useMemo(() => {
+    const list: Array<{ to: string; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+      { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    ];
+    if (hasPermission('billing')) list.push({ to: '/pos', label: 'Billing', icon: Receipt });
+    if (hasPermission('inventory_view')) list.push({ to: '/inventory', label: 'Stock', icon: Package });
+    if (hasPermission('khata')) list.push({ to: '/khata', label: 'Credit', icon: BookOpen });
+    if (hasPermission('reports')) list.push({ to: '/reports', label: 'Reports', icon: BarChart3 });
+    return list;
+  }, [hasPermission]);
 
   // User initials for the bottom profile badge
   const userInitials = useMemo(() => {
@@ -642,18 +658,20 @@ export const AppLayout: React.FC = () => {
                 </div>
 
                 <div className="space-y-1">
-                  <Link
-                    to="/settings"
-                    role="menuitem"
-                    onClick={() => setShowProfileMenu(false)}
-                    className="flex items-center justify-between px-2.5 py-2 text-xs text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-slate-800 rounded-lg transition-colors"
-                  >
-                    <span className="flex items-center gap-2">
-                      <KeyRound className="w-3.5 h-3.5 text-slate-400" />
-                      <span>Store Settings &amp; Terminal PIN</span>
-                    </span>
-                    <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-                  </Link>
+                  {isOwner && (
+                    <Link
+                      to="/settings"
+                      role="menuitem"
+                      onClick={() => setShowProfileMenu(false)}
+                      className="flex items-center justify-between px-2.5 py-2 text-xs text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                    >
+                      <span className="flex items-center gap-2">
+                        <KeyRound className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Store Settings &amp; Terminal PIN</span>
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                    </Link>
+                  )}
 
                   {isOwner && (
                     <Link

@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { User, UserRole } from '../types';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { User, UserRole, ModulePermissionKey, ModulePermissions, DEFAULT_STAFF_PERMISSIONS } from '../types';
 import { authApi, GoogleAuthOptions } from '../api';
 
 interface AuthContextType {
@@ -7,11 +7,33 @@ interface AuthContextType {
   token: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  hasPermission: (perm: ModulePermissionKey) => boolean;
   login: (username: string, password: string, captchaToken: string, captchaCode: string, shopAccountId?: string) => Promise<void>;
   loginWithGoogle: (credential: string, options?: GoogleAuthOptions | string) => Promise<any>;
   register: (payload: any) => Promise<any>;
   activateSubscription: (payload: any) => Promise<any>;
   logout: () => void;
+}
+
+function resolveUserPermissions(role: UserRole, raw?: Partial<ModulePermissions> | null): ModulePermissions {
+  if (role === 'owner') {
+    return Object.keys(DEFAULT_STAFF_PERMISSIONS).reduce((acc, k) => {
+      acc[k as ModulePermissionKey] = true;
+      return acc;
+    }, {} as ModulePermissions);
+  }
+  const merged: ModulePermissions = { ...DEFAULT_STAFF_PERMISSIONS };
+  if (raw) {
+    for (const key of Object.keys(DEFAULT_STAFF_PERMISSIONS) as ModulePermissionKey[]) {
+      if (typeof raw[key] === 'boolean') {
+        merged[key] = raw[key] as boolean;
+      }
+    }
+  }
+  if (merged.inventory_manage || merged.inventory_refill) {
+    merged.inventory_view = true;
+  }
+  return merged;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -50,8 +72,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             username: res.username,
             full_name: res.name || (role === 'owner' ? 'Shop Owner' : 'Billing Operator'),
             role,
+            email: res.email || undefined,
+            phone: res.phone || undefined,
             subscription_status: res.subscription_status || 'PENDING',
             is_active: res.is_active ?? true,
+            module_permissions: resolveUserPermissions(role, res.module_permissions),
           };
           setUser(userData);
         } else {
@@ -96,7 +121,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       full_name: data.name || (role === 'owner' ? 'Shop Owner' : 'Billing Operator'),
       role,
       subscription_status: data.subscription_status || 'PENDING',
-      is_active: true
+      is_active: true,
+      module_permissions: resolveUserPermissions(role, (data as any).module_permissions),
     };
     setUser(userInfo);
   };
@@ -112,13 +138,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('user');
     setToken(null);
 
+    const gRole: UserRole = data.role === 'OWNER' ? 'owner' : 'operator';
     const userInfo: User = {
       id: data.user_id || 1,
       username: data.username,
       full_name: data.name || data.username,
-      role: (data.role === 'OWNER' ? 'owner' : 'operator') as UserRole,
+      role: gRole,
       subscription_status: data.subscription_status || 'ACTIVE',
-      is_active: true
+      is_active: true,
+      module_permissions: resolveUserPermissions(gRole, (data as any).module_permissions),
     };
     setUser(userInfo);
     return data;
@@ -138,7 +166,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       full_name: data.name,
       role: 'owner',
       subscription_status: data.subscription_status || 'PENDING',
-      is_active: true
+      is_active: true,
+      module_permissions: resolveUserPermissions('owner'),
     };
     setUser(userInfo);
     return data;
@@ -165,8 +194,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setToken(null);
   };
 
+  const hasPermission = useCallback(
+    (perm: ModulePermissionKey): boolean => {
+      if (!user) return false;
+      if (user.role === 'owner') return true;
+      const resolved = resolveUserPermissions(user.role, user.module_permissions);
+      return Boolean(resolved[perm]);
+    },
+    [user]
+  );
+
   return (
-    <AuthContext.Provider value={{ user, token, isAuthenticated: !!user, isLoading, login, loginWithGoogle, register, activateSubscription, logout }}>
+    <AuthContext.Provider value={{ user, token, isAuthenticated: !!user, isLoading, hasPermission, login, loginWithGoogle, register, activateSubscription, logout }}>
       {children}
     </AuthContext.Provider>
   );

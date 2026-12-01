@@ -107,6 +107,8 @@ class User(Base):
     email_verified = Column(Boolean, default=True, nullable=False)
     # Incremented on logout and password reset to immediately revoke all previously issued JWTs (S6).
     token_version = Column(Integer, default=1, nullable=False)
+    # JSON map of per-module staff permissions; null falls back to default staff access (Billing + Inventory Read-Only).
+    module_permissions = Column(Text, nullable=True)
     shop_id = Column(Integer, ForeignKey("shop_settings.id"), nullable=False, index=True)
     subscription_status = Column(String(20), default="ACTIVE")
     is_active = Column(Boolean, default=True)

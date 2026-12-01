@@ -16,7 +16,7 @@ from app.schemas.schemas import (
     SalesReturnCreate, SalesReturnResponse, InvoiceReturnLookupResponse,
     ReturnEligibleItem, SalesReturnItemResponse
 )
-from app.utils.auth import get_current_user, get_user_shop_id, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, require_permission
 from app.utils.errors import internal_server_error
 from app.utils.helpers import sanitize_download_filename
 from app.utils.idempotency import get_idempotent_replay, resolve_idempotency_key, save_idempotent_response
@@ -154,7 +154,7 @@ def process_sales_return(
     payload: SalesReturnCreate,
     request: Request = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(require_permission("returns")),
 ):
     """
     Process a sales return:

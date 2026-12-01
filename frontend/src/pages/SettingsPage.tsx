@@ -24,7 +24,15 @@ import {
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { useAuth } from '../context/AuthContext';
-import { ShopSettings, IamUser, InvoiceTemplateId, Sale } from '../types';
+import {
+  ShopSettings,
+  IamUser,
+  InvoiceTemplateId,
+  Sale,
+  ModulePermissionKey,
+  ModulePermissions,
+  DEFAULT_STAFF_PERMISSIONS,
+} from '../types';
 import {
   sanitizeTextInput,
   sanitizeCodeInput,
@@ -200,6 +208,24 @@ const ROLE_OPTIONS = [
   { value: 'OWNER', label: 'Shop Owner' },
 ];
 
+const STAFF_PERMISSION_OPTIONS: Array<{
+  key: ModulePermissionKey;
+  label: string;
+  defaultLabel?: string;
+}> = [
+  { key: 'billing', label: 'POS Billing', defaultLabel: 'Default' },
+  { key: 'inventory_view', label: 'Stock & Inventory (Read-Only)', defaultLabel: 'Default' },
+  { key: 'inventory_manage', label: 'Inventory Add / Edit / Adjust' },
+  { key: 'inventory_refill', label: 'Stock Refill (Inward Batch)' },
+  { key: 'returns', label: 'Sales Returns & Credit Notes' },
+  { key: 'whatsapp_broadcast', label: 'WhatsApp Broadcast' },
+  { key: 'khata', label: 'Khata & Compliance Ledger' },
+  { key: 'purchases', label: 'Inward Purchases' },
+  { key: 'reports', label: 'GST Reports & Analytics' },
+  { key: 'expenses', label: 'Shop Expenses' },
+  { key: 'price_lists', label: 'Price Lists' },
+];
+
 const SAMPLE_PREVIEW_SALE: Sale = {
   id: 108,
   invoice_number: 'KSK-202612-00108',
@@ -306,6 +332,7 @@ export const SettingsPage: React.FC = () => {
   const [userPhone, setUserPhone] = useState<string>('');
   const [userEmail, setUserEmail] = useState<string>('');
   const [userPassword, setUserPassword] = useState<string>('');
+  const [userPerms, setUserPerms] = useState<ModulePermissions>({ ...DEFAULT_STAFF_PERMISSIONS });
   const [isSavingUser, setIsSavingUser] = useState<boolean>(false);
   const [pendingDeleteUser, setPendingDeleteUser] = useState<IamUser | null>(null);
 
@@ -557,6 +584,7 @@ export const SettingsPage: React.FC = () => {
     setUserPhone('');
     setUserEmail('');
     setUserPassword('');
+    setUserPerms({ ...DEFAULT_STAFF_PERMISSIONS });
     setShowUserModal(true);
   };
 
@@ -568,7 +596,18 @@ export const SettingsPage: React.FC = () => {
     setUserPhone(u.phone || '');
     setUserEmail(u.email || '');
     setUserPassword('');
+    setUserPerms({ ...DEFAULT_STAFF_PERMISSIONS, ...(u.module_permissions || {}) });
     setShowUserModal(true);
+  };
+
+  const handleToggleUserPerm = (key: ModulePermissionKey, checked: boolean) => {
+    setUserPerms((prev) => {
+      const next: ModulePermissions = { ...prev, [key]: checked };
+      if ((key === 'inventory_manage' || key === 'inventory_refill') && checked) {
+        next.inventory_view = true;
+      }
+      return next;
+    });
   };
 
   const handleSaveUser = async (e: React.FormEvent) => {
@@ -582,6 +621,7 @@ export const SettingsPage: React.FC = () => {
           email: userEmail || undefined,
           role: userRole,
           password: userPassword || undefined,
+          module_permissions: userRole === 'STAFF' ? userPerms : undefined,
         });
         showNotification(`Operator "${userName}" updated.`);
       } else {
@@ -597,6 +637,7 @@ export const SettingsPage: React.FC = () => {
           role: userRole,
           phone: userPhone || undefined,
           email: userEmail || undefined,
+          module_permissions: userRole === 'STAFF' ? userPerms : undefined,
         });
         showNotification(`Added operator "${userName}".`);
       }
@@ -1544,6 +1585,7 @@ export const SettingsPage: React.FC = () => {
                     <th className="py-2.5 pr-3">Name</th>
                     <th className="py-2.5 pr-3">Username</th>
                     <th className="py-2.5 pr-3">Role</th>
+                    <th className="py-2.5 pr-3">Module Access</th>
                     <th className="py-2.5 pr-3">Contact</th>
                     {isOwner && <th className="py-2.5 text-right">Actions</th>}
                   </tr>
@@ -1563,6 +1605,26 @@ export const SettingsPage: React.FC = () => {
                         >
                           {u.role}
                         </span>
+                      </td>
+                      <td className="py-3 pr-3">
+                        {u.role === 'OWNER' ? (
+                          <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                            Full Admin Access
+                          </span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1 max-w-xs">
+                            {STAFF_PERMISSION_OPTIONS.filter(
+                              (opt) => ({ ...DEFAULT_STAFF_PERMISSIONS, ...(u.module_permissions || {}) })[opt.key]
+                            ).map((opt) => (
+                              <span
+                                key={opt.key}
+                                className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-semibold"
+                              >
+                                {opt.label}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 pr-3 text-slate-600 dark:text-slate-400">
                         {u.phone || u.email || '-'}
@@ -1601,7 +1663,7 @@ export const SettingsPage: React.FC = () => {
       {/* Staff Add/Edit Modal */}
       {showUserModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 w-full max-w-md p-5 shadow-xl space-y-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-black text-slate-900 dark:text-white">
                 {editingUserId ? 'Edit Operator' : 'Add Operator'}
@@ -1692,6 +1754,41 @@ export const SettingsPage: React.FC = () => {
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                 />
               </div>
+
+              {userRole === 'STAFF' && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3 space-y-2">
+                  <div>
+                    <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                      Module Access Permissions
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Default: POS Billing + Stock &amp; Inventory (Read-Only). Enable extra modules as needed.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                    {STAFF_PERMISSION_OPTIONS.map((opt) => {
+                      const controlId = `perm_${opt.key}`;
+                      return (
+                        <label
+                          key={opt.key}
+                          htmlFor={controlId}
+                          className="flex items-center gap-2 cursor-pointer p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800"
+                        >
+                          <input
+                            id={controlId}
+                            type="checkbox"
+                            checked={Boolean(userPerms[opt.key])}
+                            onChange={(e) => handleToggleUserPerm(opt.key, e.target.checked)}
+                            className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                          />
+                          <span className="truncate">{opt.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"

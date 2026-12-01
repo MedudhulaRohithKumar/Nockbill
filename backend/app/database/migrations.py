@@ -27,6 +27,7 @@ COLUMN_MIGRATIONS: List[Tuple[str, str, str]] = [
     ("users", "google_sub", "VARCHAR(64)"),
     ("users", "email_verified", "BOOLEAN DEFAULT TRUE"),
     ("users", "token_version", "INTEGER DEFAULT 1"),
+    ("users", "module_permissions", "TEXT"),
     ("shop_settings", "proprietor_name", "VARCHAR(200)"),
     ("shop_settings", "address_line1", "VARCHAR(500)"),
     ("shop_settings", "address_line2", "VARCHAR(500)"),

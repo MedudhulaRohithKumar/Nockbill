@@ -292,6 +292,38 @@ async function runFrontendSuite() {
   totalAssertions += 6;
   console.log('✓ [Test 3j] English-only WhatsApp broadcast/dashboard & searchable Settings UX verified');
 
+  // Test 3k: In-app dashboard toasts (zero browser alert/confirm), granular staff RBAC, & mobile Inventory/Broadcast layout
+  const inventoryTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/InventoryPage.tsx'), 'utf8');
+  const priceListsTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/PriceListsPage.tsx'), 'utf8');
+  const authContextTsx = fs.readFileSync(path.join(SRC_DIR, 'context/AuthContext.tsx'), 'utf8');
+  const toastContextTsx = fs.readFileSync(path.join(SRC_DIR, 'context/ToastContext.tsx'), 'utf8');
+
+  assert.ok(
+    toastContextTsx.includes('role="status"') &&
+      appTsx.includes('<ToastProvider>') &&
+      !/\balert\(/.test(inventoryTsx) &&
+      !priceListsTsx.includes('window.confirm('),
+    'Notifications and confirmations must use in-app ToastProvider/modals instead of browser alert()/window.confirm()'
+  );
+  assert.ok(
+    authContextTsx.includes('hasPermission') &&
+      appTsx.includes('<PermissionRoute') &&
+      appLayoutTsx.includes("hasPermission('whatsapp_broadcast')") &&
+      settingsTsx.includes('STAFF_PERMISSION_OPTIONS') &&
+      inventoryTsx.includes('Read-Only Stock Access'),
+    'Frontend must enforce per-module staff permissions with default read-only stock and admin toggles'
+  );
+  assert.ok(
+    inventoryTsx.includes('overflow-x-hidden') &&
+      inventoryTsx.includes('md:hidden divide-y') &&
+      inventoryTsx.includes('All Godown Locations') &&
+      marketingTsx.includes('overflow-x-hidden') &&
+      marketingTsx.includes('text-base sm:text-2xl'),
+    'InventoryPage and MarketingPage must prevent horizontal overflow and scale typography cleanly on mobile'
+  );
+  totalAssertions += 3;
+  console.log('✓ [Test 3k] Dashboard toast notifications, staff module RBAC, & mobile Inventory/Broadcast UI verified');
+
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;
   console.log(`✓ [Test 3c] Executed frontend TypeScript runtime unit tests (${runtimeAssertions} assertions passed)`);

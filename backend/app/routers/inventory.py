@@ -9,7 +9,7 @@ from app.models.models import (
 )
 from app.schemas.schemas import InventoryAdjustRequest
 from app.routers.products import serialize_product
-from app.utils.auth import get_current_user, get_user_shop_id, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, require_permission
 from app.utils.stock_sync import sync_batch_stock_delta, sync_variant_stock
 
 router = APIRouter(prefix="/api/inventory", tags=["Inventory"])
@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/inventory", tags=["Inventory"])
 def adjust_inventory(
     payload: InventoryAdjustRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(require_permission("inventory_manage")),
 ):
     shop_id = get_user_shop_id(current_user)
     product = db.query(Product).filter(

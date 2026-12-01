@@ -34,13 +34,14 @@ from app.models.models import (
     User,
 )
 from app.reports.ledger_pdfs import generate_structured_table_pdf
-from app.utils.auth import get_current_user, get_user_shop_id, is_owner, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, is_owner, require_permission
 from app.utils.helpers import sanitize_code, sanitize_download_filename, sanitize_text, validate_phone
 from app.utils.idempotency import get_idempotent_replay, resolve_idempotency_key, save_idempotent_response
 
 router = APIRouter(prefix="/api/khata", tags=["Khata, Onboarding & Compliance"])
 
 _DEC_ZERO = Decimal("0.00")
+_REQUIRE_KHATA_ACCESS = require_permission("khata")
 
 # Curated Indian Krishi Seva Kendra Master Product Catalog
 MASTER_AGRI_CATALOG: List[dict] = [
@@ -590,7 +591,7 @@ def lookup_customer_for_pos(
 @router.get("/suppliers")
 def list_supplier_khata(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(_REQUIRE_KHATA_ACCESS),
 ):
     """Aggregate Supplier Khata (Accounts Payable) across all inward purchase bills and payouts."""
     shop_id = get_user_shop_id(current_user)
@@ -771,7 +772,7 @@ def get_master_agri_catalog_templates(
 def import_master_agri_catalog(
     payload: CatalogImportRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(_REQUIRE_KHATA_ACCESS),
 ):
     """One-click bulk import of curated Indian Fertilizer, Pesticide, and Seed products into the shop."""
     shop_id = current_user.shop_id
@@ -891,7 +892,7 @@ def import_master_agri_catalog(
 def apply_expiry_clearance_discount(
     payload: ExpiryClearanceRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_owner),
+    current_user: User = Depends(_REQUIRE_KHATA_ACCESS),
 ):
     """Apply a 1-Click Clearance Discount (%) to a near-expiry product, its batches, and variants."""
     shop_id = get_user_shop_id(current_user)

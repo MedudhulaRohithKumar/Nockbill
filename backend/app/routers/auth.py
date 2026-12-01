@@ -34,8 +34,10 @@ from app.utils.auth import (
     create_user_access_token,
     get_current_user,
     get_current_user_optional,
+    get_effective_permissions,
     hash_password,
     require_owner,
+    serialize_module_permissions,
     verify_password,
 )
 from app.utils.captcha import generate_captcha_challenge, verify_captcha_challenge
@@ -96,6 +98,7 @@ def _serialize_user(user: User) -> UserResponse:
             or "ACTIVE"
         ),
         is_active=bool(user.is_active),
+        module_permissions=get_effective_permissions(user),
         created_at=user.created_at,
     )
 
@@ -345,6 +348,7 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
             or user.subscription_status
             or "ACTIVE"
         ),
+        module_permissions=get_effective_permissions(user),
     )
 
 
@@ -1274,6 +1278,7 @@ def google_auth(payload: GoogleAuthRequest, request: Request, response: Response
             or "ACTIVE"
         ),
         credentials=created_credentials,
+        module_permissions=get_effective_permissions(user),
     )
     db.commit()
     db.close()
@@ -1367,6 +1372,11 @@ def create_user(
         email_verified=False,
         password_hash=hash_password(payload.password),
         role=payload.role,
+        module_permissions=(
+            None
+            if payload.role == UserRole.OWNER
+            else serialize_module_permissions(payload.module_permissions)
+        ),
         shop_id=current_user.shop_id,
         subscription_status=current_user.subscription_status or "ACTIVE",
         is_active=True,
@@ -1456,6 +1466,8 @@ def update_shop_user(
         target.phone = payload.phone
     if payload.role is not None:
         target.role = payload.role
+    if payload.module_permissions is not None and target.role != UserRole.OWNER:
+        target.module_permissions = serialize_module_permissions(payload.module_permissions)
 
     should_revoke_tokens = False
     if payload.is_active is not None:
