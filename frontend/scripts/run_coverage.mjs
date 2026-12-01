@@ -358,8 +358,18 @@ async function runFrontendSuite() {
       !indexHtml.includes('preconnect" href="https://d2ol7oe51mr4n9.cloudfront.net'),
     'Lighthouse SEO robots.txt, non-aborting unauthorized event, per-route titles, and preconnect hygiene verified'
   );
-  totalAssertions += 4;
-  console.log('✓ [Test 3l] Live Store Notifications, HomePage dark mode, readable CAPTCHA, & Lighthouse fixes verified');
+  assert.ok(
+    homeTsx.includes('hero-ambient-video') &&
+      homeTsx.includes('kind="captions"') &&
+      !homeTsx.includes('label="English (Ambient Visual Description)"\n              default') &&
+      homeTsx.includes('stacking-feature-card') &&
+      indexCss.includes('overflow-x-clip') &&
+      indexCss.includes('.hero-ambient-video::cue') &&
+      indexCss.includes('.stacking-feature-card'),
+    'HomePage must suppress visible ambient video captions and render sticky stacking scroll cards'
+  );
+  totalAssertions += 5;
+  console.log('✓ [Test 3l] Live Store Notifications, HomePage dark mode, readable CAPTCHA, stacking scroll & Lighthouse fixes verified');
 
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;

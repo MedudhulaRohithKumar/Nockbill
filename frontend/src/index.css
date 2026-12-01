@@ -44,8 +44,34 @@
 
 @layer base {
   body {
-    @apply text-slate-800 bg-slate-50 dark:bg-slate-950 dark:text-slate-100 min-h-screen overflow-x-hidden transition-colors;
+    @apply text-slate-800 bg-slate-50 dark:bg-slate-950 dark:text-slate-100 min-h-screen overflow-x-clip transition-colors;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+.hero-ambient-video::cue {
+  opacity: 0;
+  color: transparent;
+  background: transparent;
+}
+
+/* Stacking scroll cards for Landing Page Platform Features */
+.stacking-feature-card {
+  position: sticky;
+  top: calc(4.5rem + var(--stack-index, 0) * 0.65rem);
+  transition: transform 0.3s ease, opacity 0.3s ease, box-shadow 0.3s ease;
+  will-change: transform;
+}
+
+@media (min-width: 768px) {
+  .stacking-feature-card {
+    top: calc(5.25rem + var(--stack-index, 0) * 1.15rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stacking-feature-card {
+    transition: none;
   }
 }
 

@@ -450,6 +450,7 @@ export const HomePage: React.FC = () => {
   // Stacking Card state
   const [activeCardIndex, setActiveCardIndex] = useState<number>(0);
   const [expandedFeatureId, setExpandedFeatureId] = useState<string | null>('billing');
+  const stackCardRefs = useRef<(HTMLDivElement | null)[]>([]);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     if (typeof document !== 'undefined') {
       return document.documentElement.classList.contains('dark') || !document.cookie.includes('theme=light');
@@ -510,6 +511,46 @@ export const HomePage: React.FC = () => {
     return () => {
       window.removeEventListener('load', scheduleVideo);
       if (timerId) clearTimeout(timerId);
+    };
+  }, []);
+
+  const scrollToDeckCard = (idx: number) => {
+    setActiveCardIndex(idx);
+    const targetCard = STACKED_CARDS[idx];
+    const anchor = targetCard ? document.getElementById(`stack-anchor-${targetCard.id}`) : null;
+    if (anchor) {
+      anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let frameId: number | null = null;
+    const syncActiveStackCard = () => {
+      frameId = null;
+      const thresholdY = 170;
+      let currentIdx = 0;
+      for (let i = 0; i < stackCardRefs.current.length; i += 1) {
+        const node = stackCardRefs.current[i];
+        if (!node) continue;
+        const rect = node.getBoundingClientRect();
+        if (rect.top <= thresholdY + i * 18) {
+          currentIdx = i;
+        }
+      }
+      setActiveCardIndex((prev) => (prev === currentIdx ? prev : currentIdx));
+    };
+
+    const handleScroll = () => {
+      if (frameId === null) {
+        frameId = window.requestAnimationFrame(syncActiveStackCard);
+      }
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (frameId !== null) window.cancelAnimationFrame(frameId);
     };
   }, []);
 
@@ -684,7 +725,7 @@ export const HomePage: React.FC = () => {
             playsInline
             preload="none"
             aria-label="Ambient pastoral meadow clouds drifting across sunlit sky"
-            className="absolute inset-0 w-full h-full object-cover pointer-events-none opacity-35 transition-opacity duration-1000"
+            className="hero-ambient-video absolute inset-0 w-full h-full object-cover pointer-events-none opacity-35 transition-opacity duration-1000"
           >
             {enableAmbientVideo && (
               <source
@@ -697,7 +738,6 @@ export const HomePage: React.FC = () => {
               src="/captions/hero-ambient.vtt"
               srcLang="en"
               label="English (Ambient Visual Description)"
-              default
             />
           </video>
 
@@ -785,11 +825,7 @@ export const HomePage: React.FC = () => {
             {/* Card 1: 3D POS Counter */}
             <button
               type="button"
-              onClick={() => {
-                const el = document.getElementById('platform-features');
-                if (el) el.scrollIntoView({ behavior: 'smooth' });
-                setActiveCardIndex(0);
-              }}
+              onClick={() => scrollToDeckCard(0)}
               className="group relative rounded-2xl overflow-hidden shadow-2xl bg-slate-900/95 transition-all duration-300 hover:-translate-y-1.5 hover:shadow-emerald-950/50 cursor-pointer border border-white/20 text-left w-full"
             >
               <div className="h-36 sm:h-40 w-full overflow-hidden relative bg-emerald-950/60">
@@ -866,11 +902,7 @@ export const HomePage: React.FC = () => {
             {/* Card 3: 3D Khata & Compliance */}
             <button
               type="button"
-              onClick={() => {
-                const el = document.getElementById('platform-features');
-                if (el) el.scrollIntoView({ behavior: 'smooth' });
-                setActiveCardIndex(1);
-              }}
+              onClick={() => scrollToDeckCard(1)}
               className="group relative rounded-2xl overflow-hidden shadow-2xl bg-slate-900/95 transition-all duration-300 hover:-translate-y-1.5 hover:shadow-amber-950/50 cursor-pointer border border-white/20 text-left w-full"
             >
               <div className="h-36 sm:h-40 w-full overflow-hidden relative bg-emerald-950/60">
@@ -1014,7 +1046,7 @@ export const HomePage: React.FC = () => {
                     key={card.id}
                     type="button"
                     aria-label={`Select feature deck ${card.index}: ${card.title}`}
-                    onClick={() => setActiveCardIndex(idx)}
+                    onClick={() => scrollToDeckCard(idx)}
                     className={`px-3 py-1.5 rounded-xl font-mono text-xs font-bold transition-all cursor-pointer ${
                       activeCardIndex === idx
                         ? 'bg-emerald-800 dark:bg-emerald-500 text-white dark:text-slate-950 shadow-sm ring-2 ring-emerald-500/30'
@@ -1028,67 +1060,81 @@ export const HomePage: React.FC = () => {
             </div>
           </div>
 
-          {/* ─── INTERACTIVE STACKING CARDS CONTAINER ────────────────────────── */}
-          <div className="relative space-y-6">
+          {/* ─── INTERACTIVE STICKY STACKING CARDS CONTAINER ─────────────────── */}
+          <div className="relative space-y-8 sm:space-y-10 pb-8">
             {STACKED_CARDS.map((card, cardIdx) => {
               const isSelected = activeCardIndex === cardIdx;
+              const isStackedBehind = cardIdx < activeCardIndex;
               return (
                 <div
                   key={card.id}
-                  className={`rounded-3xl border transition-all duration-300 overflow-hidden ${
-                    isSelected
-                      ? `bg-white dark:bg-slate-900 shadow-xl ${card.accentBorder} ring-2 ring-emerald-500/20`
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 shadow-sm'
-                  }`}
+                  id={`stack-anchor-${card.id}`}
+                  ref={(el) => {
+                    stackCardRefs.current[cardIdx] = el;
+                  }}
+                  className="scroll-mt-24"
                 >
-                  {/* Card Header Banner */}
-                  <button
-                    type="button"
-                    aria-expanded={isSelected}
-                    onClick={() => setActiveCardIndex(cardIdx)}
-                    className={`w-full text-left p-5 sm:p-6 flex items-center justify-between cursor-pointer border-b transition-colors ${
+                  <div
+                    style={{ '--stack-index': cardIdx, zIndex: 10 + cardIdx } as React.CSSProperties}
+                    className={`stacking-feature-card rounded-3xl border overflow-hidden ${
                       isSelected
-                        ? 'bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 text-white border-emerald-800/60'
-                        : 'bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800/90 text-slate-900 dark:text-slate-100 border-slate-200 dark:border-slate-800'
+                        ? `bg-white dark:bg-slate-900 shadow-2xl ${card.accentBorder} ring-2 ring-emerald-500/30 scale-100 opacity-100`
+                        : isStackedBehind
+                        ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-lg md:scale-[0.985] opacity-95'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 shadow-md scale-100 opacity-100'
                     }`}
                   >
-                    <div className="flex items-center gap-3.5">
-                      <div
-                        className={`w-9 h-9 rounded-xl flex items-center justify-center font-mono font-black text-sm shrink-0 shadow-sm ${
-                          isSelected
-                            ? 'bg-emerald-400 text-emerald-950'
-                            : 'bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200'
-                        }`}
-                      >
-                        {card.index}
+                    {/* Card Header Banner */}
+                    <button
+                      type="button"
+                      aria-expanded={true}
+                      onClick={() => scrollToDeckCard(cardIdx)}
+                      className={`w-full text-left p-5 sm:p-6 flex items-center justify-between cursor-pointer border-b transition-colors ${
+                        isSelected
+                          ? 'bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 text-white border-emerald-800/60'
+                          : 'bg-gradient-to-r from-slate-800 via-slate-900 to-emerald-950/90 text-white border-slate-700/80 hover:from-slate-900 hover:via-emerald-950 hover:to-slate-900'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center font-mono font-black text-sm shrink-0 shadow-sm ${
+                            isSelected
+                              ? 'bg-emerald-400 text-emerald-950'
+                              : 'bg-emerald-900 text-emerald-200 border border-emerald-500/40'
+                          }`}
+                        >
+                          {card.index}
+                        </div>
+                        <div>
+                          <h3 className="text-base sm:text-lg font-bold tracking-tight text-white">
+                            {card.title}
+                          </h3>
+                          <p className="text-xs mt-0.5 line-clamp-1 text-emerald-200">
+                            {card.subtitle}
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <h3 className={`text-base sm:text-lg font-bold tracking-tight ${isSelected ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
-                          {card.title}
-                        </h3>
-                        <p className={`text-xs mt-0.5 line-clamp-1 ${isSelected ? 'text-emerald-200' : 'text-slate-600 dark:text-slate-400'}`}>
-                          {card.subtitle}
-                        </p>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span className="text-[11px] font-mono font-bold px-2.5 py-1 rounded-full hidden sm:inline bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
+                          {card.features.length} Features
+                        </span>
+                        <ChevronDown
+                          className={`w-5 h-5 transition-transform duration-200 ${
+                            isSelected ? 'rotate-180 text-emerald-300' : 'text-emerald-200/80'
+                          }`}
+                        />
                       </div>
-                    </div>
+                    </button>
 
-                    <div className="flex items-center gap-3 shrink-0">
-                      <span className={`text-[11px] font-mono font-bold px-2.5 py-1 rounded-full hidden sm:inline ${
-                        isSelected ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30' : 'bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-transparent dark:border-slate-700'
-                      }`}>
-                        {card.features.length} Features
-                      </span>
-                      <ChevronDown
-                        className={`w-5 h-5 transition-transform duration-200 ${
-                          isSelected ? 'rotate-180 text-emerald-300' : 'text-slate-600 dark:text-slate-400'
-                        }`}
-                      />
-                    </div>
-                  </button>
-
-                  {/* Line-by-Line Reveal Items (Visible when Card is Selected) */}
-                  {isSelected && (
-                    <div className="divide-y divide-slate-100 dark:divide-slate-800 p-4 sm:p-6 bg-white dark:bg-slate-900 space-y-2">
+                    {/* Line-by-Line Reveal Items (All decks stay visible to stack smoothly on scroll) */}
+                    <div
+                      className={`p-4 sm:p-6 bg-white dark:bg-slate-900 ${
+                        card.features.length > 4
+                          ? 'grid grid-cols-1 lg:grid-cols-2 gap-2.5'
+                          : 'divide-y divide-slate-100 dark:divide-slate-800 space-y-2'
+                      }`}
+                    >
                       {card.features.map((feat) => {
                         const isExpanded = expandedFeatureId === feat.id;
                         return (
@@ -1173,7 +1219,7 @@ export const HomePage: React.FC = () => {
                         );
                       })}
                     </div>
-                  )}
+                  </div>
                 </div>
               );
             })}
