@@ -33,12 +33,17 @@ import {
   Clock,
   History,
   Pencil,
-  Radio
+  Radio,
+  PauseCircle,
+  PlayCircle,
+  AlertTriangle,
+  Wallet
 } from 'lucide-react';
 import { productsApi, salesApi, khataApi, settingsApi, getErrorMessage } from '../api';
-import { Product, ProductVariant, ProductBatch, SaleItem, Sale } from '../types';
+import { Product, ProductVariant, ProductBatch, SaleItem, Sale, FarmerLookupResponse } from '../types';
 import { useShop } from '../context/ShopContext';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { CameraScannerModal } from '../components/ocr/CameraScannerModal';
 import { InvoiceReceiptModal } from '../components/billing/InvoiceReceiptModal';
 import { AgriDoctorModal } from '../components/billing/AgriDoctorModal';
@@ -61,11 +66,45 @@ import {
   mergeProductSearchResults,
 } from '../utils/formatters';
 
-type PaymentType = 'Cash' | 'UPI' | 'Card' | 'Credit';
+type PaymentType = 'Cash' | 'UPI' | 'Card' | 'Credit' | 'Split';
 interface PaymentSplit {
   method: PaymentType;
   amount: number;
 }
+
+interface ParkedBill {
+  id: string;
+  label: string;
+  parkedAt: string;
+  cart: SaleItem[];
+  customerPhone: string;
+  customerName: string;
+  customerAddress: string;
+  customerAadhar: string;
+  customerGstin: string;
+  customerCrops: string[];
+  isWalkIn: boolean;
+  selectedTender: PaymentType;
+  splitCash: string;
+  splitUpi: string;
+  splitCredit: string;
+  billDiscountMode: 'PERCENT' | 'AMOUNT';
+  billDiscountInput: string;
+  isInterstate: boolean;
+}
+
+const COMMON_CROP_OPTIONS = [
+  'Cotton',
+  'Paddy',
+  'Wheat',
+  'Chilli',
+  'Tomato',
+  'Maize',
+  'Soybean',
+  'Sugarcane',
+  'Groundnut',
+  'Microgreens',
+];
 
 const getSellableBatches = (product: Product): ProductBatch[] =>
   sortBatchesByCategoryRule(product.batches ?? [], product.category);
@@ -75,6 +114,7 @@ export const BillingPage: React.FC = () => {
   const location = useLocation();
   const { user } = useAuth();
   const { settings } = useShop();
+  const { showToast } = useToast();
 
   // ─── CUSTOMER / FARMER STATE ────────────────────────────────────────────────
   const [customerPhone, setCustomerPhone] = useState('');
@@ -82,41 +122,15 @@ export const BillingPage: React.FC = () => {
   const [customerAddress, setCustomerAddress] = useState('');
   const [customerAadhar, setCustomerAadhar] = useState('');
   const [customerGstin, setCustomerGstin] = useState('');
+  const [customerCrops, setCustomerCrops] = useState<string[]>([]);
   const [isFarmerEditing, setIsFarmerEditing] = useState(false);
   const [isWalkIn, setIsWalkIn] = useState(true);
   const [isSearchingFarmer, setIsSearchingFarmer] = useState(false);
+  const [isHistorySidebarOpen, setIsHistorySidebarOpen] = useState(false);
+  const [parkedBills, setParkedBills] = useState<ParkedBill[]>([]);
 
   // Returning Customer Profile & Purchase History from Backend
-  const [customerLookup, setCustomerLookup] = useState<{
-    found: boolean;
-    customer_name?: string;
-    customer_phone: string;
-    customer_address?: string | null;
-    customer_aadhar?: string | null;
-    customer_gstin?: string | null;
-    bill_count: number;
-    total_billed?: number;
-    total_credit_billed?: number;
-    total_repaid?: number;
-    outstanding_balance: number;
-    recent_sales: Array<{
-      id: number;
-      invoice_number: string;
-      sale_date?: string | null;
-      grand_total: number;
-      payment_method: string;
-      items: Array<{
-        product_id?: number;
-        product_name: string;
-        batch_number?: string | null;
-        quantity: number;
-        unit: string;
-        unit_price: number;
-        gst_rate: number;
-        hsn_code?: string | null;
-      }>;
-    }>;
-  } | null>(null);
+  const [customerLookup, setCustomerLookup] = useState<FarmerLookupResponse | null>(null);
 
   // ─── CART & INVENTORY STATE ─────────────────────────────────────────────────
   const [cart, setCart] = useState<SaleItem[]>([]);
@@ -132,6 +146,9 @@ export const BillingPage: React.FC = () => {
   // ─── PAYMENT & BILL SETTINGS ────────────────────────────────────────────────
   const [selectedTender, setSelectedTender] = useState<PaymentType>('UPI');
   const [cashTendered, setCashTendered] = useState<string>('');
+  const [splitCash, setSplitCash] = useState<string>('');
+  const [splitUpi, setSplitUpi] = useState<string>('');
+  const [splitCredit, setSplitCredit] = useState<string>('');
   const [paymentSplits, setPaymentSplits] = useState<PaymentSplit[]>([{ method: 'UPI', amount: 0 }]);
   const [isInterstate, setIsInterstate] = useState(false);
   const [autoSendWhatsApp, setAutoSendWhatsApp] = useState(true);
@@ -219,6 +236,7 @@ export const BillingPage: React.FC = () => {
     setCustomerAddress('');
     setCustomerAadhar('');
     setCustomerGstin('');
+    setCustomerCrops([]);
     setIsFarmerEditing(false);
     setIsWalkIn(val.length === 0);
   };
@@ -247,6 +265,8 @@ export const BillingPage: React.FC = () => {
           setCustomerAddress(res.customer_address || '');
           setCustomerAadhar(res.customer_aadhar || '');
           setCustomerGstin(res.customer_gstin || '');
+          setCustomerCrops(Array.isArray(res.crops) ? res.crops : []);
+          setIsHistorySidebarOpen(true);
           setIsFarmerEditing(false);
         } else {
           setCustomerLookup(null);
@@ -255,6 +275,7 @@ export const BillingPage: React.FC = () => {
           setCustomerAddress('');
           setCustomerAadhar('');
           setCustomerGstin('');
+          setCustomerCrops([]);
           setIsFarmerEditing(true);
           if (document.activeElement?.id === 'farmer-mobile-input') {
             window.requestAnimationFrame(() => {
@@ -303,9 +324,13 @@ export const BillingPage: React.FC = () => {
       } else if (e.key === 'F6') {
         e.preventDefault();
         handleSelectTender('Credit');
+      } else if (e.key === 'F9') {
+        e.preventDefault();
+        handleParkCurrentBill();
       } else if (e.key === 'Escape') {
         if (batchPickerProduct) setBatchPickerProduct(null);
         else if (variantPickerProduct) setVariantPickerProduct(null);
+        else if (isHistorySidebarOpen) setIsHistorySidebarOpen(false);
         else setSearchResults([]);
       }
     };
@@ -648,18 +673,109 @@ export const BillingPage: React.FC = () => {
     setCustomerAddress('');
     setCustomerAadhar('');
     setCustomerGstin('');
+    setCustomerCrops([]);
     setCustomerLookup(null);
     setIsFarmerEditing(false);
+    setIsHistorySidebarOpen(false);
     setIsWalkIn(true);
     setErrorMsg(null);
     setCashTendered('');
+    setSplitCash('');
+    setSplitUpi('');
+    setSplitCredit('');
     setBillDiscountMode('PERCENT');
     setBillDiscountInput('');
     setBillIdempotencyKey(generateBillIdempotencyKey());
   };
 
+  const toggleCustomerCrop = (cropName: string) => {
+    setCustomerCrops((prev) =>
+      prev.some((c) => c.toLowerCase() === cropName.toLowerCase())
+        ? prev.filter((c) => c.toLowerCase() !== cropName.toLowerCase())
+        : [...prev, cropName]
+    );
+  };
+
+  const buildCurrentParkedSnapshot = (): ParkedBill => ({
+    id: `park-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    label:
+      customerName.trim() ||
+      (customerPhone ? `+91 ${customerPhone}` : `Walk-in #${parkedBills.length + 1}`),
+    parkedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+    cart,
+    customerPhone,
+    customerName,
+    customerAddress,
+    customerAadhar,
+    customerGstin,
+    customerCrops,
+    isWalkIn,
+    selectedTender,
+    splitCash,
+    splitUpi,
+    splitCredit,
+    billDiscountMode,
+    billDiscountInput,
+    isInterstate,
+  });
+
+  const handleParkCurrentBill = () => {
+    if (cart.length === 0) {
+      showToast('Add at least one item before parking a bill.', 'info');
+      return;
+    }
+    const snapshot = buildCurrentParkedSnapshot();
+    setParkedBills((prev) => [snapshot, ...prev].slice(0, 8));
+    clearBill();
+    showToast(`Parked bill for "${snapshot.label}". Ready for next customer.`, 'info');
+  };
+
+  const handleResumeParkedBill = (billId: string) => {
+    const target = parkedBills.find((b) => b.id === billId);
+    if (!target) return;
+    let nextParked = parkedBills.filter((b) => b.id !== billId);
+    if (cart.length > 0) {
+      nextParked = [buildCurrentParkedSnapshot(), ...nextParked].slice(0, 8);
+    }
+    setParkedBills(nextParked);
+    setCart(target.cart);
+    setCustomerPhone(target.customerPhone);
+    setCustomerName(target.customerName);
+    setCustomerAddress(target.customerAddress);
+    setCustomerAadhar(target.customerAadhar);
+    setCustomerGstin(target.customerGstin);
+    setCustomerCrops(target.customerCrops);
+    setIsWalkIn(target.isWalkIn);
+    setSelectedTender(target.selectedTender);
+    setSplitCash(target.splitCash);
+    setSplitUpi(target.splitUpi);
+    setSplitCredit(target.splitCredit);
+    setBillDiscountMode(target.billDiscountMode);
+    setBillDiscountInput(target.billDiscountInput);
+    setIsInterstate(target.isInterstate);
+    setBillIdempotencyKey(generateBillIdempotencyKey());
+    setErrorMsg(null);
+    showToast(`Resumed bill for "${target.label}".`, 'success');
+  };
+
+  const handleDiscardParkedBill = (billId: string) => {
+    setParkedBills((prev) => prev.filter((b) => b.id !== billId));
+    showToast('Removed parked cart.', 'info');
+  };
+
+  const parseSplitInput = (raw: string): number => {
+    const val = Number.parseFloat(raw);
+    return Number.isNaN(val) || val < 0 ? 0 : Math.round(val * 100) / 100;
+  };
+  const parsedSplitCash = parseSplitInput(splitCash);
+  const parsedSplitUpi = parseSplitInput(splitUpi);
+  const parsedSplitCredit = parseSplitInput(splitCredit);
+  const splitTotalAllocated = Math.round((parsedSplitCash + parsedSplitUpi + parsedSplitCredit) * 100) / 100;
+  const hasKhataCredit =
+    selectedTender === 'Credit' || (selectedTender === 'Split' && parsedSplitCredit > 0);
+
   const handleWalkInToggle = () => {
-    if (selectedTender === 'Credit') {
+    if (hasKhataCredit) {
       setErrorMsg('Farmer mobile number is mandatory for Khata (Credit) bills. Switch to Cash or UPI for Walk-in billing.');
       document.getElementById('farmer-mobile-input')?.focus();
       return;
@@ -670,16 +786,23 @@ export const BillingPage: React.FC = () => {
     setCustomerAddress('');
     setCustomerAadhar('');
     setCustomerGstin('');
+    setCustomerCrops([]);
     setCustomerLookup(null);
     setIsFarmerEditing(false);
+    setIsHistorySidebarOpen(false);
     setErrorMsg(null);
-    handleSelectTender(selectedTender === 'UPI' ? 'UPI' : 'Cash');
+    handleSelectTender(selectedTender === 'UPI' ? 'UPI' : selectedTender === 'Split' ? 'Split' : 'Cash');
   };
 
   const handleSelectTender = (tender: PaymentType) => {
     setSelectedTender(tender);
     if (tender === 'Credit') {
       setIsWalkIn(false);
+    }
+    if (tender === 'Split' && splitTotalAllocated === 0 && roundedGrandTotal > 0) {
+      setSplitCash(String(roundedGrandTotal));
+      setSplitUpi('');
+      setSplitCredit('');
     }
     setPaymentSplits([{ method: tender, amount: roundedGrandTotal }]);
   };
@@ -779,6 +902,39 @@ export const BillingPage: React.FC = () => {
   const rawGrandTotal = Math.max(0, netAfterItemDiscounts - overallBillDiscountAmount);
   const roundedGrandTotal = Math.round(rawGrandTotal);
   const roundOff = Math.round((roundedGrandTotal - rawGrandTotal) * 100) / 100;
+  const splitRemaining = Math.round((roundedGrandTotal - splitTotalAllocated) * 100) / 100;
+
+  const fillRemainingSplitLeg = (leg: 'Cash' | 'UPI' | 'Credit') => {
+    const rem = Math.max(0, roundedGrandTotal - splitTotalAllocated);
+    if (rem <= 0) return;
+    if (leg === 'Cash') setSplitCash(String(Math.round((parsedSplitCash + rem) * 100) / 100));
+    if (leg === 'UPI') setSplitUpi(String(Math.round((parsedSplitUpi + rem) * 100) / 100));
+    if (leg === 'Credit') {
+      setIsWalkIn(false);
+      setSplitCredit(String(Math.round((parsedSplitCredit + rem) * 100) / 100));
+    }
+  };
+
+  const resistanceWarnings = React.useMemo(() => {
+    const riskMolecules = (customerLookup?.used_molecules || []).filter((m) => m.resistance_risk);
+    if (!riskMolecules.length || !cart.length) return [];
+    const hits: Array<{ itemName: string; molecule: string; daysAgo: number }> = [];
+    for (const item of cart) {
+      const targetText = `${item.trade_name || ''} ${item.product_name || ''}`.toLowerCase();
+      const matched = riskMolecules.find((m) => {
+        const mol = m.molecule.toLowerCase();
+        return targetText.includes(mol) || mol.includes((item.trade_name || item.product_name).toLowerCase());
+      });
+      if (matched) {
+        hits.push({
+          itemName: item.product_name,
+          molecule: matched.molecule,
+          daysAgo: matched.days_since_last_use,
+        });
+      }
+    }
+    return hits;
+  }, [cart, customerLookup?.used_molecules]);
 
   // Change Return for Cash
   const numericCashTendered = Number.parseFloat(cashTendered) || 0;
@@ -786,16 +942,18 @@ export const BillingPage: React.FC = () => {
 
   // Dynamic SVG UPI QR Code
   const [posUpiQrSvg, setPosUpiQrSvg] = useState<string | null>(null);
+  const upiQrAmount =
+    selectedTender === 'Split' ? parsedSplitUpi : selectedTender === 'UPI' ? roundedGrandTotal : 0;
   useEffect(() => {
     const vpa = (settings.upi_id || '').trim();
-    if (!vpa || cart.length === 0 || roundedGrandTotal <= 0 || selectedTender !== 'UPI') {
+    if (!vpa || cart.length === 0 || upiQrAmount <= 0) {
       setPosUpiQrSvg(null);
       return;
     }
     let active = true;
     settingsApi
       .getUpiQr({
-        amount: roundedGrandTotal,
+        amount: upiQrAmount,
         invoice_number: `${settings.invoice_prefix || 'INV'}-POS`,
         upi_id: vpa,
       })
@@ -810,7 +968,7 @@ export const BillingPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [settings.upi_id, settings.invoice_prefix, cart.length, roundedGrandTotal, selectedTender]);
+  }, [settings.upi_id, settings.invoice_prefix, cart.length, upiQrAmount]);
 
   // ─── FINALIZE SALE & PRINT ESC/POS THERMAL RECEIPT ───────────────────────────
   const handleSaveAndPrint = async () => {
@@ -819,12 +977,19 @@ export const BillingPage: React.FC = () => {
       return;
     }
 
+    if (selectedTender === 'Split' && Math.abs(splitTotalAllocated - roundedGrandTotal) > 0.5) {
+      setErrorMsg(
+        `Split payment total (₹${formatCurrency(splitTotalAllocated)}) must match Net Payable (₹${formatCurrency(roundedGrandTotal)}). Remaining: ₹${formatCurrency(splitRemaining)}.`
+      );
+      return;
+    }
+
     const cleanPhone = sanitizePhoneInput(customerPhone);
-    const requiresMobile = selectedTender === 'Credit';
+    const requiresMobile = hasKhataCredit;
     if (requiresMobile && (cleanPhone.length !== 10 || !isValidPhone(cleanPhone))) {
       setIsWalkIn(false);
       setErrorMsg(
-        'A valid 10-digit farmer mobile number is mandatory before completing a Khata (Credit) bill. Use Cash or UPI for Walk-in customers without a mobile number.'
+        'A valid 10-digit farmer mobile number is mandatory before completing a Khata (Credit) bill or partial Khata split. Use Cash or UPI for Walk-in customers.'
       );
       document.getElementById('farmer-mobile-input')?.focus();
       return;
@@ -847,6 +1012,15 @@ export const BillingPage: React.FC = () => {
     setIsSaving(true);
 
     const effectiveWalkIn = !requiresMobile && (isWalkIn || cleanPhone.length === 0);
+    const activeSplits: PaymentSplit[] =
+      selectedTender === 'Split'
+        ? ([
+            ...(parsedSplitCash > 0 ? [{ method: 'Cash' as PaymentType, amount: parsedSplitCash }] : []),
+            ...(parsedSplitUpi > 0 ? [{ method: 'UPI' as PaymentType, amount: parsedSplitUpi }] : []),
+            ...(parsedSplitCredit > 0 ? [{ method: 'Credit' as PaymentType, amount: parsedSplitCredit }] : []),
+          ] as PaymentSplit[])
+        : [{ method: selectedTender, amount: roundedGrandTotal }];
+
     const salePayload = {
       idempotency_key: billIdempotencyKey,
       customer_name: sanitizeText(customerName, 120) || (effectiveWalkIn ? 'Walk-in Cash Customer' : 'Farmer'),
@@ -854,9 +1028,17 @@ export const BillingPage: React.FC = () => {
       customer_address: sanitizeText(customerAddress, 300),
       customer_aadhar: customerAadhar.replace(/\D/g, '').slice(0, 12),
       customer_gstin: sanitizeCode(customerGstin, 15, true),
-      payment_method: selectedTender,
-      payment_mode: selectedTender,
-      payment_details: JSON.stringify([{ method: selectedTender, amount: roundedGrandTotal }]),
+      customer_crops: customerCrops.length > 0 ? customerCrops.join(', ') : undefined,
+      payment_method: selectedTender === 'Split' ? 'SPLIT' : selectedTender,
+      payment_mode: selectedTender === 'Split' ? 'SPLIT' : selectedTender,
+      ...(selectedTender === 'Split'
+        ? {
+            cash_paid: parsedSplitCash,
+            upi_paid: parsedSplitUpi,
+            credit_amount: parsedSplitCredit,
+          }
+        : {}),
+      payment_details: JSON.stringify(activeSplits),
       is_interstate: isInterstate,
       subtotal: Math.round(grossSubtotal * 100) / 100,
       total_discount: Math.round(totalClearanceDiscount * 100) / 100,
@@ -935,7 +1117,33 @@ export const BillingPage: React.FC = () => {
             </div>
 
             {/* Quick Action Buttons */}
-            <div className="flex items-center gap-2 ml-auto xl:ml-0">
+            <div className="flex items-center gap-2 flex-wrap ml-auto xl:ml-0">
+              <button
+                type="button"
+                onClick={handleParkCurrentBill}
+                disabled={cart.length === 0}
+                title="Hold / Park active cart and serve next farmer (F9)"
+                className="px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900 border border-amber-300/70 dark:border-amber-800/60 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                <PauseCircle className="w-3.5 h-3.5" />
+                <span>Park Bill (F9)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsHistorySidebarOpen((prev) => !prev)}
+                className="px-3 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900 border border-sky-200 dark:border-sky-800/60 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer relative"
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>Crop &amp; History</span>
+                {customerLookup?.found && (
+                  <span className="text-[10px] font-mono font-black px-1.5 py-0.2 rounded-full bg-sky-700 text-white">
+                    {customerLookup.recent_sales.length}
+                  </span>
+                )}
+                {resistanceWarnings.length > 0 && (
+                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => setIsAgriDoctorOpen(true)}
@@ -962,6 +1170,57 @@ export const BillingPage: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {/* ─── HOLD / PARKED BILLS STRIP (Multi-Cart Switcher) ────────────── */}
+          {parkedBills.length > 0 && (
+            <div className="w-full bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60 rounded-2xl p-3 flex flex-col gap-2">
+              <div className="flex items-center justify-between text-[11px] font-bold text-amber-900 dark:text-amber-300">
+                <span className="flex items-center gap-1.5 uppercase tracking-wider font-mono">
+                  <PauseCircle className="w-3.5 h-3.5" />
+                  <span>Parked Bills On Hold ({parkedBills.length})</span>
+                </span>
+                <span className="text-[10px] font-normal text-amber-800 dark:text-amber-400">
+                  Click Resume to switch back without re-scanning
+                </span>
+              </div>
+              <div className="flex items-center gap-2.5 overflow-x-auto pb-1 scrollbar-none">
+                {parkedBills.map((pb) => {
+                  const parkedTotal = Math.round(pb.cart.reduce((acc, it) => acc + it.total_amount, 0));
+                  return (
+                    <div
+                      key={pb.id}
+                      className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-amber-200/80 dark:border-amber-800/70 shadow-xs shrink-0"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-on-surface truncate max-w-[140px]">
+                          {pb.label}
+                        </p>
+                        <p className="text-[10px] font-mono text-on-surface-variant">
+                          {pb.cart.length} item{pb.cart.length === 1 ? '' : 's'} · ₹{formatCurrency(parkedTotal)} · {pb.parkedAt}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleResumeParkedBill(pb.id)}
+                        className="px-2.5 py-1 rounded-lg bg-forest-emerald hover:bg-primary text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <PlayCircle className="w-3 h-3" />
+                        <span>Resume</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Discard parked bill for ${pb.label}`}
+                        onClick={() => handleDiscardParkedBill(pb.id)}
+                        className="p-1 rounded-lg text-slate-400 hover:text-critical-rose hover:bg-surface-container cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Error Banner */}
           {errorMsg && (
@@ -1111,7 +1370,7 @@ export const BillingPage: React.FC = () => {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-surface-container">
                   <div className="flex-1 flex items-center gap-2.5">
                     <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                      selectedTender === 'Credit'
+                      hasKhataCredit
                         ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
                         : 'bg-sprout-tint text-primary'
                     }`}>
@@ -1119,7 +1378,7 @@ export const BillingPage: React.FC = () => {
                     </div>
                     <div className="flex-1 relative">
                       <label htmlFor="farmer-mobile-input" className="sr-only">
-                        Farmer Mobile Number {selectedTender === 'Credit' ? '(Required for Khata)' : '(Optional for Cash/UPI)'}
+                        Farmer Mobile Number {hasKhataCredit ? '(Required for Khata)' : '(Optional for Cash/UPI)'}
                       </label>
                       <input
                         id="farmer-mobile-input"
@@ -1127,18 +1386,18 @@ export const BillingPage: React.FC = () => {
                         type="tel"
                         inputMode="numeric"
                         autoComplete="tel"
-                        required={selectedTender === 'Credit'}
-                        aria-required={selectedTender === 'Credit'}
+                        required={hasKhataCredit}
+                        aria-required={hasKhataCredit}
                         maxLength={10}
                         value={customerPhone}
                         onChange={(e) => handleFarmerPhoneChange(e.target.value)}
                         placeholder={
-                          selectedTender === 'Credit'
+                          hasKhataCredit
                             ? 'Enter 10-Digit Farmer Mobile * (Mandatory for Khata)...'
                             : 'Enter 10-Digit Farmer Mobile (Optional for Cash / UPI)...'
                         }
                         className={`w-full h-9 px-3 rounded-xl bg-surface-container-low text-xs sm:text-sm font-mono text-on-surface placeholder:text-on-surface-variant/60 focus:bg-sprout-tint focus:ring-2 focus:outline-none ${
-                          selectedTender === 'Credit' && customerPhone.length < 10
+                          hasKhataCredit && customerPhone.length < 10
                             ? 'ring-1 ring-amber-400 focus:ring-amber-500'
                             : 'focus:ring-primary'
                         }`}
@@ -1150,22 +1409,22 @@ export const BillingPage: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {selectedTender === 'Credit' && (
+                    {hasKhataCredit && (
                       <span className="text-[10px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300/70 dark:border-amber-800 px-2.5 py-1 rounded-full shrink-0">
                         * Mandatory for Khata
                       </span>
                     )}
                     <button
                       type="button"
-                      disabled={selectedTender === 'Credit'}
+                      disabled={hasKhataCredit}
                       title={
-                        selectedTender === 'Credit'
+                        hasKhataCredit
                           ? 'Mobile number is mandatory for Khata bills'
                           : 'Bill Cash or UPI customer without mobile number'
                       }
                       onClick={handleWalkInToggle}
                       className={`text-xs px-3 py-2 rounded-xl font-bold transition-all border ${
-                        selectedTender === 'Credit'
+                        hasKhataCredit
                           ? 'opacity-45 cursor-not-allowed bg-surface-container-low text-on-surface-variant border-surface-container'
                           : isWalkIn
                           ? 'bg-forest-emerald text-on-primary border-forest-emerald shadow-xs cursor-pointer'
@@ -1241,6 +1500,24 @@ export const BillingPage: React.FC = () => {
                             {customerAadhar ? ` • Aadhaar: XXXX-XXXX-${customerAadhar.slice(-4)}` : ''}
                             {customerGstin ? ` • GSTIN: ${customerGstin}` : ''}
                           </p>
+                          <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+                            {customerCrops.map((crop) => (
+                              <span
+                                key={crop}
+                                className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60"
+                              >
+                                {crop}
+                              </span>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => setIsHistorySidebarOpen(true)}
+                              className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 hover:bg-sky-100 cursor-pointer flex items-center gap-1"
+                            >
+                              <History className="w-3 h-3" />
+                              <span>Crops &amp; Last {customerLookup.recent_sales.length} Bills</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
 
@@ -1577,6 +1854,24 @@ export const BillingPage: React.FC = () => {
                                 Rate: ₹{formatCurrency(item.unit_price)} / {item.unit}
                               </span>
                             </div>
+                            {(() => {
+                              const targetText = `${item.trade_name || ''} ${item.product_name || ''}`.toLowerCase();
+                              const riskMatch = (customerLookup?.used_molecules || []).find(
+                                (m) =>
+                                  m.resistance_risk &&
+                                  (targetText.includes(m.molecule.toLowerCase()) ||
+                                    m.molecule.toLowerCase().includes((item.trade_name || item.product_name).toLowerCase()))
+                              );
+                              if (!riskMatch) return null;
+                              return (
+                                <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold text-amber-800 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/70 border border-amber-300/70 dark:border-amber-800/60 px-2 py-0.5 rounded-md w-fit">
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    Resistance Risk: Used {riskMatch.days_since_last_use}d ago — consider rotating molecule
+                                  </span>
+                                </span>
+                              );
+                            })()}
                           </div>
                         </div>
 
@@ -1877,7 +2172,7 @@ export const BillingPage: React.FC = () => {
                   <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
                     Select Payment Mode:
                   </span>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <button
                       type="button"
                       onClick={() => handleSelectTender('UPI')}
@@ -1914,11 +2209,136 @@ export const BillingPage: React.FC = () => {
                       <Layers className="w-4 h-4" />
                       <span>Khata</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTender('Split')}
+                      className={`p-2.5 rounded-xl text-xs font-bold flex flex-col items-center gap-1 transition-all cursor-pointer border ${
+                        selectedTender === 'Split'
+                          ? 'bg-sky-700 text-white border-sky-700 shadow-xs'
+                          : 'bg-surface-container-low text-on-surface border-surface-container hover:bg-surface-container'
+                      }`}
+                    >
+                      <Wallet className="w-4 h-4" />
+                      <span>Split</span>
+                    </button>
                   </div>
                 </div>
 
+                {/* SPLIT PAYMENT BREAKDOWN (Cash + UPI + Partial Khata) */}
+                {selectedTender === 'Split' && (
+                  <div className="p-3.5 rounded-xl bg-surface-container-low border border-sky-200 dark:border-sky-800/70 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-on-surface flex items-center gap-1.5">
+                        <Wallet className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                        <span>Split Payment (Cash + UPI + Khata)</span>
+                      </span>
+                      <span
+                        className={`font-mono text-[11px] font-bold px-2 py-0.5 rounded-md ${
+                          Math.abs(splitRemaining) <= 0.5
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                        }`}
+                      >
+                        {Math.abs(splitRemaining) <= 0.5
+                          ? 'Balanced ✓'
+                          : `Remaining ₹${formatCurrency(splitRemaining)}`}
+                      </span>
+                    </div>
+
+                    <div className="space-y-2">
+                      {/* Cash Leg */}
+                      <div className="flex items-center gap-2">
+                        <label htmlFor="split-cash-input" className="w-16 font-semibold text-on-surface-variant shrink-0">
+                          Cash (₹)
+                        </label>
+                        <input
+                          id="split-cash-input"
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={splitCash}
+                          onChange={(e) => setSplitCash(e.target.value)}
+                          placeholder="0"
+                          className="flex-1 h-8 px-2.5 rounded-lg bg-surface-container-lowest border border-surface-container font-mono font-bold text-on-surface focus:outline-none focus:ring-1 focus:ring-primary"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => fillRemainingSplitLeg('Cash')}
+                          className="px-2 py-1 rounded-lg bg-surface-container hover:bg-sprout-tint text-[10px] font-bold text-primary cursor-pointer shrink-0"
+                        >
+                          Fill Rem
+                        </button>
+                      </div>
+
+                      {/* UPI Leg */}
+                      <div className="flex items-center gap-2">
+                        <label htmlFor="split-upi-input" className="w-16 font-semibold text-on-surface-variant shrink-0">
+                          UPI (₹)
+                        </label>
+                        <input
+                          id="split-upi-input"
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={splitUpi}
+                          onChange={(e) => setSplitUpi(e.target.value)}
+                          placeholder="0"
+                          className="flex-1 h-8 px-2.5 rounded-lg bg-surface-container-lowest border border-surface-container font-mono font-bold text-on-surface focus:outline-none focus:ring-1 focus:ring-primary"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => fillRemainingSplitLeg('UPI')}
+                          className="px-2 py-1 rounded-lg bg-surface-container hover:bg-sprout-tint text-[10px] font-bold text-primary cursor-pointer shrink-0"
+                        >
+                          Fill Rem
+                        </button>
+                      </div>
+
+                      {/* Partial Khata Credit Leg */}
+                      <div className="flex items-center gap-2">
+                        <label htmlFor="split-credit-input" className="w-16 font-semibold text-amber-700 dark:text-amber-300 shrink-0">
+                          Khata (₹)
+                        </label>
+                        <input
+                          id="split-credit-input"
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={splitCredit}
+                          onChange={(e) => {
+                            setSplitCredit(e.target.value);
+                            if (Number.parseFloat(e.target.value) > 0) {
+                              setIsWalkIn(false);
+                            }
+                          }}
+                          placeholder="0"
+                          className="flex-1 h-8 px-2.5 rounded-lg bg-surface-container-lowest border border-amber-300/70 dark:border-amber-800/70 font-mono font-bold text-on-surface focus:outline-none focus:ring-1 focus:ring-amber-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => fillRemainingSplitLeg('Credit')}
+                          className="px-2 py-1 rounded-lg bg-amber-100 dark:bg-amber-950/70 hover:bg-amber-200 text-[10px] font-bold text-amber-800 dark:text-amber-300 cursor-pointer shrink-0"
+                        >
+                          Fill Rem
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1.5 border-t border-surface-container text-[11px] font-mono">
+                      <span className="text-on-surface-variant">
+                        Allocated: ₹{formatCurrency(splitTotalAllocated)} / ₹{formatCurrency(roundedGrandTotal)}
+                      </span>
+                      {parsedSplitUpi > 0 && (
+                        <span className="text-sky-700 dark:text-sky-300 font-bold">
+                          UPI QR below: ₹{formatCurrency(parsedSplitUpi)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {/* DYNAMIC UPI QR DISPLAY */}
-                {selectedTender === 'UPI' && (
+                {(selectedTender === 'UPI' || (selectedTender === 'Split' && parsedSplitUpi > 0)) && (
                   <div className="p-4 rounded-xl bg-surface-container-low border border-surface-container flex flex-col items-center text-center gap-2">
                     {posUpiQrSvg ? (
                       <div data-keep-light="true" className="w-44 h-44 bg-white p-2 rounded-xl shadow-xs flex items-center justify-center">
@@ -1936,7 +2356,7 @@ export const BillingPage: React.FC = () => {
                       </div>
                     )}
                     <span className="text-xs font-bold text-on-surface">
-                      Scan to Pay ₹{formatCurrency(roundedGrandTotal)}
+                      Scan to Pay ₹{formatCurrency(upiQrAmount)}
                     </span>
                     <span className="text-[10px] text-on-surface-variant">
                       Instant reconciliation with counter till
@@ -1973,14 +2393,16 @@ export const BillingPage: React.FC = () => {
                 )}
 
                 {/* KHATA CREDIT WARNING */}
-                {selectedTender === 'Credit' && (
-                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col gap-1">
+                {hasKhataCredit && (
+                  <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200 text-xs flex flex-col gap-1">
                     <div className="flex items-center gap-1.5 font-bold">
-                      <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                      <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
                       <span>Booking to Farmer Credit Ledger</span>
                     </div>
-                    <p className="text-[11px] text-amber-800 leading-tight">
-                      This bill of ₹{formatCurrency(roundedGrandTotal)} will be debited to{' '}
+                    <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-tight">
+                      {selectedTender === 'Split'
+                        ? `₹${formatCurrency(parsedSplitCredit)} of this ₹${formatCurrency(roundedGrandTotal)} bill will be booked to `
+                        : `This bill of ₹${formatCurrency(roundedGrandTotal)} will be debited to `}
                       <strong>{customerName || 'Farmer Khata'}</strong>. An automated payment reminder with UPI QR can be dispatched via WhatsApp.
                     </p>
                   </div>
@@ -2010,6 +2432,196 @@ export const BillingPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* ─── FARMER CROP & PURCHASE HISTORY SIDEBAR DRAWER ──────────────────── */}
+      {isHistorySidebarOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Farmer Crop Profile and Purchase History"
+          className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-xs"
+        >
+          <aside className="w-full max-w-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 h-full shadow-2xl border-l border-slate-200 dark:border-slate-800 flex flex-col">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-black text-on-surface flex items-center gap-2">
+                  <History className="w-4 h-4 text-primary" />
+                  <span>Farmer Crop &amp; History Sidebar</span>
+                </h2>
+                <p className="text-[11px] text-on-surface-variant mt-0.5">
+                  {customerLookup?.found
+                    ? `${customerName || 'Registered Farmer'} · +91 ${customerPhone}`
+                    : customerPhone
+                    ? `+91 ${customerPhone} · Select crops for this farmer`
+                    : 'Enter a 10-digit mobile number or tag crops for this bill'}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Farmer History Sidebar"
+                onClick={() => setIsHistorySidebarOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-5 text-xs">
+              {/* Active Cart Resistance Risk Banner */}
+              {resistanceWarnings.length > 0 && (
+                <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 space-y-1.5">
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <span>Chemical Resistance Risk Alert</span>
+                  </div>
+                  <p className="text-[11px] leading-snug">
+                    This farmer purchased the same pesticide active ingredient within the last 45 days. Consider recommending an alternate mode of action:
+                  </p>
+                  <ul className="space-y-1 text-[11px] font-semibold">
+                    {resistanceWarnings.map((rw, idx) => (
+                      <li key={`${rw.molecule}-${idx}`}>
+                        • {rw.itemName} ({rw.molecule}) — used {rw.daysAgo}d ago
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Farmer Telemetry Summary */}
+              {customerLookup?.found && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-xl bg-surface-container-low border border-surface-container">
+                    <span className="text-[10px] font-mono uppercase text-khata-amber font-bold block">
+                      Khata Due
+                    </span>
+                    <span className="font-mono text-base font-black text-on-surface">
+                      ₹{formatCurrency(customerLookup.outstanding_balance || 0)}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-surface-container-low border border-surface-container">
+                    <span className="text-[10px] font-mono uppercase text-primary font-bold block">
+                      Lifetime Spend
+                    </span>
+                    <span className="font-mono text-base font-black text-on-surface">
+                      ₹{formatCurrency(customerLookup.total_billed || 0)} ({customerLookup.bill_count} Bills)
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Crop Profile Selector */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
+                    Farmer Crop Profile
+                  </span>
+                  <span className="text-[10px] text-primary font-semibold">
+                    {customerCrops.length} selected
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {COMMON_CROP_OPTIONS.map((crop) => {
+                    const active = customerCrops.some((c) => c.toLowerCase() === crop.toLowerCase());
+                    return (
+                      <button
+                        key={crop}
+                        type="button"
+                        onClick={() => toggleCustomerCrop(crop)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-surface-container-low text-on-surface-variant border-surface-container hover:bg-sprout-tint'
+                        }`}
+                      >
+                        {active ? `✓ ${crop}` : crop}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Previously Used Molecules */}
+              <div className="space-y-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant block">
+                  Previously Used Molecules ({customerLookup?.used_molecules?.length || 0})
+                </span>
+                {!customerLookup?.used_molecules?.length ? (
+                  <p className="text-[11px] text-on-surface-variant p-3 rounded-xl bg-surface-container-low border border-surface-container">
+                    No prior molecule history recorded for this mobile number yet.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {customerLookup.used_molecules.map((mol, idx) => (
+                      <div
+                        key={`${mol.molecule}-${idx}`}
+                        className="p-2.5 rounded-xl bg-surface-container-low border border-surface-container flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-bold text-on-surface truncate">{mol.molecule}</p>
+                          <p className="text-[10px] text-on-surface-variant">
+                            {mol.category} · Used {mol.purchase_count}x · Last {mol.days_since_last_use}d ago
+                          </p>
+                        </div>
+                        {mol.resistance_risk && (
+                          <span className="text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border border-amber-300/70 dark:border-amber-800 shrink-0">
+                            Resistance Watch
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Last 5 Bills */}
+              <div className="space-y-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant block">
+                  Last 5 Bills ({customerLookup?.recent_sales?.length || 0})
+                </span>
+                {!customerLookup?.recent_sales?.length ? (
+                  <p className="text-[11px] text-on-surface-variant p-3 rounded-xl bg-surface-container-low border border-surface-container">
+                    Recent bills will appear here once a registered farmer mobile number is looked up.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {customerLookup.recent_sales.map((rs) => (
+                      <div
+                        key={rs.id}
+                        className="p-3 rounded-xl bg-surface-container-low border border-surface-container space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="font-mono font-bold text-primary">{rs.invoice_number}</span>
+                            <span className="text-[10px] text-on-surface-variant block">
+                              {rs.sale_date ? new Date(rs.sale_date).toLocaleDateString('en-IN') : '-'} · {rs.payment_method}
+                            </span>
+                          </div>
+                          <span className="font-mono font-black text-sm text-on-surface">
+                            ₹{formatCurrency(rs.grand_total)}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {rs.items.map((it, iIdx) => (
+                            <button
+                              key={`${rs.id}-${iIdx}`}
+                              type="button"
+                              onClick={() => handleReaddPastProduct(it)}
+                              className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-sprout-tint text-[11px] font-semibold border border-surface-container flex items-center gap-1 cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3 text-primary" />
+                              <span>{it.product_name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
 
       {/* ─── MODALS ─────────────────────────────────────────────────────────── */}
       {/* 1. Barcode / Document Camera Scanner */}

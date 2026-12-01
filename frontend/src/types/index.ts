@@ -347,8 +347,12 @@ export interface Sale {
   customer_address?: string;
   customer_aadhar?: string;
   customer_gstin?: string;
-  payment_mode: 'Cash' | 'UPI' | 'Card' | 'Credit' | 'Bank Transfer' | string;
+  payment_mode: 'Cash' | 'UPI' | 'Card' | 'Credit' | 'Split' | 'Bank Transfer' | string;
   payment_method?: string;
+  cash_paid?: number;
+  upi_paid?: number;
+  credit_amount?: number;
+  customer_crops?: string;
   is_interstate: boolean;
   subtotal: number;
   gst_amount?: number;
@@ -676,6 +680,59 @@ export interface StoreNotificationsResponse {
   total_count: number;
   generated_at: string;
   notifications: StoreNotification[];
+}
+
+export interface FarmerUsedMolecule {
+  molecule: string;
+  product_name: string;
+  category: string;
+  last_purchased_at: string;
+  days_since_last_use: number;
+  purchase_count: number;
+  resistance_risk: boolean;
+}
+
+export interface FarmerLookupSaleItem {
+  product_id?: number;
+  product_name: string;
+  trade_name?: string | null;
+  category?: string | null;
+  batch_number?: string | null;
+  quantity: number;
+  unit: string;
+  unit_price: number;
+  gst_rate: number;
+  hsn_code?: string | null;
+}
+
+export interface FarmerLookupSale {
+  id: number;
+  invoice_number: string;
+  sale_date?: string | null;
+  grand_total: number;
+  payment_method: string;
+  cash_paid?: number;
+  upi_paid?: number;
+  credit_amount?: number;
+  customer_crops?: string | null;
+  items: FarmerLookupSaleItem[];
+}
+
+export interface FarmerLookupResponse {
+  found: boolean;
+  customer_name?: string;
+  customer_phone: string;
+  customer_address?: string | null;
+  customer_aadhar?: string | null;
+  customer_gstin?: string | null;
+  bill_count: number;
+  total_billed?: number;
+  total_credit_billed?: number;
+  total_repaid?: number;
+  outstanding_balance: number;
+  crops: string[];
+  used_molecules: FarmerUsedMolecule[];
+  recent_sales: FarmerLookupSale[];
 }
 
 

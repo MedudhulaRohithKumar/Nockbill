@@ -266,10 +266,14 @@ class ExpiryClearanceRequest(BaseModel):
 
 
 def _extract_credit_component(sale: Sale) -> Decimal:
-    """Return the credit (Udhar) amount for a sale, supporting full CREDIT and Split Payment notes."""
+    """Return the credit (Udhar) amount for a sale, supporting full CREDIT, SPLIT, and Split Payment notes."""
     grand = Decimal(str(sale.grand_total or 0)).quantize(Decimal("0.01"))
     pm = sale.payment_method.value if hasattr(sale.payment_method, "value") else str(sale.payment_method or "")
-    if pm.upper() == "CREDIT":
+    pm_upper = pm.upper()
+    credit_col = Decimal(str(sale.credit_amount or 0)).quantize(Decimal("0.01"))
+    if pm_upper == "SPLIT" or credit_col > _DEC_ZERO:
+        return min(credit_col, grand)
+    if pm_upper == "CREDIT":
         return grand
     notes = str(sale.notes or "")
     if "CREDIT" in notes.upper():
@@ -445,6 +449,101 @@ _GENERIC_WALKIN_NAMES = {
 }
 
 
+_KNOWN_CROPS = (
+    "Cotton",
+    "Paddy",
+    "Wheat",
+    "Chilli",
+    "Tomato",
+    "Maize",
+    "Soybean",
+    "Sugarcane",
+    "Groundnut",
+    "Onion",
+    "Potato",
+    "Grapes",
+    "Banana",
+    "Microgreens",
+)
+_KEY_USED_MOLECULES = "used_molecules"
+_KEY_RECENT_SALES = "recent_sales"
+
+
+def _extract_crops_and_molecules(
+    sales: List[Sale],
+    product_map: dict[int, Product],
+) -> tuple[List[str], List[dict]]:
+    now_utc = datetime.now(timezone.utc)
+    seen_crops: dict[str, str] = {}
+    molecules: dict[str, dict] = {}
+
+    for s in sales:
+        raw_crops = (s.customer_crops or "").strip()
+        if raw_crops:
+            for part in raw_crops.split(","):
+                c = part.strip()
+                if c and c.lower() not in seen_crops:
+                    seen_crops[c.lower()] = c
+
+        sale_dt = s.sale_date
+        if sale_dt is not None:
+            sale_aware = sale_dt.replace(tzinfo=timezone.utc) if sale_dt.tzinfo is None else sale_dt
+            days_ago = max(0, (now_utc - sale_aware).days)
+            sale_iso = sale_aware.isoformat()
+        else:
+            days_ago = 0
+            sale_iso = now_utc.isoformat()
+
+        for it in (s.items or []):
+            prod = product_map.get(it.product_id) if it.product_id else None
+            prod_cat = (getattr(prod, "category", None) or "Fertilizer") if prod else "Fertilizer"
+            haystack = " ".join(
+                filter(
+                    None,
+                    [
+                        it.product_name,
+                        getattr(it, "trade_name", None),
+                        getattr(prod, "category_attributes", None) if prod else None,
+                    ],
+                )
+            ).lower()
+            for crop_name in _KNOWN_CROPS:
+                if crop_name.lower() in haystack and crop_name.lower() not in seen_crops:
+                    seen_crops[crop_name.lower()] = crop_name
+
+            molecule_label = (
+                (getattr(prod, "trade_name", None) if prod else None)
+                or getattr(it, "trade_name", None)
+                or (getattr(prod, "product_name", None) if prod else None)
+                or it.product_name
+                or ""
+            ).strip()
+            if not molecule_label:
+                continue
+            m_key = molecule_label.lower()
+            is_resistance_risk = prod_cat.lower() == "pesticide" and days_ago <= 45
+            if m_key not in molecules:
+                molecules[m_key] = {
+                    "molecule": molecule_label,
+                    "product_name": it.product_name,
+                    "category": prod_cat,
+                    "last_purchased_at": sale_iso,
+                    "days_since_last_use": days_ago,
+                    "purchase_count": 1,
+                    "resistance_risk": is_resistance_risk,
+                }
+            else:
+                molecules[m_key]["purchase_count"] += 1
+                if is_resistance_risk:
+                    molecules[m_key]["resistance_risk"] = True
+
+    used_molecules = sorted(
+        molecules.values(),
+        key=lambda row: (row["days_since_last_use"], -row["purchase_count"]),
+    )[:12]
+    return list(seen_crops.values()), used_molecules
+
+
 @router.get("/customers/lookup")
 def lookup_customer_for_pos(
     phone: str = Query(..., min_length=3, max_length=40),
@@ -453,7 +552,8 @@ def lookup_customer_for_pos(
 ):
     """
     Fast POS returning-customer lookup by 10-digit mobile number.
-    Returns profile fields, current pending Udhar balance, and recent bills for 1-Click Repeat Order.
+    Returns profile fields, current pending Udhar balance, crop profile,
+    recently used molecules (with resistance watch), and last 5 bills.
     """
     shop_id = get_user_shop_id(current_user)
     clean_phone = "".join(ch for ch in phone if ch.isdigit())[-10:]
@@ -465,7 +565,9 @@ def lookup_customer_for_pos(
             "customer_phone": clean_phone,
             "outstanding_balance": 0.0,
             "bill_count": 0,
-            "recent_sales": [],
+            "crops": [],
+            _KEY_USED_MOLECULES: [],
+            _KEY_RECENT_SALES: [],
         }
 
     sales = (
@@ -502,8 +604,21 @@ def lookup_customer_for_pos(
             "customer_phone": clean_phone,
             "outstanding_balance": 0.0,
             "bill_count": 0,
-            "recent_sales": [],
+            "crops": [],
+            _KEY_USED_MOLECULES: [],
+            _KEY_RECENT_SALES: [],
         }
+
+    prod_ids = sorted({it.product_id for s in sales for it in (s.items or []) if it.product_id})
+    products_list = (
+        db.query(Product)
+        .filter(Product.shop_id == shop_id, Product.id.in_(prod_ids))
+        .all()
+        if prod_ids
+        else []
+    )
+    product_map = {p.id: p for p in products_list}
+    crops, used_molecules = _extract_crops_and_molecules(sales, product_map)
 
     resolved_name: Optional[str] = None
     resolved_address: Optional[str] = None
@@ -557,10 +672,21 @@ def lookup_customer_for_pos(
             "sale_date": s.sale_date.isoformat() if s.sale_date else None,
             "grand_total": float(s.grand_total or 0),
             "payment_method": s.payment_method.value if hasattr(s.payment_method, "value") else str(s.payment_method),
+            "cash_paid": float(s.cash_paid or 0),
+            "upi_paid": float(s.upi_paid or 0),
+            "credit_amount": float(s.credit_amount or 0),
+            "customer_crops": s.customer_crops,
             "items": [
                 {
                     "product_id": it.product_id,
                     "product_name": it.product_name,
+                    "trade_name": getattr(it, "trade_name", None)
+                    or (product_map[it.product_id].trade_name if it.product_id in product_map else None),
+                    "category": (
+                        product_map[it.product_id].category
+                        if it.product_id in product_map
+                        else "Fertilizer"
+                    ),
                     "batch_number": getattr(it, "batch_number", None),
                     "quantity": float(it.quantity or 1),
                     "unit": getattr(it, "unit", None) or "Bags",
@@ -584,7 +710,9 @@ def lookup_customer_for_pos(
         "total_credit_billed": float(total_credit),
         "total_repaid": float(total_repaid),
         "outstanding_balance": float(outstanding),
-        "recent_sales": recent_sales,
+        "crops": crops,
+        _KEY_USED_MOLECULES: used_molecules,
+        _KEY_RECENT_SALES: recent_sales,
     }
 
 
@@ -1005,7 +1133,11 @@ def get_cashier_shift_handover(
         bucket["bills_count"] += 1
         grand = Decimal(str(s.grand_total or 0)).quantize(Decimal("0.01"))
         pm = (s.payment_method.value if hasattr(s.payment_method, "value") else str(s.payment_method or "CASH")).upper()
-        if pm == "CASH":
+        if pm == "SPLIT":
+            bucket["cash_sales"] += Decimal(str(s.cash_paid or 0)).quantize(Decimal("0.01"))
+            bucket["upi_sales"] += Decimal(str(s.upi_paid or 0)).quantize(Decimal("0.01"))
+            bucket["credit_sales_issued"] += Decimal(str(s.credit_amount or 0)).quantize(Decimal("0.01"))
+        elif pm == "CASH":
             bucket["cash_sales"] += grand
         elif pm == "UPI":
             bucket["upi_sales"] += grand

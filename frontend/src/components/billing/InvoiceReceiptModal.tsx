@@ -31,9 +31,14 @@ export const InvoiceDocumentView: React.FC<InvoiceDocumentViewProps> = ({ sale, 
       return;
     }
     let active = true;
+    const splitUpiVal = safeNumber(sale.upi_paid, 0);
+    const qrAmount =
+      (sale.payment_mode || sale.payment_method || '').toUpperCase() === 'SPLIT' && splitUpiVal > 0
+        ? splitUpiVal
+        : safeNumber(sale.grand_total, 0);
     settingsApi
       .getUpiQr({
-        amount: safeNumber(sale.grand_total, 0),
+        amount: qrAmount,
         invoice_number: sale.invoice_number,
         upi_id: vpa,
       })
@@ -57,8 +62,18 @@ export const InvoiceDocumentView: React.FC<InvoiceDocumentViewProps> = ({ sale, 
           year: 'numeric',
         })
       : 'N/A';
+  const structuredSplitParts: string[] = [];
+  if (safeNumber(sale.cash_paid) > 0) structuredSplitParts.push(`Cash ₹${formatCurrency(sale.cash_paid)}`);
+  if (safeNumber(sale.upi_paid) > 0) structuredSplitParts.push(`UPI ₹${formatCurrency(sale.upi_paid)}`);
+  if (safeNumber(sale.credit_amount) > 0) structuredSplitParts.push(`Khata ₹${formatCurrency(sale.credit_amount)}`);
+
+  const isSplitMode =
+    (sale.payment_mode || sale.payment_method || '').toUpperCase() === 'SPLIT' ||
+    structuredSplitParts.length >= 2;
   const paymentDisplay =
-    sale.notes && (sale.notes.includes('Split Payment:') || sale.notes.includes('Payment Split:'))
+    isSplitMode && structuredSplitParts.length > 0
+      ? structuredSplitParts.join(' + ')
+      : sale.notes && (sale.notes.includes('Split Payment:') || sale.notes.includes('Payment Split:'))
       ? sale.notes.replace(/Payment Split:|Split Payment:/g, '').trim()
       : sale.payment_mode || sale.payment_method || 'CASH';
 

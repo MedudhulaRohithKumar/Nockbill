@@ -1,7 +1,7 @@
 import api from './client';
 import { buildRegisterPayload, GeneratedCredentials } from '../utils/registerPayload';
 import { INVENTORY_PAGE_SIZE, MAX_PRODUCTS_LIMIT, parseTotalCount } from '../utils/pagination';
-import { Product, Sale, Purchase, Expense, ShopSettings, OCRCandidate, DashboardSummary, RefillRecommendation, AnalyticsData, InvoiceReturnLookup, SalesReturn, SalesReturnCreatePayload, PriceList, IamUser, AgriDoctorCrop, AgriDoctorAdvisory, PublicAgriQuestionResponse, AgriDoctorDiagnosisResponse, SegmentSummaryResponse, CampaignTemplate, MarketingCampaign, EWayBillGeneratePayload, EWayBillGenerateResponse, StoreNotificationsResponse } from '../types';
+import { Product, Sale, Purchase, Expense, ShopSettings, OCRCandidate, DashboardSummary, RefillRecommendation, AnalyticsData, InvoiceReturnLookup, SalesReturn, SalesReturnCreatePayload, PriceList, IamUser, AgriDoctorCrop, AgriDoctorAdvisory, PublicAgriQuestionResponse, AgriDoctorDiagnosisResponse, SegmentSummaryResponse, CampaignTemplate, MarketingCampaign, EWayBillGeneratePayload, EWayBillGenerateResponse, StoreNotificationsResponse, FarmerLookupResponse } from '../types';
 
 export type RegisterPayload = ReturnType<typeof buildRegisterPayload>;
 
@@ -596,37 +596,8 @@ export const khataApi = {
     }>('/khata/customers', { params });
     return res.data;
   },
-  lookupCustomer: async (phone: string) => {
-    const res = await api.get<{
-      found: boolean;
-      customer_name?: string;
-      customer_phone: string;
-      customer_address?: string | null;
-      customer_aadhar?: string | null;
-      customer_gstin?: string | null;
-      bill_count: number;
-      total_billed?: number;
-      total_credit_billed?: number;
-      total_repaid?: number;
-      outstanding_balance: number;
-      recent_sales: Array<{
-        id: number;
-        invoice_number: string;
-        sale_date?: string | null;
-        grand_total: number;
-        payment_method: string;
-        items: Array<{
-          product_id?: number;
-          product_name: string;
-          batch_number?: string | null;
-          quantity: number;
-          unit: string;
-          unit_price: number;
-          gst_rate: number;
-          hsn_code?: string | null;
-        }>;
-      }>;
-    }>('/khata/customers/lookup', { params: { phone } });
+  lookupCustomer: async (phone: string): Promise<FarmerLookupResponse> => {
+    const res = await api.get<FarmerLookupResponse>('/khata/customers/lookup', { params: { phone } });
     return res.data;
   },
   listSuppliers: async () => {

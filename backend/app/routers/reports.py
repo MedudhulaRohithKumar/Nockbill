@@ -1565,10 +1565,26 @@ def _collect_inventory_notifications(
 
 
 def _collect_khata_notification(db: Session, shop_id: int, now_iso: str) -> Optional[Dict[str, Any]]:
-    credit_billed = db.query(func.coalesce(func.sum(Sale.grand_total), Decimal("0"))).filter(
-        Sale.shop_id == shop_id,
-        Sale.payment_method == PaymentMethod.CREDIT,
-    ).scalar() or Decimal("0")
+    credit_sales_rows = (
+        db.query(Sale.payment_method, Sale.grand_total, Sale.credit_amount, Sale.customer_phone)
+        .filter(
+            Sale.shop_id == shop_id,
+            Sale.payment_method.in_([PaymentMethod.CREDIT, PaymentMethod.SPLIT]),
+        )
+        .all()
+    )
+    credit_billed = Decimal("0")
+    credit_phones = set()
+    for pm, g_total, c_amt, c_phone in credit_sales_rows:
+        pm_val = pm.value if hasattr(pm, "value") else str(pm or "")
+        amt = Decimal(str(c_amt or 0))
+        if pm_val == "CREDIT" and amt <= Decimal("0"):
+            amt = Decimal(str(g_total or 0))
+        if amt > Decimal("0"):
+            credit_billed += amt
+            if c_phone and c_phone.strip():
+                credit_phones.add(c_phone.strip())
+
     credit_repaid = db.query(func.coalesce(func.sum(KhataPayment.amount), Decimal("0"))).filter(
         KhataPayment.shop_id == shop_id,
         KhataPayment.ledger_type == "CUSTOMER",
@@ -1577,20 +1593,10 @@ def _collect_khata_notification(db: Session, shop_id: int, now_iso: str) -> Opti
         SalesReturn.shop_id == shop_id,
         SalesReturn.refund_payment_method == PaymentMethod.CREDIT,
     ).scalar() or Decimal("0")
-    net_due = Decimal(str(credit_billed)) - Decimal(str(credit_repaid)) - Decimal(str(credit_returned))
+    net_due = credit_billed - Decimal(str(credit_repaid)) - Decimal(str(credit_returned))
     if net_due <= Decimal("0.50"):
         return None
-    credit_customers = (
-        db.query(func.count(func.distinct(Sale.customer_phone)))
-        .filter(
-            Sale.shop_id == shop_id,
-            Sale.payment_method == PaymentMethod.CREDIT,
-            Sale.customer_phone.isnot(None),
-            Sale.customer_phone != "",
-        )
-        .scalar()
-        or 0
-    )
+    credit_customers = len(credit_phones)
     account_note = f" across {credit_customers} credit account(s)" if credit_customers else ""
     return _make_notification(
         notif_id="khata-credit-dues",

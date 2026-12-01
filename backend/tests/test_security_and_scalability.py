@@ -3710,6 +3710,146 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
                 self.assertEqual(not_mod["statusCode"], 304)
                 self.assertEqual(not_mod["body"], "")
 
+    def test_split_payments_khata_shift_handover_and_farmer_history(self):
+        pest_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Proclaim Emamectin Cotton Spray",
+                "trade_name": "Emamectin Benzoate 5% SG",
+                "company_name": "Syngenta",
+                "category": "Pesticide",
+                "unit": "Packets",
+                "purchase_price": "850.00",
+                "selling_price": "1100.00",
+                "current_stock": "20",
+                "hsn_code": "38089199",
+                "batch_number": "SPL-EMA-1",
+                "expiry_date": "2028-10",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(pest_res.status_code, (200, 201), pest_res.text)
+        pest_id = pest_res.json()["id"]
+
+        bag_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Special NPK 19-19-19",
+                "company_name": "Mahadhan",
+                "category": "Fertilizer",
+                "unit": "Bags",
+                "purchase_price": "400.00",
+                "selling_price": "500.00",
+                "current_stock": "20",
+                "hsn_code": "31059090",
+                "batch_number": "SPL-NPK-1",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(bag_res.status_code, (200, 201), bag_res.text)
+        bag_id = bag_res.json()["id"]
+
+        # 1. Partial Khata split MUST reject missing customer phone with 400
+        no_phone_split = self.client.post(
+            "/api/sales",
+            json={
+                "payment_method": "SPLIT",
+                "cash_paid": 1000,
+                "upi_paid": 500,
+                "credit_amount": 700,
+                "items": [{"product_id": pest_id, "product_name": "Proclaim Emamectin Cotton Spray", "quantity": 2, "price": 1100.00, "gst_rate": 18}],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(no_phone_split.status_code, 400, no_phone_split.text)
+
+        # 2. Mismatched split sum must return 400
+        bad_sum_split = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Suresh Farmer",
+                "customer_phone": "9988776655",
+                "payment_method": "SPLIT",
+                "cash_paid": 500,
+                "upi_paid": 500,
+                "credit_amount": 500,
+                "items": [{"product_id": pest_id, "product_name": "Proclaim Emamectin Cotton Spray", "quantity": 2, "price": 1100.00, "gst_rate": 18}],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(bad_sum_split.status_code, 400, bad_sum_split.text)
+
+        # 3. Walk-in Cash + UPI split (no Khata credit) succeeds WITHOUT phone
+        walkin_split = self.client.post(
+            "/api/sales",
+            json={
+                "payment_method": "SPLIT",
+                "cash_paid": 1000,
+                "upi_paid": 500,
+                "credit_amount": 0,
+                "items": [{"product_id": bag_id, "product_name": "Special NPK 19-19-19", "quantity": 3, "price": 500.00, "gst_rate": 5}],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(walkin_split.status_code, (200, 201), walkin_split.text)
+        self.assertEqual(walkin_split.json()["payment_method"], "SPLIT")
+
+        # 4. Cash 1000 + UPI 500 + Partial Khata 700 = Rs 2200 with crop tags
+        split_sale = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Suresh Farmer",
+                "customer_phone": "9988776655",
+                "customer_crops": "Cotton, Chilli",
+                "payment_method": "SPLIT",
+                "cash_paid": 1000,
+                "upi_paid": 500,
+                "credit_amount": 700,
+                "items": [{"product_id": pest_id, "product_name": "Proclaim Emamectin Cotton Spray", "quantity": 2, "price": 1100.00, "gst_rate": 18}],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(split_sale.status_code, (200, 201), split_sale.text)
+        s_data = split_sale.json()
+        self.assertEqual(s_data["payment_method"], "SPLIT")
+        self.assertEqual(Decimal(str(s_data["cash_paid"])), Decimal("1000.00"))
+        self.assertEqual(Decimal(str(s_data["upi_paid"])), Decimal("500.00"))
+        self.assertEqual(Decimal(str(s_data["credit_amount"])), Decimal("700.00"))
+
+        # 5. Khata due reflects ONLY Rs. 700 credit portion (not 2200)
+        khata_res = self.client.get("/api/khata/customers", params={"search": "9988776655"}, headers=self.owner_a_headers)
+        self.assertEqual(khata_res.status_code, 200)
+        matched_farmer = next((c for c in khata_res.json()["customers"] if c["customer_phone"] == "9988776655"), None)
+        self.assertIsNotNone(matched_farmer)
+        self.assertAlmostEqual(matched_farmer["outstanding_balance"], 700.0, places=2)
+
+        # 6. Shift handover records split Cash + UPI + Credit into exact buckets
+        handover_res = self.client.get("/api/khata/shift-handover", headers=self.owner_a_headers)
+        self.assertEqual(handover_res.status_code, 200)
+        tot_cash = sum(c["cash_sales"] for c in handover_res.json()["cashiers"])
+        tot_upi = sum(c["upi_sales"] for c in handover_res.json()["cashiers"])
+        tot_cred = sum(c["credit_sales_issued"] for c in handover_res.json()["cashiers"])
+        self.assertGreaterEqual(tot_cash, 2000.0)
+        self.assertGreaterEqual(tot_upi, 1000.0)
+        self.assertGreaterEqual(tot_cred, 700.0)
+
+        # 7. Farmer lookup returns crops, used_molecules (with resistance_risk=True), and split recent_sales
+        lookup_res = self.client.get("/api/khata/customers/lookup", params={"phone": "9988776655"}, headers=self.owner_a_headers)
+        self.assertEqual(lookup_res.status_code, 200, lookup_res.text)
+        l_body = lookup_res.json()
+        self.assertTrue(l_body["found"])
+        self.assertIn("Cotton", l_body["crops"])
+        self.assertIn("Chilli", l_body["crops"])
+        self.assertTrue(any("Emamectin" in m["molecule"] and m["resistance_risk"] is True for m in l_body["used_molecules"]))
+        self.assertEqual(l_body["recent_sales"][0]["credit_amount"], 700.0)
+
+        # 8. Store notifications and PDF generation handle SPLIT bills cleanly
+        notif_res = self.client.get("/api/reports/notifications", headers=self.owner_a_headers)
+        self.assertEqual(notif_res.status_code, 200)
+        pdf_res = self.client.get(f"/api/invoices/{s_data['id']}/pdf", headers=self.owner_a_headers)
+        self.assertEqual(pdf_res.status_code, 200)
+        self.assertTrue(pdf_res.content.startswith(b"%PDF"))
+
 
 if __name__ == "__main__":
     unittest.main()

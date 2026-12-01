@@ -50,6 +50,7 @@ class PaymentMethod(str, enum.Enum):
     UPI = "UPI"
     CARD = "CARD"
     CREDIT = "CREDIT"
+    SPLIT = "SPLIT"
 
 
 class InventoryTxType(str, enum.Enum):
@@ -288,6 +289,10 @@ class Sale(Base):
     round_off = Column(Numeric(8, 2), default=0)
     grand_total = Column(Numeric(14, 2), default=0)
     payment_method = Column(SAEnum(PaymentMethod), default=PaymentMethod.CASH)
+    cash_paid = Column(Numeric(14, 2), default=0)
+    upi_paid = Column(Numeric(14, 2), default=0)
+    credit_amount = Column(Numeric(14, 2), default=0)
+    customer_crops = Column(String(250), nullable=True)
     vehicle_no = Column(String(30), nullable=True)
     eway_bill_no = Column(String(50), nullable=True)
     eway_bill_date = Column(DateTime, nullable=True)

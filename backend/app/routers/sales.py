@@ -28,7 +28,7 @@ from app.routers.products import serialize_product
 from app.schemas.schemas import SaleCreate, SaleResponse
 from app.utils.auth import get_current_user, get_user_shop_id, is_owner, require_permission
 from app.utils.errors import internal_server_error
-from app.utils.helpers import generate_invoice_number, resolve_trade_name
+from app.utils.helpers import generate_invoice_number, resolve_trade_name, sanitize_text
 from app.utils.stock_sync import (
     batch_rotation_sort_key,
     sync_product_priority_batch,
@@ -212,8 +212,10 @@ def _resolve_authoritative_pricing(
     return final_price, final_gst, effective_cost, override_note
 
 
-def _format_sale_notes(payload: SaleCreate) -> Optional[str]:
+def _format_sale_notes(payload: SaleCreate, split_summary: Optional[str] = None) -> Optional[str]:
     notes = payload.notes
+    if split_summary:
+        return f"{notes} | {split_summary}" if notes else split_summary
     if notes or not payload.payment_details:
         return notes
     try:
@@ -227,6 +229,80 @@ def _format_sale_notes(payload: SaleCreate) -> Optional[str]:
     except Exception:
         return payload.payment_details
     return notes
+
+
+def _resolve_payment_split(
+    payload: SaleCreate,
+    computed_grand: Decimal,
+) -> Tuple[PaymentMethod, Decimal, Decimal, Decimal, Optional[str]]:
+    raw_cash = payload.cash_paid
+    raw_upi = payload.upi_paid
+    raw_credit = payload.credit_amount
+    has_explicit_amounts = any(v is not None for v in (raw_cash, raw_upi, raw_credit))
+
+    if payload.payment_method == PaymentMethod.SPLIT or has_explicit_amounts:
+        cash_v = Decimal(str(raw_cash or 0)).quantize(Decimal("0.01"))
+        upi_v = Decimal(str(raw_upi or 0)).quantize(Decimal("0.01"))
+        credit_v = Decimal(str(raw_credit or 0)).quantize(Decimal("0.01"))
+
+        non_zero_legs = [
+            amt for amt in (cash_v, upi_v, credit_v) if amt > Decimal("0")
+        ]
+        if payload.payment_method == PaymentMethod.SPLIT or len(non_zero_legs) >= 2:
+            diff = computed_grand - (cash_v + upi_v + credit_v)
+            if abs(diff) > Decimal("1.00"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Split payment breakdown must match the invoice grand total.",
+                )
+            if diff != Decimal("0.00"):
+                largest_leg = max(
+                    [("cash", cash_v), ("upi", upi_v), ("credit", credit_v)],
+                    key=lambda item: item[1],
+                )[0]
+                if largest_leg == "cash":
+                    cash_v = max(Decimal("0.00"), cash_v + diff)
+                elif largest_leg == "upi":
+                    upi_v = max(Decimal("0.00"), upi_v + diff)
+                else:
+                    credit_v = max(Decimal("0.00"), credit_v + diff)
+
+            if credit_v > Decimal("0") and not payload.customer_phone:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Customer 10-digit mobile number is mandatory whenever a Khata (Credit) portion is included.",
+                )
+
+            parts: List[str] = []
+            if cash_v > Decimal("0"):
+                parts.append(f"Cash Rs. {cash_v:.2f}")
+            if upi_v > Decimal("0"):
+                parts.append(f"UPI Rs. {upi_v:.2f}")
+            if credit_v > Decimal("0"):
+                parts.append(f"Credit Rs. {credit_v:.2f}")
+            summary = f"Split Payment: {' + '.join(parts)}" if parts else None
+
+            if len(parts) == 1:
+                if cash_v > Decimal("0"):
+                    return PaymentMethod.CASH, cash_v, Decimal("0.00"), Decimal("0.00"), None
+                if upi_v > Decimal("0"):
+                    return PaymentMethod.UPI, Decimal("0.00"), upi_v, Decimal("0.00"), None
+                return PaymentMethod.CREDIT, Decimal("0.00"), Decimal("0.00"), credit_v, None
+            return PaymentMethod.SPLIT, cash_v, upi_v, credit_v, summary
+
+    pm = payload.payment_method or PaymentMethod.CASH
+    if pm == PaymentMethod.CASH:
+        return pm, computed_grand, Decimal("0.00"), Decimal("0.00"), None
+    if pm == PaymentMethod.UPI:
+        return pm, Decimal("0.00"), computed_grand, Decimal("0.00"), None
+    if pm == PaymentMethod.CREDIT:
+        if not payload.customer_phone:
+            raise HTTPException(
+                status_code=400,
+                detail="Customer 10-digit mobile number is mandatory for Khata (Credit) bills.",
+            )
+        return pm, Decimal("0.00"), Decimal("0.00"), computed_grand, None
+    return pm, Decimal("0.00"), Decimal("0.00"), Decimal("0.00"), None
 
 
 def _allocate_invoice_number(
@@ -265,7 +341,8 @@ def create_sale(
     shop_id = get_user_shop_id(current_user)
     caller_is_owner = is_owner(current_user)
 
-    if payload.payment_method == PaymentMethod.CREDIT and not payload.customer_phone:
+    has_credit_split = Decimal(str(payload.credit_amount or 0)) > Decimal("0")
+    if (payload.payment_method == PaymentMethod.CREDIT or has_credit_split) and not payload.customer_phone:
         raise HTTPException(
             status_code=400,
             detail="Customer 10-digit mobile number is mandatory for Khata (Credit) bills.",
@@ -437,6 +514,9 @@ def create_sale(
         is_interstate = bool(payload.is_interstate)
         gst_quant = total_gst.quantize(Decimal("0.01"))
         computed_grand = grand_total.quantize(Decimal("0.01"))
+        eff_pm, eff_cash, eff_upi, eff_credit, split_summary = _resolve_payment_split(
+            payload, computed_grand
+        )
 
         sale = Sale(
             shop_id=shop_id,
@@ -447,6 +527,9 @@ def create_sale(
             customer_address=payload.customer_address,
             customer_aadhar=(payload.customer_aadhar or "").strip()[:20] or None,
             customer_gstin=payload.customer_gstin,
+            customer_crops=sanitize_text(payload.customer_crops, 250)
+            if payload.customer_crops
+            else None,
             is_interstate=is_interstate,
             subtotal=subtotal.quantize(Decimal("0.01")),
             total_discount=total_discount.quantize(Decimal("0.01")),
@@ -454,11 +537,14 @@ def create_sale(
             total_igst=gst_quant if is_interstate else Decimal("0.00"),
             round_off=Decimal("0.00"),
             grand_total=computed_grand,
-            payment_method=payload.payment_method,
+            payment_method=eff_pm,
+            cash_paid=eff_cash,
+            upi_paid=eff_upi,
+            credit_amount=eff_credit,
             vehicle_no=payload.vehicle_no,
             eway_bill_no=payload.eway_bill_no,
             eway_bill_date=datetime.now(timezone.utc) if payload.eway_bill_no else None,
-            notes=_format_sale_notes(payload),
+            notes=_format_sale_notes(payload, split_summary),
             sale_date=sale_date,
             created_by=current_user.id,
         )
@@ -619,9 +705,13 @@ def serialize_sale(s: Sale) -> dict:
         "customer_address": getattr(s, "customer_address", None) or "",
         "customer_aadhar": getattr(s, "customer_aadhar", None) or "",
         "customer_gstin": getattr(s, "customer_gstin", None) or "",
+        "customer_crops": s.customer_crops or "",
         "is_interstate": interstate,
         "payment_method": p_mode,
         "payment_mode": p_mode,
+        "cash_paid": float(s.cash_paid or 0),
+        "upi_paid": float(s.upi_paid or 0),
+        "credit_amount": float(s.credit_amount or 0),
         "sale_date": s_date,
         "invoice_date": s_date,
         "subtotal": sub,

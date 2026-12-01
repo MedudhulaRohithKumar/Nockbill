@@ -236,12 +236,28 @@ def generate_invoice_pdf(sale, shop) -> bytes:
 
     # ── Unique Billing Details ────────────────────────────────
     pm_str = sale.payment_method.value if hasattr(sale.payment_method, "value") else str(sale.payment_method)
-    if sale.notes and ("Split Payment:" in sale.notes or "Payment Split:" in sale.notes):
+    cash_p = Decimal(str(getattr(sale, "cash_paid", 0) or 0)).quantize(Decimal("0.01"))
+    upi_p = Decimal(str(getattr(sale, "upi_paid", 0) or 0)).quantize(Decimal("0.01"))
+    credit_p = Decimal(str(getattr(sale, "credit_amount", 0) or 0)).quantize(Decimal("0.01"))
+    if pm_str.upper() == "SPLIT":
+        split_parts = []
+        if cash_p > Decimal("0"):
+            split_parts.append(f"Cash Rs. {cash_p:,.2f}")
+        if upi_p > Decimal("0"):
+            split_parts.append(f"UPI Rs. {upi_p:,.2f}")
+        if credit_p > Decimal("0"):
+            split_parts.append(f"Khata Rs. {credit_p:,.2f}")
+        pm_display = " + ".join(split_parts) if split_parts else "SPLIT"
+        status_tag = "(PARTIAL KHATA)" if credit_p > Decimal("0") else "(PAID)"
+        status_color = "#B45309" if credit_p > Decimal("0") else "#2E7D32"
+    elif sale.notes and ("Split Payment:" in sale.notes or "Payment Split:" in sale.notes):
         pm_display = sale.notes.replace("Payment Split:", "").replace("Split Payment:", "").strip()
+        status_tag = "(KHATA DUE)" if pm_str.upper() == "CREDIT" else "(PAID)"
+        status_color = "#B45309" if pm_str.upper() == "CREDIT" else "#2E7D32"
     else:
         pm_display = pm_str
-    status_tag = "(KHATA DUE)" if pm_str.upper() == "CREDIT" else "(PAID)"
-    status_color = "#B45309" if pm_str.upper() == "CREDIT" else "#2E7D32"
+        status_tag = "(KHATA DUE)" if pm_str.upper() == "CREDIT" else "(PAID)"
+        status_color = "#B45309" if pm_str.upper() == "CREDIT" else "#2E7D32"
 
     invoice_data = [
         [

@@ -68,6 +68,10 @@ COLUMN_MIGRATIONS: List[Tuple[str, str, str]] = [
     ("sales", "total_discount", "NUMERIC(14, 2) DEFAULT 0"),
     ("sales", "total_igst", "NUMERIC(14, 2) DEFAULT 0"),
     ("sales", "round_off", "NUMERIC(8, 2) DEFAULT 0"),
+    ("sales", "cash_paid", "NUMERIC(14, 2) DEFAULT 0"),
+    ("sales", "upi_paid", "NUMERIC(14, 2) DEFAULT 0"),
+    ("sales", "credit_amount", "NUMERIC(14, 2) DEFAULT 0"),
+    ("sales", "customer_crops", "VARCHAR(250)"),
     ("sales", "vehicle_no", "VARCHAR(30)"),
     ("sales", "eway_bill_no", "VARCHAR(50)"),
     ("sales", "eway_bill_date", "TIMESTAMP"),
@@ -187,6 +191,13 @@ def _extend_postgres_enums(engine: Engine) -> None:
                 ac_conn.execute(
                     text(f"ALTER TYPE expensecategory ADD VALUE IF NOT EXISTS '{enum_val}'")
                 )
+        pm_exists = ac_conn.execute(
+            text("SELECT 1 FROM pg_type WHERE typname = 'paymentmethod'")
+        ).scalar()
+        if pm_exists:
+            ac_conn.execute(
+                text("ALTER TYPE paymentmethod ADD VALUE IF NOT EXISTS 'SPLIT'")
+            )
 
 
 def _drop_legacy_global_unique_indexes(conn: Connection, dialect: str) -> None:

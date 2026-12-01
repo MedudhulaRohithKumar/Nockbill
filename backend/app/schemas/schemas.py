@@ -939,6 +939,10 @@ class SaleCreate(BaseModel):
     total_igst: Optional[Decimal] = None
     round_off: Optional[Decimal] = None
     grand_total: Optional[Decimal] = None
+    cash_paid: Optional[Decimal] = Field(default=None, ge=0)
+    upi_paid: Optional[Decimal] = Field(default=None, ge=0)
+    credit_amount: Optional[Decimal] = Field(default=None, ge=0)
+    customer_crops: Optional[str] = Field(default=None, max_length=250)
     payment_details: Optional[str] = None
     vehicle_no: Optional[str] = None
     eway_bill_no: Optional[str] = None
@@ -980,6 +984,7 @@ class SaleCreate(BaseModel):
         self.vehicle_no = sanitize_code(self.vehicle_no, 30) if self.vehicle_no else None
         self.eway_bill_no = sanitize_code(self.eway_bill_no, 50) if self.eway_bill_no else None
         self.notes = sanitize_text(self.notes, 500) if self.notes else None
+        self.customer_crops = sanitize_text(self.customer_crops, 250) if self.customer_crops else None
         return self
 
 class SaleItemResponse(BaseModel):
@@ -1024,6 +1029,10 @@ class SaleResponse(BaseModel):
     grand_total: Decimal = Decimal("0")
     payment_method: PaymentMethod = PaymentMethod.CASH
     payment_mode: Optional[str] = None
+    cash_paid: Optional[Decimal] = Decimal("0")
+    upi_paid: Optional[Decimal] = Decimal("0")
+    credit_amount: Optional[Decimal] = Decimal("0")
+    customer_crops: Optional[str] = None
     payment_details: Optional[str] = None
     vehicle_no: Optional[str] = None
     eway_bill_no: Optional[str] = None

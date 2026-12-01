@@ -371,6 +371,33 @@ async function runFrontendSuite() {
   totalAssertions += 5;
   console.log('✓ [Test 3l] Live Store Notifications, HomePage dark mode, readable CAPTCHA, stacking scroll & Lighthouse fixes verified');
 
+  // Test 3m: POS Split Payments (Cash + UPI + Partial Khata), Hold/Park Multi-Cart, & Farmer History Sidebar
+  const splitReceiptTsx = fs.readFileSync(path.join(SRC_DIR, 'components/billing/InvoiceReceiptModal.tsx'), 'utf8');
+  assert.ok(
+    billingTsx.includes('id="split-cash-input"') &&
+      billingTsx.includes('id="split-upi-input"') &&
+      billingTsx.includes('id="split-credit-input"') &&
+      billingTsx.includes('hasKhataCredit') &&
+      splitReceiptTsx.includes('structuredSplitParts'),
+    'BillingPage and InvoiceReceiptModal must support Cash + UPI + Partial Khata split payments'
+  );
+  assert.ok(
+    billingTsx.includes('handleParkCurrentBill') &&
+      billingTsx.includes('handleResumeParkedBill') &&
+      billingTsx.includes('Park Bill (F9)') &&
+      billingTsx.includes('Parked Bills On Hold'),
+    'BillingPage must support parking and resuming multiple carts on hold'
+  );
+  assert.ok(
+    billingTsx.includes('resistanceWarnings') &&
+      billingTsx.includes('customerCrops') &&
+      billingTsx.includes('Farmer Crop &amp; History Sidebar') &&
+      billingTsx.includes('used_molecules'),
+    'BillingPage must display farmer crop profile, molecule resistance watch, and last 5 bills sidebar'
+  );
+  totalAssertions += 3;
+  console.log('✓ [Test 3m] POS Split Payments, Hold/Park Multi-Cart, & Farmer History Sidebar verified');
+
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;
   console.log(`✓ [Test 3c] Executed frontend TypeScript runtime unit tests (${runtimeAssertions} assertions passed)`);

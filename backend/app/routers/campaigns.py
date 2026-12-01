@@ -207,8 +207,13 @@ def get_farmer_segments(
 
         # Track credit purchases for khata calculation
         p_mode = (getattr(s.payment_method, "value", None) or str(s.payment_method or "")).upper()
-        if "CREDIT" in p_mode or "UDHAR" in p_mode:
-            farmers_dict[clean_phone]["credit_sales_sum"] += Decimal(str(s.grand_total or 0))
+        if "SPLIT" in p_mode:
+            farmers_dict[clean_phone]["credit_sales_sum"] += Decimal(str(getattr(s, "credit_amount", 0) or 0))
+        elif "CREDIT" in p_mode or "UDHAR" in p_mode:
+            credit_part = Decimal(str(getattr(s, "credit_amount", 0) or 0))
+            farmers_dict[clean_phone]["credit_sales_sum"] += (
+                credit_part if credit_part > _DEC_ZERO else Decimal(str(s.grand_total or 0))
+            )
 
     # 3. Compute repayments per phone
     repayments = (
