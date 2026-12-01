@@ -48,6 +48,7 @@ export interface CategoryRuleConfig {
   defaultGstRate: number;
   gstHint: string;
   hsnPrefixHint: string;
+  hsnRequired: boolean;
   batchRotation: 'FEFO' | 'FIFO';
   rotationRuleLabel: string;
   batchField: {
@@ -95,6 +96,7 @@ export const INVENTORY_CATEGORY_CONFIGS: Record<InventoryCategoryId, CategoryRul
     defaultGstRate: 5,
     gstHint: 'HSN 3101–3105 • Category 5% GST',
     hsnPrefixHint: 'HSN: 3101–3105',
+    hsnRequired: true,
     batchRotation: 'FIFO',
     rotationRuleLabel:
       'FIFO / FEFO — Expiring batches sell first; non-expiring bags sell oldest stock first before refilled stock',
@@ -102,7 +104,7 @@ export const INVENTORY_CATEGORY_CONFIGS: Record<InventoryCategoryId, CategoryRul
       label: 'Batch Number',
       shortLabel: 'Batch',
       placeholder: 'e.g., BATCH-2026-01',
-      required: false,
+      required: true,
     },
     dateFields: {
       showMfgDate: true,
@@ -112,7 +114,7 @@ export const INVENTORY_CATEGORY_CONFIGS: Record<InventoryCategoryId, CategoryRul
       expiryLabel: 'Expiry Date (Optional)',
       expiryShortLabel: 'Exp',
       expiryRequired: false,
-      expiryHelper: 'Optional for straight chemical fertilizers (Urea / DAP / MOP)',
+      expiryHelper: 'Mfg & Expiry dates optional for straight chemical fertilizers (Urea / DAP / MOP); HSN & Batch No are mandatory.',
       showWarrantyField: false,
     },
     placeholders: {
@@ -177,6 +179,7 @@ export const INVENTORY_CATEGORY_CONFIGS: Record<InventoryCategoryId, CategoryRul
     defaultGstRate: 18,
     gstHint: 'HSN 3808 • Category 18% GST',
     hsnPrefixHint: 'HSN: 3808',
+    hsnRequired: false,
     batchRotation: 'FEFO',
     rotationRuleLabel: 'Strict FEFO — Batch with earliest valid Expiry Date sells first',
     batchField: {
@@ -263,6 +266,7 @@ export const INVENTORY_CATEGORY_CONFIGS: Record<InventoryCategoryId, CategoryRul
     defaultGstRate: 0,
     gstHint: 'HSN 1209 / 1001–1008 • Category 0% GST (Exempt)',
     hsnPrefixHint: 'HSN: 1209 / 1001–1008',
+    hsnRequired: false,
     batchRotation: 'FEFO',
     rotationRuleLabel: 'Strict FEFO — Seed Lot with earliest Valid Upto date sells first',
     batchField: {
@@ -328,7 +332,7 @@ export const INVENTORY_CATEGORY_CONFIGS: Record<InventoryCategoryId, CategoryRul
     id: 'Micronutrients',
     label: 'Micronutrients',
     shortDescription: 'EDTA Chelated, Zinc, Boron & State Grades',
-    regulationTag: 'FCO Micronutrients • 12% GST',
+    regulationTag: 'FCO Micronutrients • 5% GST',
     dotClass: 'bg-violet-500',
     badgeClass:
       'bg-violet-50 text-violet-800 border border-violet-200 dark:bg-violet-950/70 dark:text-violet-300 dark:border-violet-800/70',
@@ -336,9 +340,10 @@ export const INVENTORY_CATEGORY_CONFIGS: Record<InventoryCategoryId, CategoryRul
       'bg-violet-50/60 border-violet-200 dark:bg-slate-800/80 dark:border-violet-800/50',
     allowedUnits: ['Grams', 'Kg', 'ml', 'Litre'],
     defaultUnit: 'Kg',
-    defaultGstRate: 12,
-    gstHint: 'HSN 3824 / 3105 • Category 12% GST',
+    defaultGstRate: 5,
+    gstHint: 'HSN 3824 / 3105 • Category 5% GST',
     hsnPrefixHint: 'HSN: 3824 / 3105',
+    hsnRequired: false,
     batchRotation: 'FEFO',
     rotationRuleLabel: 'FEFO — Earliest expiring nutrient batch sells first',
     batchField: {
@@ -396,6 +401,7 @@ export const INVENTORY_CATEGORY_CONFIGS: Record<InventoryCategoryId, CategoryRul
     defaultGstRate: 5,
     gstHint: 'HSN 3101 / 3002 • Category 5% GST',
     hsnPrefixHint: 'HSN: 3101 / 3002',
+    hsnRequired: false,
     batchRotation: 'FEFO',
     rotationRuleLabel: 'Strict FEFO — Live microbial batch with earliest Expiry Date sells first',
     batchField: {
@@ -464,6 +470,7 @@ export const INVENTORY_CATEGORY_CONFIGS: Record<InventoryCategoryId, CategoryRul
     defaultGstRate: 5,
     gstHint: 'HSN 0709 / 1209 • Category 5% GST',
     hsnPrefixHint: 'HSN: 0709 / 1209',
+    hsnRequired: false,
     batchRotation: 'FEFO',
     rotationRuleLabel: 'Strict FEFO — Harvest / pack lot with earliest Best-Before date sells first',
     batchField: {
@@ -534,6 +541,7 @@ export const INVENTORY_CATEGORY_CONFIGS: Record<InventoryCategoryId, CategoryRul
     defaultGstRate: 0,
     gstHint: 'HSN 3101 • Category 0% GST',
     hsnPrefixHint: 'HSN: 3101',
+    hsnRequired: false,
     batchRotation: 'FIFO',
     rotationRuleLabel: 'FIFO / FEFO — Expiring lots sell first; dry compost bags sell oldest stock first',
     batchField: {
@@ -601,6 +609,7 @@ export const INVENTORY_CATEGORY_CONFIGS: Record<InventoryCategoryId, CategoryRul
     defaultGstRate: 0,
     gstHint: 'HSN 8201 / 8424 • Category 0% GST',
     hsnPrefixHint: 'HSN: 8201 / 8424',
+    hsnRequired: false,
     batchRotation: 'FIFO',
     rotationRuleLabel: 'Strict FIFO — Existing older inward stock sells first before newly refilled stock',
     batchField: {

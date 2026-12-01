@@ -135,6 +135,8 @@ export const BillingPage: React.FC = () => {
   const [paymentSplits, setPaymentSplits] = useState<PaymentSplit[]>([{ method: 'UPI', amount: 0 }]);
   const [isInterstate, setIsInterstate] = useState(false);
   const [autoSendWhatsApp, setAutoSendWhatsApp] = useState(true);
+  const [billDiscountMode, setBillDiscountMode] = useState<'PERCENT' | 'AMOUNT'>('PERCENT');
+  const [billDiscountInput, setBillDiscountInput] = useState<string>('');
 
   // ─── MODALS & SELECTION STATE ───────────────────────────────────────────────
   const [variantPickerProduct, setVariantPickerProduct] = useState<Product | null>(null);
@@ -153,6 +155,19 @@ export const BillingPage: React.FC = () => {
   );
 
   const omnibarInputRef = useRef<HTMLInputElement>(null);
+  const omnibarContainerRef = useRef<HTMLDivElement>(null);
+  const isOwnerUser = (user?.role || '').toLowerCase() === 'owner';
+
+  // Close omnibar dropdown automatically when clicking outside (Requirement #1)
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (omnibarContainerRef.current && !omnibarContainerRef.current.contains(e.target as Node)) {
+        setSearchResults([]);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   // ─── TAX & LINE CALCULATIONS ────────────────────────────────────────────────
   const calculateItemTaxes = (
@@ -160,11 +175,16 @@ export const BillingPage: React.FC = () => {
     qty: number,
     discountPercent: number,
     gstRate: number,
-    interstate: boolean
+    interstate: boolean,
+    discountAmountOverride?: number,
+    discountMode: 'PERCENT' | 'AMOUNT' = 'PERCENT'
   ) => {
-    const gross = price * qty;
-    const discountAmt = (gross * discountPercent) / 100;
-    const netGross = gross - discountAmt;
+    const gross = Math.round(price * qty * 100) / 100;
+    const discountAmt =
+      discountMode === 'AMOUNT'
+        ? Math.min(gross, Math.max(0, Math.round((discountAmountOverride || 0) * 100) / 100))
+        : Math.min(gross, Math.max(0, Math.round(((gross * Math.min(100, Math.max(0, discountPercent))) / 100) * 100) / 100));
+    const netGross = Math.max(0, Math.round((gross - discountAmt) * 100) / 100);
     const taxable = netGross / (1 + gstRate / 100);
     const totalTax = netGross - taxable;
 
@@ -321,6 +341,15 @@ export const BillingPage: React.FC = () => {
       state.stagedCartItems.forEach((item: any) => addItemToCart(item));
       if (state.selectedTender) {
         setSelectedTender(state.selectedTender);
+        if (state.selectedTender === 'Credit') {
+          setIsWalkIn(false);
+        }
+      }
+      if (state.customerPhone) {
+        handleFarmerPhoneChange(String(state.customerPhone));
+      }
+      if (state.customerName) {
+        setCustomerName(String(state.customerName));
       }
       navigate(location.pathname, { replace: true, state: null });
     }
@@ -479,7 +508,9 @@ export const BillingPage: React.FC = () => {
     const price = safeNumber(item.unit_price ?? item.mrp, 0);
     const gstRate = safeNumber(item.gst_rate, 0);
     const qty = safeNumber(item.quantity, 1) || 1;
-    const discount = safeNumber(item.discount_percent, 0);
+    const discountMode = item.discount_mode === 'AMOUNT' ? 'AMOUNT' : 'PERCENT';
+    const discount = discountMode === 'PERCENT' ? safeNumber(item.discount_percent, 0) : 0;
+    const discountAmtOverride = discountMode === 'AMOUNT' ? safeNumber(item.discount_amount, 0) : undefined;
 
     setCart((prevCart) => {
       const existingIndex = prevCart.findIndex(
@@ -491,23 +522,35 @@ export const BillingPage: React.FC = () => {
 
       if (existingIndex >= 0) {
         const updated = [...prevCart];
-        const newQty = updated[existingIndex].quantity + qty;
+        const existingItem = updated[existingIndex];
+        const newQty = existingItem.quantity + qty;
+        const mode = existingItem.discount_mode === 'AMOUNT' ? 'AMOUNT' : 'PERCENT';
         const updatedTaxes = calculateItemTaxes(
-          updated[existingIndex].unit_price,
+          existingItem.unit_price,
           newQty,
-          updated[existingIndex].discount_percent,
-          updated[existingIndex].gst_rate,
-          isInterstate
+          mode === 'PERCENT' ? existingItem.discount_percent : 0,
+          existingItem.gst_rate,
+          isInterstate,
+          mode === 'AMOUNT' ? existingItem.discount_amount : undefined,
+          mode
         );
         updated[existingIndex] = {
-          ...updated[existingIndex],
+          ...existingItem,
           quantity: newQty,
           ...updatedTaxes,
         };
         return updated;
       }
 
-      const taxes = calculateItemTaxes(price, qty, discount, gstRate, isInterstate);
+      const taxes = calculateItemTaxes(
+        price,
+        qty,
+        discount,
+        gstRate,
+        isInterstate,
+        discountAmtOverride,
+        discountMode
+      );
       const newItem: SaleItem = {
         product_id: item.product_id || 1,
         batch_id: item.batch_id,
@@ -520,6 +563,7 @@ export const BillingPage: React.FC = () => {
         quantity: qty,
         unit_price: price,
         mrp: item.mrp || price,
+        discount_mode: discountMode,
         discount_percent: discount,
         discount_amount: taxes.discount_amount,
         taxable_amount: taxes.taxable_amount,
@@ -544,12 +588,15 @@ export const BillingPage: React.FC = () => {
     }
     const updated = [...cart];
     const item = updated[index];
+    const mode = item.discount_mode === 'AMOUNT' ? 'AMOUNT' : 'PERCENT';
     const taxes = calculateItemTaxes(
       item.unit_price,
       newQty,
-      item.discount_percent,
+      mode === 'PERCENT' ? item.discount_percent : 0,
       item.gst_rate,
-      isInterstate
+      isInterstate,
+      mode === 'AMOUNT' ? item.discount_amount : undefined,
+      mode
     );
     updated[index] = {
       ...item,
@@ -557,6 +604,37 @@ export const BillingPage: React.FC = () => {
       ...taxes,
     };
     setCart(updated);
+  };
+
+  const updateCartItemDiscount = (
+    index: number,
+    mode: 'PERCENT' | 'AMOUNT',
+    rawValue: number
+  ) => {
+    setCart((prev) => {
+      const updated = [...prev];
+      const item = updated[index];
+      if (!item) return prev;
+      const numeric = Number.isNaN(rawValue) ? 0 : Math.max(0, rawValue);
+      const nextPct = mode === 'PERCENT' ? Math.min(100, numeric) : 0;
+      const nextAmtOverride = mode === 'AMOUNT' ? numeric : undefined;
+      const taxes = calculateItemTaxes(
+        item.unit_price,
+        item.quantity,
+        nextPct,
+        item.gst_rate,
+        isInterstate,
+        nextAmtOverride,
+        mode
+      );
+      updated[index] = {
+        ...item,
+        discount_mode: mode,
+        discount_percent: nextPct,
+        ...taxes,
+      };
+      return updated;
+    });
   };
 
   const removeFromCart = (index: number) => {
@@ -575,10 +653,17 @@ export const BillingPage: React.FC = () => {
     setIsWalkIn(true);
     setErrorMsg(null);
     setCashTendered('');
+    setBillDiscountMode('PERCENT');
+    setBillDiscountInput('');
     setBillIdempotencyKey(generateBillIdempotencyKey());
   };
 
   const handleWalkInToggle = () => {
+    if (selectedTender === 'Credit') {
+      setErrorMsg('Farmer mobile number is mandatory for Khata (Credit) bills. Switch to Cash or UPI for Walk-in billing.');
+      document.getElementById('farmer-mobile-input')?.focus();
+      return;
+    }
     setIsWalkIn(true);
     setCustomerName('');
     setCustomerPhone('');
@@ -587,11 +672,15 @@ export const BillingPage: React.FC = () => {
     setCustomerGstin('');
     setCustomerLookup(null);
     setIsFarmerEditing(false);
-    handleSelectTender('Cash');
+    setErrorMsg(null);
+    handleSelectTender(selectedTender === 'UPI' ? 'UPI' : 'Cash');
   };
 
   const handleSelectTender = (tender: PaymentType) => {
     setSelectedTender(tender);
+    if (tender === 'Credit') {
+      setIsWalkIn(false);
+    }
     setPaymentSplits([{ method: tender, amount: roundedGrandTotal }]);
   };
 
@@ -618,15 +707,76 @@ export const BillingPage: React.FC = () => {
     }
   };
 
-  // ─── TOTALS & MATH ──────────────────────────────────────────────────────────
+  // ─── TOTALS & MATH (Product-level + Overall Bill-level Discounts) ──────────
   const grossSubtotal = cart.reduce((sum, item) => sum + item.unit_price * item.quantity, 0);
-  const totalClearanceDiscount = cart.reduce((sum, item) => sum + item.discount_amount, 0);
-  const totalTaxable = cart.reduce((sum, item) => sum + item.taxable_amount, 0);
-  const totalCgst = cart.reduce((sum, item) => sum + item.cgst_amount, 0);
-  const totalSgst = cart.reduce((sum, item) => sum + item.sgst_amount, 0);
-  const totalIgst = cart.reduce((sum, item) => sum + item.igst_amount, 0);
+  const totalItemDiscount = cart.reduce((sum, item) => sum + item.discount_amount, 0);
+  const netAfterItemDiscounts = Math.max(0, cart.reduce((sum, item) => sum + item.total_amount, 0));
 
-  const rawGrandTotal = totalTaxable + totalCgst + totalSgst + totalIgst;
+  const parsedBillDiscInput = Number.parseFloat(billDiscountInput);
+  const safeBillDiscVal = Number.isNaN(parsedBillDiscInput) ? 0 : Math.max(0, parsedBillDiscInput);
+  const clampedBillDiscPercent = billDiscountMode === 'PERCENT' ? Math.min(100, safeBillDiscVal) : 0;
+  const overallBillDiscountAmount =
+    !isOwnerUser || netAfterItemDiscounts <= 0 || safeBillDiscVal <= 0
+      ? 0
+      : billDiscountMode === 'PERCENT'
+      ? Math.min(
+          netAfterItemDiscounts,
+          Math.round(((netAfterItemDiscounts * clampedBillDiscPercent) / 100) * 100) / 100
+        )
+      : Math.min(netAfterItemDiscounts, Math.round(safeBillDiscVal * 100) / 100);
+
+  const totalClearanceDiscount = Math.round((totalItemDiscount + overallBillDiscountAmount) * 100) / 100;
+
+  let totalTaxable = 0;
+  let totalCgst = 0;
+  let totalSgst = 0;
+  let totalIgst = 0;
+  if (cart.length > 0) {
+    let allocatedBillDisc = 0;
+    let largestIdx = 0;
+    for (let i = 1; i < cart.length; i += 1) {
+      if (cart[i].total_amount > cart[largestIdx].total_amount) largestIdx = i;
+    }
+    const lineTotalsAfterBill = cart.map((item, idx) => {
+      if (overallBillDiscountAmount <= 0 || netAfterItemDiscounts <= 0 || idx === largestIdx) {
+        return item.total_amount;
+      }
+      const share = Math.min(
+        item.total_amount,
+        Math.round(((overallBillDiscountAmount * item.total_amount) / netAfterItemDiscounts) * 100) / 100
+      );
+      allocatedBillDisc += share;
+      return Math.max(0, Math.round((item.total_amount - share) * 100) / 100);
+    });
+    if (overallBillDiscountAmount > 0 && netAfterItemDiscounts > 0) {
+      const remShare = Math.min(
+        lineTotalsAfterBill[largestIdx],
+        Math.max(0, Math.round((overallBillDiscountAmount - allocatedBillDisc) * 100) / 100)
+      );
+      lineTotalsAfterBill[largestIdx] = Math.max(
+        0,
+        Math.round((lineTotalsAfterBill[largestIdx] - remShare) * 100) / 100
+      );
+    }
+
+    cart.forEach((item, idx) => {
+      const finalLineTotal = lineTotalsAfterBill[idx];
+      const gstRate = safeNumber(item.gst_rate, 0);
+      const taxable =
+        gstRate > 0 ? Math.round((finalLineTotal / (1 + gstRate / 100)) * 100) / 100 : finalLineTotal;
+      const tax = Math.round((finalLineTotal - taxable) * 100) / 100;
+      totalTaxable += taxable;
+      if (isInterstate) {
+        totalIgst += tax;
+      } else {
+        const half = Math.round((tax / 2) * 100) / 100;
+        totalCgst += half;
+        totalSgst += Math.round((tax - half) * 100) / 100;
+      }
+    });
+  }
+
+  const rawGrandTotal = Math.max(0, netAfterItemDiscounts - overallBillDiscountAmount);
   const roundedGrandTotal = Math.round(rawGrandTotal);
   const roundOff = Math.round((roundedGrandTotal - rawGrandTotal) * 100) / 100;
 
@@ -670,14 +820,23 @@ export const BillingPage: React.FC = () => {
     }
 
     const cleanPhone = sanitizePhoneInput(customerPhone);
-    if (!isWalkIn && cleanPhone.length > 0 && cleanPhone.length < 10) {
-      setErrorMsg('Please enter a valid 10-digit farmer mobile number or switch to Walk-in Cash.');
+    const requiresMobile = selectedTender === 'Credit';
+    if (requiresMobile && (cleanPhone.length !== 10 || !isValidPhone(cleanPhone))) {
+      setIsWalkIn(false);
+      setErrorMsg(
+        'A valid 10-digit farmer mobile number is mandatory before completing a Khata (Credit) bill. Use Cash or UPI for Walk-in customers without a mobile number.'
+      );
       document.getElementById('farmer-mobile-input')?.focus();
       return;
     }
-    if (!isWalkIn && cleanPhone.length === 10 && !customerLookup?.found && !customerName.trim()) {
+    if (!requiresMobile && !isWalkIn && cleanPhone.length > 0 && (cleanPhone.length < 10 || !isValidPhone(cleanPhone))) {
+      setErrorMsg('Please enter a valid 10-digit farmer mobile number or switch to Walk-in (No Mobile).');
+      document.getElementById('farmer-mobile-input')?.focus();
+      return;
+    }
+    if ((requiresMobile || (!isWalkIn && cleanPhone.length === 10)) && !customerLookup?.found && !customerName.trim()) {
       setIsFarmerEditing(true);
-      setErrorMsg(`Please enter Farmer Full Name for new mobile number +91 ${cleanPhone}.`);
+      setErrorMsg(`Please enter Farmer Full Name for mobile number +91 ${cleanPhone}.`);
       window.requestAnimationFrame(() => {
         document.getElementById('new-farmer-name-field')?.focus();
       });
@@ -687,9 +846,10 @@ export const BillingPage: React.FC = () => {
     setErrorMsg(null);
     setIsSaving(true);
 
+    const effectiveWalkIn = !requiresMobile && (isWalkIn || cleanPhone.length === 0);
     const salePayload = {
       idempotency_key: billIdempotencyKey,
-      customer_name: sanitizeText(customerName, 120) || (isWalkIn ? 'Walk-in Cash Customer' : 'Farmer'),
+      customer_name: sanitizeText(customerName, 120) || (effectiveWalkIn ? 'Walk-in Cash Customer' : 'Farmer'),
       customer_phone: cleanPhone || undefined,
       customer_address: sanitizeText(customerAddress, 300),
       customer_aadhar: customerAadhar.replace(/\D/g, '').slice(0, 12),
@@ -700,6 +860,10 @@ export const BillingPage: React.FC = () => {
       is_interstate: isInterstate,
       subtotal: Math.round(grossSubtotal * 100) / 100,
       total_discount: Math.round(totalClearanceDiscount * 100) / 100,
+      bill_discount_percent:
+        isOwnerUser && billDiscountMode === 'PERCENT' ? clampedBillDiscPercent : 0,
+      bill_discount_amount:
+        isOwnerUser && billDiscountMode === 'AMOUNT' ? overallBillDiscountAmount : 0,
       total_taxable: Math.round(totalTaxable * 100) / 100,
       total_cgst: Math.round(totalCgst * 100) / 100,
       total_sgst: Math.round(totalSgst * 100) / 100,
@@ -719,7 +883,7 @@ export const BillingPage: React.FC = () => {
         price: item.unit_price,
         unit_price: item.unit_price,
         mrp: item.mrp,
-        discount_percent: item.discount_percent,
+        discount_percent: item.discount_mode === 'AMOUNT' ? 0 : item.discount_percent,
         discount_amount: item.discount_amount,
         taxable_amount: item.taxable_amount,
         gst_rate: item.gst_rate,
@@ -823,7 +987,10 @@ export const BillingPage: React.FC = () => {
             <div className="lg:col-span-8 flex flex-col gap-4">
               
               {/* 1. OMNIBAR PRODUCT SEARCH & BARCODE SCANNER */}
-              <div className="bg-surface-container-lowest rounded-2xl p-4 shadow-xs border border-surface-container flex flex-col gap-3 relative overflow-visible">
+              <div
+                ref={omnibarContainerRef}
+                className="bg-surface-container-lowest rounded-2xl p-4 shadow-xs border border-surface-container flex flex-col gap-3 relative overflow-visible"
+              >
                 <div className="flex items-center gap-3 bg-surface-container-low rounded-xl px-4 py-2.5 transition-all focus-within:bg-sprout-tint focus-within:ring-2 focus-within:ring-primary">
                   <Barcode className="w-6 h-6 text-forest-emerald shrink-0" />
                   <label htmlFor="sku-omnibar-input" className="sr-only">
@@ -943,12 +1110,16 @@ export const BillingPage: React.FC = () => {
                 {/* Farmer Mobile Number Input Bar */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-surface-container">
                   <div className="flex-1 flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-sprout-tint text-primary flex items-center justify-center shrink-0">
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                      selectedTender === 'Credit'
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                        : 'bg-sprout-tint text-primary'
+                    }`}>
                       <Phone className="w-4 h-4" />
                     </div>
                     <div className="flex-1 relative">
                       <label htmlFor="farmer-mobile-input" className="sr-only">
-                        Farmer Mobile Number
+                        Farmer Mobile Number {selectedTender === 'Credit' ? '(Required for Khata)' : '(Optional for Cash/UPI)'}
                       </label>
                       <input
                         id="farmer-mobile-input"
@@ -956,11 +1127,21 @@ export const BillingPage: React.FC = () => {
                         type="tel"
                         inputMode="numeric"
                         autoComplete="tel"
+                        required={selectedTender === 'Credit'}
+                        aria-required={selectedTender === 'Credit'}
                         maxLength={10}
                         value={customerPhone}
                         onChange={(e) => handleFarmerPhoneChange(e.target.value)}
-                        placeholder="Enter 10-Digit Farmer Mobile Number (e.g. 9876543210)..."
-                        className="w-full h-9 px-3 rounded-xl bg-surface-container-low text-xs sm:text-sm font-mono text-on-surface placeholder:text-on-surface-variant/60 focus:bg-sprout-tint focus:ring-2 focus:ring-primary focus:outline-none"
+                        placeholder={
+                          selectedTender === 'Credit'
+                            ? 'Enter 10-Digit Farmer Mobile * (Mandatory for Khata)...'
+                            : 'Enter 10-Digit Farmer Mobile (Optional for Cash / UPI)...'
+                        }
+                        className={`w-full h-9 px-3 rounded-xl bg-surface-container-low text-xs sm:text-sm font-mono text-on-surface placeholder:text-on-surface-variant/60 focus:bg-sprout-tint focus:ring-2 focus:outline-none ${
+                          selectedTender === 'Credit' && customerPhone.length < 10
+                            ? 'ring-1 ring-amber-400 focus:ring-amber-500'
+                            : 'focus:ring-primary'
+                        }`}
                       />
                       {isSearchingFarmer && (
                         <div className="absolute right-3 top-2.5 w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
@@ -969,16 +1150,29 @@ export const BillingPage: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-2">
+                    {selectedTender === 'Credit' && (
+                      <span className="text-[10px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300/70 dark:border-amber-800 px-2.5 py-1 rounded-full shrink-0">
+                        * Mandatory for Khata
+                      </span>
+                    )}
                     <button
                       type="button"
+                      disabled={selectedTender === 'Credit'}
+                      title={
+                        selectedTender === 'Credit'
+                          ? 'Mobile number is mandatory for Khata bills'
+                          : 'Bill Cash or UPI customer without mobile number'
+                      }
                       onClick={handleWalkInToggle}
-                      className={`text-xs px-3 py-2 rounded-xl font-bold transition-all cursor-pointer border ${
-                        isWalkIn
-                          ? 'bg-forest-emerald text-on-primary border-forest-emerald shadow-xs'
-                          : 'bg-surface-container-low text-on-surface-variant border-surface-container hover:bg-surface-container'
+                      className={`text-xs px-3 py-2 rounded-xl font-bold transition-all border ${
+                        selectedTender === 'Credit'
+                          ? 'opacity-45 cursor-not-allowed bg-surface-container-low text-on-surface-variant border-surface-container'
+                          : isWalkIn
+                          ? 'bg-forest-emerald text-on-primary border-forest-emerald shadow-xs cursor-pointer'
+                          : 'bg-surface-container-low text-on-surface-variant border-surface-container hover:bg-surface-container cursor-pointer'
                       }`}
                     >
-                      Walk-in Cash
+                      Walk-in (No Mobile)
                     </button>
                     {customerLookup?.found && (
                       <button
@@ -1386,8 +1580,49 @@ export const BillingPage: React.FC = () => {
                           </div>
                         </div>
 
-                        {/* Quantity Stepper & Price */}
-                        <div className="flex items-center gap-4 justify-between sm:justify-end shrink-0">
+                        {/* Quantity Stepper, Per-Product Discount (% / ₹) & Price */}
+                        <div className="flex items-center gap-3 justify-between sm:justify-end shrink-0 flex-wrap">
+                          {isOwnerUser && (
+                            <div className="flex items-center bg-surface-container-lowest rounded-xl border border-surface-container overflow-hidden">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextMode = item.discount_mode === 'AMOUNT' ? 'PERCENT' : 'AMOUNT';
+                                  const seedVal = nextMode === 'AMOUNT' ? item.discount_amount : item.discount_percent;
+                                  updateCartItemDiscount(idx, nextMode, seedVal || 0);
+                                }}
+                                title="Switch item discount between % and ₹"
+                                className="px-2 h-7 text-[10px] font-black bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-r border-surface-container hover:bg-emerald-100 dark:hover:bg-emerald-900 cursor-pointer"
+                              >
+                                {item.discount_mode === 'AMOUNT' ? '₹' : '%'}
+                              </button>
+                              <label htmlFor={`item-discount-${idx}`} className="sr-only">
+                                Discount for {item.product_name}
+                              </label>
+                              <input
+                                id={`item-discount-${idx}`}
+                                type="number"
+                                min="0"
+                                max={item.discount_mode === 'AMOUNT' ? item.unit_price * item.quantity : 100}
+                                step="0.01"
+                                value={
+                                  item.discount_mode === 'AMOUNT'
+                                    ? item.discount_amount || ''
+                                    : item.discount_percent || ''
+                                }
+                                onChange={(e) =>
+                                  updateCartItemDiscount(
+                                    idx,
+                                    item.discount_mode === 'AMOUNT' ? 'AMOUNT' : 'PERCENT',
+                                    Number.parseFloat(e.target.value) || 0
+                                  )
+                                }
+                                placeholder={item.discount_mode === 'AMOUNT' ? '₹ Off' : '% Off'}
+                                className="w-16 h-7 px-1.5 text-center font-mono text-[11px] font-bold bg-transparent text-on-surface focus:outline-none"
+                              />
+                            </div>
+                          )}
+
                           {/* Stepper */}
                           <div className="flex items-center bg-surface-container-lowest rounded-xl border border-surface-container p-0.5">
                             <button
@@ -1416,9 +1651,15 @@ export const BillingPage: React.FC = () => {
                             <span className="font-mono font-bold text-sm sm:text-base text-on-surface block">
                               ₹{formatCurrency(item.total_amount)}
                             </span>
-                            <span className="text-[10px] text-on-surface-variant block">
-                              Inc. Tax
-                            </span>
+                            {item.discount_amount > 0 ? (
+                              <span className="text-[10px] font-mono text-emerald-700 dark:text-emerald-400 font-bold block">
+                                -₹{formatCurrency(item.discount_amount)} off
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-on-surface-variant block">
+                                Inc. Tax
+                              </span>
+                            )}
                           </div>
 
                           {/* Delete Item */}
@@ -1467,19 +1708,79 @@ export const BillingPage: React.FC = () => {
                     </span>
                   </div>
 
-                  {totalClearanceDiscount > 0 && (
-                    <div className="flex items-center justify-between text-critical-rose font-medium">
+                  {totalItemDiscount > 0 && (
+                    <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-400 font-medium">
                       <div className="flex items-center gap-1.5">
-                        <span>Clearance Discount</span>
+                        <span>Product Discounts</span>
                         <MetricInfoTooltip
-                          title="Clearance Discount"
-                          description="Automatic price markdown applied to near-expiry chemical batches to accelerate inventory liquidation."
-                          formula="Item Selling Price × Clearance Markdown %"
+                          title="Product-Level Discounts"
+                          description="Total percentage or rupee discounts applied to individual line items and clearance batches."
+                          formula="Sum(Item % or ₹ Discounts)"
                           align="right"
                         />
                       </div>
                       <span className="font-mono font-bold">
-                        -₹{formatCurrency(totalClearanceDiscount)}
+                        -₹{formatCurrency(totalItemDiscount)}
+                      </span>
+                    </div>
+                  )}
+
+                  {isOwnerUser && (
+                    <div className="flex items-center justify-between gap-2 py-1.5 px-2.5 rounded-xl bg-surface-container-low border border-surface-container">
+                      <label htmlFor="overall-bill-discount-input" className="text-[11px] font-bold text-on-surface shrink-0">
+                        Bill Discount
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex rounded-lg border border-surface-container bg-surface-container-lowest overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBillDiscountMode('PERCENT');
+                              setBillDiscountInput('');
+                            }}
+                            className={`px-2 py-1 text-[10px] font-black cursor-pointer ${
+                              billDiscountMode === 'PERCENT'
+                                ? 'bg-forest-emerald text-on-primary'
+                                : 'text-on-surface-variant hover:bg-surface-container'
+                            }`}
+                          >
+                            %
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBillDiscountMode('AMOUNT');
+                              setBillDiscountInput('');
+                            }}
+                            className={`px-2 py-1 text-[10px] font-black cursor-pointer ${
+                              billDiscountMode === 'AMOUNT'
+                                ? 'bg-forest-emerald text-on-primary'
+                                : 'text-on-surface-variant hover:bg-surface-container'
+                            }`}
+                          >
+                            ₹
+                          </button>
+                        </div>
+                        <input
+                          id="overall-bill-discount-input"
+                          type="number"
+                          min="0"
+                          max={billDiscountMode === 'PERCENT' ? 100 : netAfterItemDiscounts}
+                          step="0.01"
+                          value={billDiscountInput}
+                          onChange={(e) => setBillDiscountInput(e.target.value)}
+                          placeholder={billDiscountMode === 'PERCENT' ? '0%' : '₹0'}
+                          className="w-20 h-7 px-2 rounded-lg bg-surface-container-lowest border border-surface-container text-right font-mono text-xs font-bold text-on-surface focus:outline-none focus:ring-1 focus:ring-primary"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {overallBillDiscountAmount > 0 && (
+                    <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-400 font-semibold">
+                      <span>Overall Bill Discount ({billDiscountMode === 'PERCENT' ? `${clampedBillDiscPercent}%` : 'Flat ₹'})</span>
+                      <span className="font-mono font-bold">
+                        -₹{formatCurrency(overallBillDiscountAmount)}
                       </span>
                     </div>
                   )}

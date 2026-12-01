@@ -77,6 +77,18 @@ def _build_upi_qr_flowable(shop, grand_total: Decimal, inv_num: str):
         return None
 
 
+_DEFAULT_SHOP_NAME = "NockBill Solutions"
+_POWERED_BY_NOCKBILL = "Powered by NockBill"
+_TAX_INVOICE_HTML = "<b>TAX INVOICE</b>"
+_GRAND_TOTAL_LABEL = "GRAND TOTAL:"
+_DEFAULT_FOOTER_NOTE = "Thank you for shopping with us! Wishing you a prosperous harvest."
+_DEFAULT_TERMS = (
+    "1. Certified quality products.<br/>"
+    "2. Goods once sold will not be returned without bill.<br/>"
+    "3. Subject to local jurisdiction."
+)
+
+
 def _header_style(size=14, bold=True, color=GREEN, align=TA_CENTER):
     return ParagraphStyle(
         "custom",
@@ -89,68 +101,147 @@ def _header_style(size=14, bold=True, color=GREEN, align=TA_CENTER):
     )
 
 
-def generate_invoice_pdf(sale, shop) -> bytes:
-    """
-    Generate a PDF invoice for the given sale.
-    Returns raw PDF bytes.
-    """
-    buf = BytesIO()
-    doc = SimpleDocTemplate(
-        buf,
-        pagesize=A4,
-        leftMargin=10 * mm,
-        rightMargin=10 * mm,
-        topMargin=10 * mm,
-        bottomMargin=10 * mm,
-    )
-
-    elements = []
-    accent_color = _resolve_accent_color(shop)
-
-    # ── Shop Header (with optional logo & tagline) ────────────
-    logo_flowable = _build_logo_flowable(shop)
-    if logo_flowable is not None:
-        logo_flowable.hAlign = "CENTER"
-        elements.append(logo_flowable)
-        elements.append(Spacer(1, 2))
-    elements.append(Paragraph(_esc(shop.shop_name or "NockBill Solutions"), _header_style(18, color=accent_color)))
-    tagline = getattr(shop, "invoice_header_tagline", None)
-    if tagline:
-        elements.append(Paragraph(_esc(tagline), _header_style(8.5, bold=False, color=colors.dimgrey)))
+def _build_invoice_header_elements(shop, template_id: str, accent_color: HexColor, inv_num: str, s_date_str: str) -> List:
+    """Build shop-first header elements styled according to the selected invoice template."""
+    header_els: List = []
+    shop_name = _esc(getattr(shop, "shop_name", None) or _DEFAULT_SHOP_NAME)
+    tagline = (getattr(shop, "invoice_header_tagline", None) or "").strip()
     addr_line = getattr(shop, "address", None) or ", ".join(
         p for p in [getattr(shop, "address_line1", None), getattr(shop, "city", None), getattr(shop, "state", None)] if p
     )
-    if addr_line:
-        elements.append(Paragraph(_esc(addr_line), _header_style(9, bold=False, color=DARK_TEXT)))
     contact_parts = []
-    if shop.phone:
+    if getattr(shop, "phone", None):
         contact_parts.append(f"Phone: {_esc(shop.phone)}")
-    if shop.gstin:
+    if getattr(shop, "gstin", None):
         contact_parts.append(f"GSTIN: {_esc(shop.gstin)}")
-    show_licenses = getattr(shop, "invoice_show_licenses", True) is not False
-    if show_licenses:
+    if getattr(shop, "invoice_show_licenses", True) is not False:
         if getattr(shop, "fertilizer_license_no", None):
             contact_parts.append(f"Fert Lic: {_esc(shop.fertilizer_license_no)}")
         if getattr(shop, "pesticide_license_no", None):
             contact_parts.append(f"Pest Lic: {_esc(shop.pesticide_license_no)}")
         if getattr(shop, "seed_license_no", None):
             contact_parts.append(f"Seed Lic: {_esc(shop.seed_license_no)}")
-    if contact_parts:
-        elements.append(Paragraph(" | ".join(contact_parts), _header_style(8.5, bold=False, color=DARK_TEXT)))
+    contact_line = " | ".join(contact_parts)
 
-    elements.append(HRFlowable(width="100%", thickness=1.5, color=accent_color, spaceAfter=4))
-    elements.append(Paragraph("<b>TAX INVOICE / RETAIL BILL</b>", _header_style(12, bold=True, color=accent_color)))
-    elements.append(Spacer(1, 4))
+    logo_flowable = _build_logo_flowable(shop)
 
-    # ── Unique Billing Details ────────────────────────────────
+    if template_id == "MODERN_CORPORATE":
+        banner_lines = [Paragraph(shop_name, _header_style(17, color=colors.white, align=TA_LEFT))]
+        if tagline:
+            banner_lines.append(Paragraph(_esc(tagline), _header_style(8.5, bold=False, color=colors.whitesmoke, align=TA_LEFT)))
+        if addr_line:
+            banner_lines.append(Paragraph(_esc(addr_line), _header_style(8.5, bold=False, color=colors.whitesmoke, align=TA_LEFT)))
+        if contact_line:
+            banner_lines.append(Paragraph(contact_line, _header_style(8, bold=False, color=colors.whitesmoke, align=TA_LEFT)))
+
+        if logo_flowable is not None:
+            logo_flowable.hAlign = "CENTER"
+            banner_row = [[logo_flowable, banner_lines, Paragraph(_TAX_INVOICE_HTML, _header_style(11, color=colors.white, align=TA_RIGHT))]]
+            col_w = [30 * mm, 120 * mm, 35 * mm]
+        else:
+            banner_row = [[banner_lines, Paragraph(_TAX_INVOICE_HTML, _header_style(11, color=colors.white, align=TA_RIGHT))]]
+            col_w = [145 * mm, 40 * mm]
+        banner_tbl = Table(banner_row, colWidths=col_w)
+        banner_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), accent_color),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ("TOPPADDING", (0, 0), (-1, -1), 7),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+        ]))
+        header_els.append(banner_tbl)
+        header_els.append(Spacer(1, 5))
+        return header_els
+
+    if template_id == "COMPACT_RETAIL":
+        left_stack = [Paragraph(shop_name, _header_style(15, color=accent_color, align=TA_LEFT))]
+        if tagline:
+            left_stack.append(Paragraph(_esc(tagline), _header_style(8, bold=False, color=colors.dimgrey, align=TA_LEFT)))
+        if addr_line:
+            left_stack.append(Paragraph(_esc(addr_line), _header_style(8, bold=False, color=DARK_TEXT, align=TA_LEFT)))
+        if contact_line:
+            left_stack.append(Paragraph(contact_line, _header_style(7.5, bold=False, color=DARK_TEXT, align=TA_LEFT)))
+        right_stack = [
+            Paragraph(_TAX_INVOICE_HTML, _header_style(11, color=accent_color, align=TA_RIGHT)),
+            Paragraph(f"No: {_esc(inv_num)}", _header_style(8.5, bold=True, color=DARK_TEXT, align=TA_RIGHT)),
+            Paragraph(_esc(s_date_str), _header_style(8, bold=False, color=colors.dimgrey, align=TA_RIGHT)),
+        ]
+        split_tbl = Table([[left_stack, right_stack]], colWidths=["68%", "32%"])
+        split_tbl.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
+        header_els.append(split_tbl)
+        header_els.append(HRFlowable(width="100%", thickness=1, color=accent_color, spaceAfter=4))
+        return header_els
+
+    # CLASSIC_GST (default): Shop name strictly first, then tagline/address/GSTIN/licenses, then TAX INVOICE
+    if logo_flowable is not None:
+        logo_flowable.hAlign = "CENTER"
+        header_els.append(logo_flowable)
+        header_els.append(Spacer(1, 2))
+    header_els.append(Paragraph(shop_name, _header_style(18, color=accent_color)))
+    if tagline:
+        header_els.append(Paragraph(_esc(tagline), _header_style(8.5, bold=False, color=colors.dimgrey)))
+    if addr_line:
+        header_els.append(Paragraph(_esc(addr_line), _header_style(9, bold=False, color=DARK_TEXT)))
+    if contact_line:
+        header_els.append(Paragraph(contact_line, _header_style(8.5, bold=False, color=DARK_TEXT)))
+    header_els.append(HRFlowable(width="100%", thickness=1.5, color=accent_color, spaceAfter=4))
+    header_els.append(Paragraph("<b>TAX INVOICE / RETAIL BILL</b>", _header_style(11.5, bold=True, color=accent_color)))
+    header_els.append(Spacer(1, 4))
+    return header_els
+
+
+def _format_item_description(item, show_batch: bool, show_hsn: bool) -> str:
+    parts = [str(item.product_name or "")]
+    if getattr(item, "company_name", None):
+        parts.append(str(item.company_name))
+    meta = []
+    if show_batch and getattr(item, "batch_number", None):
+        meta.append(f"Batch: {item.batch_number}")
+    if show_batch and getattr(item, "expiry_date", None):
+        meta.append(f"Exp: {item.expiry_date}")
+    if show_hsn and getattr(item, "hsn_code", None):
+        meta.append(f"HSN: {item.hsn_code}")
+    if meta:
+        parts.append(" | ".join(meta))
+    return "\n".join(parts)
+
+
+def generate_invoice_pdf(sale, shop) -> bytes:
+    """
+    Generate a PDF invoice for the given sale.
+    Supports CLASSIC_GST, MODERN_CORPORATE, COMPACT_RETAIL, and THERMAL_80MM templates.
+    Returns raw PDF bytes.
+    """
+    template_id = (getattr(shop, "invoice_template", None) or "CLASSIC_GST").strip().upper()
+    if template_id == "THERMAL_80MM":
+        from app.reports.ledger_pdfs import generate_thermal_invoice_pdf
+        return generate_thermal_invoice_pdf(sale, shop)
+
+    margin = (7 * mm) if template_id == "COMPACT_RETAIL" else (10 * mm)
+    buf = BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=margin,
+        rightMargin=margin,
+        topMargin=margin,
+        bottomMargin=margin,
+    )
+
+    accent_color = _resolve_accent_color(shop)
     inv_num = sale.invoice_number or f"KSK-{sale.sale_date.strftime('%Y%m') if sale.sale_date else '202609'}-{sale.id:05d}"
     s_date_str = sale.sale_date.strftime('%d/%m/%Y %I:%M %p') if sale.sale_date else "-"
+    elements = _build_invoice_header_elements(shop, template_id, accent_color, inv_num, s_date_str)
+
+    # ── Unique Billing Details ────────────────────────────────
     pm_str = sale.payment_method.value if hasattr(sale.payment_method, "value") else str(sale.payment_method)
     if sale.notes and ("Split Payment:" in sale.notes or "Payment Split:" in sale.notes):
-        clean_split = sale.notes.replace("Payment Split:", "").replace("Split Payment:", "").strip()
-        pm_display = clean_split
+        pm_display = sale.notes.replace("Payment Split:", "").replace("Split Payment:", "").strip()
     else:
         pm_display = pm_str
+    status_tag = "(KHATA DUE)" if pm_str.upper() == "CREDIT" else "(PAID)"
+    status_color = "#B45309" if pm_str.upper() == "CREDIT" else "#2E7D32"
 
     invoice_data = [
         [
@@ -162,7 +253,7 @@ def generate_invoice_pdf(sale, shop) -> bytes:
             Paragraph(f"<b>Phone:</b> {_esc(sale.customer_phone or '-')}", _header_style(9, align=TA_RIGHT, bold=False, color=DARK_TEXT)),
         ],
         [
-            Paragraph(f"<b>Payment Mode:</b> {_esc(pm_display)} <font color='#2E7D32'>(PAID)</font>", styles["Normal"]),
+            Paragraph(f"<b>Payment Mode:</b> {_esc(pm_display)} <font color='{status_color}'>{status_tag}</font>", styles["Normal"]),
             Paragraph(f"<b>Bill Ref ID:</b> #{sale.id:05d}", _header_style(9, align=TA_RIGHT, bold=False, color=DARK_TEXT)),
         ],
     ]
@@ -180,6 +271,8 @@ def generate_invoice_pdf(sale, shop) -> bytes:
     elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.grey, spaceAfter=4))
 
     # ── Line Items ───────────────────────────────────────────
+    show_batch = getattr(shop, "invoice_show_batch_expiry", True) is not False
+    show_hsn = getattr(shop, "invoice_show_hsn", False) is True
     headers = ["#", "Product Description", "Net Content", "Qty", "Price (Rs.)", "GST%", "GST (Rs.)", "Total (Rs.)"]
     rows = [headers]
     computed_subtotal = Decimal("0")
@@ -187,7 +280,7 @@ def generate_invoice_pdf(sale, shop) -> bytes:
     computed_grand_total = Decimal("0")
 
     for i, item in enumerate(sale.items, 1):
-        comp = f"\n{item.company_name}" if item.company_name else ""
+        desc_text = _format_item_description(item, show_batch, show_hsn)
         qty = Decimal(str(item.quantity or 0))
         unit_p = Decimal(str(item.price or 0))
         gst_r = Decimal(str(item.gst_rate or 0))
@@ -209,15 +302,18 @@ def generate_invoice_pdf(sale, shop) -> bytes:
         computed_gst += line_gst
         computed_grand_total += line_total
 
+        item_disc = Decimal(str(getattr(item, "discount_amount", 0) or 0)).quantize(Decimal("0.01"))
+        total_cell = f"Rs. {line_total:,.2f}" if item_disc <= Decimal("0") else f"Rs. {line_total:,.2f}\n(-Rs. {item_disc:,.2f})"
+
         rows.append([
             str(i),
-            f"{item.product_name}{comp}",
+            desc_text,
             item.net_content or "-",
             str(item.quantity),
             f"Rs. {unit_p:,.2f}",
             f"{gst_r}%",
             f"Rs. {line_gst:,.2f}",
-            f"Rs. {line_total:,.2f}",
+            total_cell,
         ])
 
     item_table = Table(
@@ -225,13 +321,14 @@ def generate_invoice_pdf(sale, shop) -> bytes:
         colWidths=[8 * mm, 55 * mm, 25 * mm, 12 * mm, 22 * mm, 15 * mm, 22 * mm, 22 * mm],
         repeatRows=1,
     )
+    zebra_bg = colors.HexColor("#F8FAFC") if template_id == "MODERN_CORPORATE" else LIGHT_GREEN
     item_table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), accent_color),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
         ("FONTSIZE", (0, 0), (-1, -1), 8),
         ("ALIGN", (3, 0), (-1, -1), "RIGHT"),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, LIGHT_GREEN]),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, zebra_bg]),
         ("GRID", (0, 0), (-1, -1), 0.3, colors.lightgrey),
         ("TOPPADDING", (0, 0), (-1, -1), 3),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
@@ -248,37 +345,44 @@ def generate_invoice_pdf(sale, shop) -> bytes:
     effective_subtotal = computed_subtotal if computed_subtotal > Decimal("0") else (sale.subtotal or Decimal("0"))
     effective_gst = computed_gst if computed_gst > Decimal("0") else (sale.gst_amount or Decimal("0"))
     effective_grand_total = computed_grand_total if computed_grand_total > Decimal("0") else (sale.grand_total or Decimal("0"))
+    total_discount = Decimal(str(getattr(sale, "total_discount", 0) or 0)).quantize(Decimal("0.01"))
+
+    totals = []
+    if total_discount > Decimal("0"):
+        totals.append(["", "", "", "", "", "", "Total Discount (-):", f"-Rs. {total_discount:,.2f}"])
 
     is_interstate = bool(getattr(sale, "is_interstate", False))
     if is_interstate:
-        totals = [
+        totals.extend([
             ["", "", "", "", "", "", "Taxable Amount:", f"Rs. {effective_subtotal:,.2f}"],
             ["", "", "", "", "", "", "IGST (100%):", f"Rs. {effective_gst:,.2f}"],
             ["", "", "", "", "", "", "CGST / SGST:", "Rs. 0.00"],
             ["", "", "", "", "", "", "Total GST:", f"Rs. {effective_gst:,.2f}"],
-            ["", "", "", "", "", "", "GRAND TOTAL:", f"Rs. {effective_grand_total:,.2f}"],
-        ]
+            ["", "", "", "", "", "", _GRAND_TOTAL_LABEL, f"Rs. {effective_grand_total:,.2f}"],
+        ])
     else:
         cgst = (effective_gst / Decimal("2")).quantize(Decimal("0.01"))
         sgst = effective_gst - cgst
-        totals = [
+        totals.extend([
             ["", "", "", "", "", "", "Taxable Amount:", f"Rs. {effective_subtotal:,.2f}"],
             ["", "", "", "", "", "", "CGST (50%):", f"Rs. {cgst:,.2f}"],
             ["", "", "", "", "", "", "SGST (50%):", f"Rs. {sgst:,.2f}"],
             ["", "", "", "", "", "", "Total GST:", f"Rs. {effective_gst:,.2f}"],
-            ["", "", "", "", "", "", "GRAND TOTAL:", f"Rs. {effective_grand_total:,.2f}"],
-        ]
+            ["", "", "", "", "", "", _GRAND_TOTAL_LABEL, f"Rs. {effective_grand_total:,.2f}"],
+        ])
+
+    grand_idx = len(totals) - 1
     totals_table = Table(
         totals,
         colWidths=[8 * mm, 55 * mm, 25 * mm, 12 * mm, 22 * mm, 15 * mm, 35 * mm, 22 * mm],
     )
     totals_table.setStyle(TableStyle([
         ("FONTSIZE", (0, 0), (-1, -1), 8.5),
-        ("FONTNAME", (6, 4), (7, 4), "Helvetica-Bold"),
-        ("FONTSIZE", (6, 4), (7, 4), 9.5),
+        ("FONTNAME", (6, grand_idx), (7, grand_idx), "Helvetica-Bold"),
+        ("FONTSIZE", (6, grand_idx), (7, grand_idx), 9.5),
         ("ALIGN", (6, 0), (7, -1), "RIGHT"),
-        ("LINEABOVE", (6, 4), (7, 4), 1, accent_color),
-        ("TEXTCOLOR", (6, 4), (7, 4), accent_color),
+        ("LINEABOVE", (6, grand_idx), (7, grand_idx), 1, accent_color),
+        ("TEXTCOLOR", (6, grand_idx), (7, grand_idx), accent_color),
     ]))
     elements.append(totals_table)
 
@@ -289,7 +393,7 @@ def generate_invoice_pdf(sale, shop) -> bytes:
     if raw_terms:
         terms_html = "<br/>".join(_esc(line) for line in str(raw_terms).splitlines() if line.strip())
     else:
-        terms_html = "1. Certified quality products.<br/>2. Goods once sold will not be returned without bill.<br/>3. Subject to local jurisdiction."
+        terms_html = _DEFAULT_TERMS
 
     bank_html = ""
     if getattr(shop, "invoice_show_bank_details", True) is not False and getattr(shop, "bank_account_no", None):
@@ -304,36 +408,30 @@ def generate_invoice_pdf(sale, shop) -> bytes:
         bank_html = f"<br/><br/><b>Bank / UPI Details:</b><br/>{' | '.join(bank_parts)}"
 
     sig_label = _esc(getattr(shop, "invoice_signature_label", None) or "Authorized Signatory")
-    footer_note = _esc(
-        getattr(shop, "invoice_footer_note", None)
-        or "Thank you for shopping with us! Wishing you a prosperous harvest."
+    footer_note = _esc(getattr(shop, "invoice_footer_note", None) or _DEFAULT_FOOTER_NOTE)
+    signatory_html = (
+        f"For <b>{_esc(shop.shop_name or _DEFAULT_SHOP_NAME)}</b><br/><br/><br/><b>{sig_label}</b>"
     )
 
     qr_flowable = _build_upi_qr_flowable(shop, effective_grand_total, inv_num)
     if qr_flowable is not None:
-        footer_data = [
-            [
-                Paragraph(f"<b>Terms &amp; Conditions:</b><br/>{terms_html}{bank_html}", _header_style(7, bold=False, color=colors.dimgrey, align=TA_LEFT)),
-                qr_flowable,
-                Paragraph(f"For <b>{_esc(shop.shop_name or 'NockBill Solutions')}</b><br/><br/><br/><b>{sig_label}</b>", _header_style(8, bold=False, color=DARK_TEXT, align=TA_RIGHT)),
-            ]
-        ]
+        footer_data = [[
+            Paragraph(f"<b>Terms &amp; Conditions:</b><br/>{terms_html}{bank_html}", _header_style(7, bold=False, color=colors.dimgrey, align=TA_LEFT)),
+            qr_flowable,
+            Paragraph(signatory_html, _header_style(8, bold=False, color=DARK_TEXT, align=TA_RIGHT)),
+        ]]
         footer_table = Table(footer_data, colWidths=["52%", "18%", "30%"])
     else:
-        footer_data = [
-            [
-                Paragraph(f"<b>Terms &amp; Conditions:</b><br/>{terms_html}{bank_html}", _header_style(7, bold=False, color=colors.dimgrey, align=TA_LEFT)),
-                Paragraph(f"For <b>{_esc(shop.shop_name or 'NockBill Solutions')}</b><br/><br/><br/><b>{sig_label}</b>", _header_style(8, bold=False, color=DARK_TEXT, align=TA_RIGHT)),
-            ]
-        ]
+        footer_data = [[
+            Paragraph(f"<b>Terms &amp; Conditions:</b><br/>{terms_html}{bank_html}", _header_style(7, bold=False, color=colors.dimgrey, align=TA_LEFT)),
+            Paragraph(signatory_html, _header_style(8, bold=False, color=DARK_TEXT, align=TA_RIGHT)),
+        ]]
         footer_table = Table(footer_data, colWidths=["60%", "40%"])
     elements.append(footer_table)
     elements.append(Spacer(1, 8))
     elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.grey))
-    elements.append(Paragraph(
-        footer_note,
-        _header_style(8, bold=False, color=colors.grey),
-    ))
+    elements.append(Paragraph(footer_note, _header_style(8, bold=False, color=colors.grey)))
+    elements.append(Paragraph(_POWERED_BY_NOCKBILL, _header_style(7.5, bold=True, color=colors.grey)))
 
     doc.build(elements)
     return buf.getvalue()
@@ -357,7 +455,7 @@ def generate_purchase_pdf(purchase, shop) -> bytes:
     elements = []
 
     # ── Shop Header ──────────────────────────────────────────
-    elements.append(Paragraph(_esc(shop.shop_name or "Fertilizer Shop"), _header_style(18)))
+    elements.append(Paragraph(_esc(shop.shop_name or _DEFAULT_SHOP_NAME), _header_style(18)))
     if shop.address:
         elements.append(Paragraph(_esc(shop.address), _header_style(9, bold=False, color=DARK_TEXT)))
     if shop.phone:

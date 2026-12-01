@@ -16,6 +16,7 @@ from app.models.models import (
     GstTransaction,
     InventoryTransaction,
     InventoryTxType,
+    PaymentMethod,
     Product,
     ProductBatch,
     Sale,
@@ -264,6 +265,20 @@ def create_sale(
     shop_id = get_user_shop_id(current_user)
     caller_is_owner = is_owner(current_user)
 
+    if payload.payment_method == PaymentMethod.CREDIT and not payload.customer_phone:
+        raise HTTPException(
+            status_code=400,
+            detail="Customer 10-digit mobile number is mandatory for Khata (Credit) bills.",
+        )
+
+    bill_disc_pct = Decimal(str(getattr(payload, "bill_discount_percent", 0) or 0))
+    bill_disc_amt_input = Decimal(str(getattr(payload, "bill_discount_amount", 0) or 0))
+    if not caller_is_owner and (bill_disc_pct > Decimal("0") or bill_disc_amt_input > Decimal("0")):
+        raise HTTPException(
+            status_code=403,
+            detail="Only shop owners can apply overall bill discounts.",
+        )
+
     # ── Idempotency check ──────────────────────────────────────
     if payload.idempotency_key:
         existing = db.query(Sale).options(selectinload(Sale.items)).filter(
@@ -357,7 +372,63 @@ def create_sale(
         gst_buckets[eff_gst]["taxable"] += taxable
         gst_buckets[eff_gst]["gst"] += gst_amount
 
-        prepared_lines.append((item_data, product, batch, eff_price, eff_gst, eff_cost, gst_amount, total, disc_pct, disc_amt))
+        prepared_lines.append([item_data, product, batch, eff_price, eff_gst, eff_cost, gst_amount, total, disc_pct, disc_amt])
+
+    # Apply optional overall bill-level discount (% or ₹) proportionally across lines
+    # while keeping tax-inclusive taxable + GST totals and item sums exact.
+    net_items_total = grand_total
+    overall_bill_disc = Decimal("0.00")
+    if net_items_total > Decimal("0"):
+        if bill_disc_pct > Decimal("0"):
+            overall_bill_disc = (net_items_total * bill_disc_pct / Decimal("100")).quantize(Decimal("0.01"))
+        elif bill_disc_amt_input > Decimal("0"):
+            overall_bill_disc = bill_disc_amt_input.quantize(Decimal("0.01"))
+        overall_bill_disc = min(overall_bill_disc, net_items_total)
+
+    if overall_bill_disc > Decimal("0") and net_items_total > Decimal("0") and prepared_lines:
+        allocated_sum = Decimal("0.00")
+        largest_idx = max(range(len(prepared_lines)), key=lambda idx: prepared_lines[idx][7])
+        for idx, line in enumerate(prepared_lines):
+            line_tot = line[7]
+            if idx == largest_idx:
+                continue
+            share = (overall_bill_disc * line_tot / net_items_total).quantize(Decimal("0.01"))
+            share = min(share, line_tot)
+            line[9] = (line[9] + share).quantize(Decimal("0.01"))
+            line[7] = max(Decimal("0.00"), line_tot - share)
+            allocated_sum += share
+
+        rem_share = min(overall_bill_disc - allocated_sum, prepared_lines[largest_idx][7])
+        if rem_share > Decimal("0"):
+            prepared_lines[largest_idx][9] = (prepared_lines[largest_idx][9] + rem_share).quantize(Decimal("0.01"))
+            prepared_lines[largest_idx][7] = max(Decimal("0.00"), prepared_lines[largest_idx][7] - rem_share)
+
+        subtotal = Decimal("0")
+        total_gst = Decimal("0")
+        total_discount = Decimal("0")
+        grand_total = Decimal("0")
+        gst_buckets = {}
+        for line in prepared_lines:
+            eff_gst = line[4]
+            new_tot = line[7]
+            if eff_gst > Decimal("0"):
+                divisor = Decimal("1") + (eff_gst / Decimal("100"))
+                new_taxable = (new_tot / divisor).quantize(Decimal("0.01"))
+                new_gst = new_tot - new_taxable
+            else:
+                new_taxable = new_tot
+                new_gst = Decimal("0.00")
+            line[6] = new_gst
+            subtotal += new_taxable
+            total_gst += new_gst
+            total_discount += line[9]
+            grand_total += new_tot
+            if eff_gst not in gst_buckets:
+                gst_buckets[eff_gst] = {"taxable": Decimal("0"), "gst": Decimal("0")}
+            gst_buckets[eff_gst]["taxable"] += new_taxable
+            gst_buckets[eff_gst]["gst"] += new_gst
+
+        override_notes.append(f"Bill discount applied: {bill_disc_pct}% / ₹{overall_bill_disc}")
 
     # ── Persist Sale atomically; lock ShopSettings counter only right before insert (B8) ──
     try:

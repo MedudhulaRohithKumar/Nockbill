@@ -295,6 +295,7 @@ export interface SaleItem {
   mrp: number;
   discount_percent: number;
   discount_amount: number;
+  discount_mode?: 'PERCENT' | 'AMOUNT';
   taxable_amount: number;
   gst_rate: number;
   gst_amount?: number;
@@ -321,6 +322,8 @@ export interface Sale {
   subtotal: number;
   gst_amount?: number;
   total_discount: number;
+  bill_discount_percent?: number;
+  bill_discount_amount?: number;
   total_taxable: number;
   total_cgst: number;
   total_sgst: number;

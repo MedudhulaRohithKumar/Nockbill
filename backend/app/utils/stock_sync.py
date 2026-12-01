@@ -11,7 +11,7 @@ CATEGORY_DEFAULT_GST_RATES: Dict[str, Decimal] = {
     "Fertilizer": Decimal("5"),
     "Pesticide": Decimal("18"),
     "Seeds": Decimal("0"),
-    "Micronutrients": Decimal("12"),
+    "Micronutrients": Decimal("5"),
     "Bio-Fertilizer": Decimal("5"),
     "Microgreens": Decimal("5"),
     "Organic": Decimal("0"),

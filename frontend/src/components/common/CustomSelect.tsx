@@ -32,17 +32,26 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
 
   const selectedOption = options.find((o) => o.value === value);
 
-  // Close on click outside
+  // Close on click outside or Escape anywhere
   useEffect(() => {
-    const handler = (e: MouseEvent) => {
+    const handlePointerDown = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setIsOpen(false);
       }
     };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsOpen(false);
+      }
+    };
     if (isOpen) {
-      document.addEventListener('mousedown', handler);
+      document.addEventListener('mousedown', handlePointerDown);
+      document.addEventListener('keydown', handleEscape);
     }
-    return () => document.removeEventListener('mousedown', handler);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleEscape);
+    };
   }, [isOpen]);
 
   // Scroll active option into view
@@ -55,18 +64,23 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
     }
   }, [highlightIdx, isOpen]);
 
-  const handleToggle = () => {
+  const handleToggle = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
     if (disabled) return;
-    setIsOpen(!isOpen);
-    if (!isOpen) {
-      const idx = options.findIndex((o) => o.value === value);
-      setHighlightIdx(idx >= 0 ? idx : 0);
-    }
+    setIsOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        const idx = options.findIndex((o) => o.value === value);
+        setHighlightIdx(idx >= 0 ? idx : 0);
+      }
+      return next;
+    });
   };
 
   const handleSelect = (val: string) => {
-    onChange(val);
     setIsOpen(false);
+    onChange(val);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -98,6 +112,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         break;
       case 'Escape':
         e.preventDefault();
+        e.stopPropagation();
         setIsOpen(false);
         break;
     }
@@ -116,21 +131,23 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
       {/* Trigger Button */}
       <button
         type="button"
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
         onClick={handleToggle}
         onKeyDown={handleKeyDown}
         disabled={disabled}
-        className={`w-full ${sizeClasses} border border-slate-300 rounded-lg bg-white text-left flex items-center justify-between gap-2 transition-all
+        className={`w-full ${sizeClasses} border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-left flex items-center justify-between gap-2 transition-all
           focus:ring-2 focus:ring-emerald-500 focus:outline-none
-          hover:border-emerald-400
+          hover:border-emerald-400 dark:hover:border-emerald-500
           disabled:opacity-50 disabled:cursor-not-allowed
-          ${isOpen ? 'ring-2 ring-emerald-500 border-emerald-400' : ''}
+          ${isOpen ? 'ring-2 ring-emerald-500 border-emerald-400 dark:border-emerald-500' : ''}
         `}
       >
-        <span className={`truncate ${selectedOption ? 'text-slate-900' : 'text-slate-400'}`}>
+        <span className={`truncate ${selectedOption ? 'text-slate-900 dark:text-slate-100' : 'text-slate-400 dark:text-slate-500'}`}>
           {selectedOption ? selectedOption.label : placeholder}
         </span>
         <ChevronDown
-          className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
+          className={`w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
         />
       </button>
 
@@ -139,27 +156,36 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         <ul
           ref={listRef}
           role="listbox"
-          className="absolute z-50 mt-1 w-full max-h-52 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl shadow-slate-200/60 py-1 animate-in fade-in slide-in-from-top-1 duration-150"
+          className="absolute z-50 mt-1 w-full max-h-52 overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl shadow-slate-200/60 dark:shadow-black/50 py-1 animate-in fade-in slide-in-from-top-1 duration-150"
         >
           {options.map((option, idx) => {
             const isSelected = option.value === value;
             const isHighlighted = idx === highlightIdx;
             return (
-              <li
-                key={option.value}
-                role="option"
-                aria-selected={isSelected}
-                onClick={() => handleSelect(option.value)}
-                onMouseEnter={() => setHighlightIdx(idx)}
-                className={`${optionSizeClasses} cursor-pointer flex items-center justify-between gap-2 transition-colors
-                  ${isHighlighted ? 'bg-emerald-50 text-emerald-900' : 'text-slate-700 hover:bg-slate-50'}
-                  ${isSelected ? 'font-semibold' : 'font-normal'}
-                `}
-              >
-                <span className="truncate">{option.label}</span>
-                {isSelected && (
-                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                )}
+              <li key={option.value} role="none">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleSelect(option.value);
+                  }}
+                  onMouseEnter={() => setHighlightIdx(idx)}
+                  className={`w-full text-left ${optionSizeClasses} cursor-pointer flex items-center justify-between gap-2 transition-colors
+                    ${isHighlighted
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'}
+                    ${isSelected ? 'font-semibold' : 'font-normal'}
+                  `}
+                >
+                  <span className="truncate">{option.label}</span>
+                  {isSelected && (
+                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  )}
+                </button>
               </li>
             );
           })}

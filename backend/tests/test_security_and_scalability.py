@@ -3228,6 +3228,191 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
             settings.google_bridge_secret_arn = prev_cfg_arn
             settings.google_client_id = prev_cid
 
+    def test_pos_khata_phone_discounts_refill_batch_micronutrients_and_templates(self):
+        """Regression test for Khata mandatory phone, walk-in Cash/UPI, item/bill discounts, batch refill, Micronutrients 5% GST, and custom invoice templates."""
+        from app.utils.stock_sync import CATEGORY_DEFAULT_GST_RATES
+        from app.reports.invoice_pdf import generate_invoice_pdf
+
+        # 1. Micronutrients defaults to 5% GST both in map and API creation
+        self.assertEqual(CATEGORY_DEFAULT_GST_RATES["Micronutrients"], Decimal("5"))
+        micro_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Boron Micro 20%",
+                "category": "Micronutrients",
+                "unit": "Kg",
+                "purchase_price": "150",
+                "selling_price": "210",
+                "current_stock": "20",
+                "batch_number": "MIC-B1",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(micro_res.status_code, (200, 201), micro_res.text)
+        micro_prod = micro_res.json()
+        self.assertEqual(float(micro_prod["gst_rate"]), 5.0)
+
+        # 2. Refill stock with a brand-new batch number creates new ProductBatch & increases current_stock
+        refill_res = self.client.post(
+            "/api/products/refill",
+            json={
+                "product_id": micro_prod["id"],
+                "additional_quantity": 15,
+                "purchase_price": 155,
+                "selling_price": 220,
+                "new_batch_number": "MIC-B2-NEW",
+                "expiry_date": "2028-06-30",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(refill_res.status_code, 200, refill_res.text)
+        refill_body = refill_res.json()
+        self.assertEqual(float(refill_body["product"]["current_stock"]), 35.0)
+        batch_numbers = [b["batch_number"] for b in refill_body["product"]["batches"]]
+        self.assertIn("MIC-B1", batch_numbers)
+        self.assertIn("MIC-B2-NEW", batch_numbers)
+
+        # 3. Khata (CREDIT) requires 10-digit farmer mobile, while CASH & UPI allow walk-in without mobile
+        credit_no_phone = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Walk-in Farmer",
+                "payment_method": "CREDIT",
+                "items": [
+                    {
+                        "product_id": micro_prod["id"],
+                        "product_name": micro_prod["product_name"],
+                        "quantity": 1,
+                        "price": 220,
+                        "gst_rate": 5,
+                    }
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(credit_no_phone.status_code, (400, 422), credit_no_phone.text)
+
+        for walkin_mode in ("CASH", "UPI"):
+            walkin_res = self.client.post(
+                "/api/sales",
+                json={
+                    "customer_name": "Walk-in Customer",
+                    "payment_method": walkin_mode,
+                    "items": [
+                        {
+                            "product_id": micro_prod["id"],
+                            "product_name": micro_prod["product_name"],
+                            "quantity": 1,
+                            "price": 220,
+                            "gst_rate": 5,
+                        }
+                    ],
+                },
+                headers=self.owner_a_headers,
+            )
+            self.assertIn(walkin_res.status_code, (200, 201), walkin_res.text)
+
+        # 4. Product-level (% and flat Rs) & Overall Bill-level (% and flat Rs) discounts + Staff RBAC check
+        staff_bill_disc = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Staff Test",
+                "payment_method": "CASH",
+                "bill_discount_percent": 5,
+                "items": [
+                    {
+                        "product_id": micro_prod["id"],
+                        "product_name": micro_prod["product_name"],
+                        "quantity": 1,
+                        "price": 220,
+                        "gst_rate": 5,
+                    }
+                ],
+            },
+            headers=self.staff_a_headers,
+        )
+        self.assertEqual(staff_bill_disc.status_code, 403, staff_bill_disc.text)
+
+        # Owner bill with 10% item discount + overall flat Rs 20 bill discount on Credit with valid mobile
+        disc_sale_res = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Kishan Farmer",
+                "customer_phone": "9876543210",
+                "payment_method": "CREDIT",
+                "bill_discount_amount": 20,
+                "items": [
+                    {
+                        "product_id": micro_prod["id"],
+                        "product_name": micro_prod["product_name"],
+                        "quantity": 2,
+                        "price": 200,
+                        "discount_percent": 10,
+                        "gst_rate": 5,
+                    }
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(disc_sale_res.status_code, (200, 201), disc_sale_res.text)
+        disc_sale = disc_sale_res.json()
+        # 2 * 200 = 400 -> 10% item disc = 360 -> flat Rs 20 bill disc = 340
+        self.assertAlmostEqual(float(disc_sale["grand_total"]), 340.0, places=2)
+        self.assertAlmostEqual(float(disc_sale["total_discount"]), 60.0, places=2)
+
+        # Percentage bill discount path (10% overall on 200 -> 180)
+        pct_sale_res = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Raju Farmer",
+                "payment_method": "UPI",
+                "bill_discount_percent": 10,
+                "items": [
+                    {
+                        "product_id": micro_prod["id"],
+                        "product_name": micro_prod["product_name"],
+                        "quantity": 1,
+                        "price": 200,
+                        "gst_rate": 5,
+                    }
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(pct_sale_res.status_code, (200, 201), pct_sale_res.text)
+        self.assertAlmostEqual(float(pct_sale_res.json()["grand_total"]), 180.0, places=2)
+
+        # 5. All 4 Custom Invoice Templates generate valid %PDF- bytes via API & helper
+        for tpl in ("CLASSIC_GST", "MODERN_CORPORATE", "COMPACT_RETAIL", "THERMAL_80MM"):
+            upd_tpl = self.client.put(
+                "/api/settings",
+                json={
+                    "shop_name": "Green Valley Agro Store",
+                    "invoice_template": tpl,
+                    "invoice_accent_color": "#0f766e",
+                    "invoice_show_hsn": True,
+                },
+                headers=self.owner_a_headers,
+            )
+            self.assertEqual(upd_tpl.status_code, 200, upd_tpl.text)
+            pdf_res = self.client.get(
+                f"/api/invoices/{disc_sale['id']}/pdf?regenerate=true",
+                headers=self.owner_a_headers,
+            )
+            self.assertEqual(pdf_res.status_code, 200, pdf_res.text)
+            self.assertTrue(pdf_res.content.startswith(b"%PDF-"))
+
+        db = self.TestingSessionLocal()
+        try:
+            shop_a = db.query(ShopSettings).filter(ShopSettings.id == self.shop_a_id).first()
+            sale_obj = db.query(Sale).filter(Sale.id == disc_sale["id"]).first()
+            for tpl in ("CLASSIC_GST", "MODERN_CORPORATE", "COMPACT_RETAIL", "THERMAL_80MM"):
+                shop_a.invoice_template = tpl
+                raw_pdf = generate_invoice_pdf(sale_obj, shop_a)
+                self.assertTrue(raw_pdf.startswith(b"%PDF-"))
+        finally:
+            db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

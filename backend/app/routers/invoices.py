@@ -25,6 +25,7 @@ from app.utils.auth import get_current_user, get_user_shop_id
 from app.utils.helpers import sanitize_download_filename
 
 router = APIRouter(prefix="/api/invoices", tags=["Invoices"])
+_DEFAULT_SHOP_NAME = "NockBill Solutions"
 
 
 @router.get("/{sale_id}/pdf")
@@ -43,9 +44,16 @@ def download_invoice_pdf(
         raise HTTPException(404, "Sale not found")
     shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
     if not shop:
-        shop = ShopSettings(shop_name="NockBill Solutions")
+        shop = ShopSettings(shop_name=_DEFAULT_SHOP_NAME)
 
-    use_thermal = (format or "").strip().lower() == "thermal"
+    req_fmt = (format or "").strip().lower()
+    use_thermal = req_fmt == "thermal" or (
+        req_fmt != "a4"
+        and (
+            (getattr(shop, "invoice_template", None) or "").strip().upper() == "THERMAL_80MM"
+            or bool(getattr(shop, "thermal_print", False))
+        )
+    )
     if use_thermal:
         filename = sanitize_download_filename(f"ThermalSlip_{sale.invoice_number}.pdf", f"ThermalSlip_{sale.id}.pdf")
         disposition = "inline" if inline else "attachment"
@@ -117,7 +125,7 @@ def get_invoice_s3_url(
         raise HTTPException(404, "Sale not found")
     shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
     if not shop:
-        shop = ShopSettings(shop_name="NockBill Solutions")
+        shop = ShopSettings(shop_name=_DEFAULT_SHOP_NAME)
 
     filename = sanitize_download_filename(f"Invoice_{sale.invoice_number}.pdf", f"Invoice_{sale.id}.pdf")
     file_date = sale.sale_date or datetime.now(timezone.utc)
@@ -167,7 +175,7 @@ def download_purchase_pdf(
         raise HTTPException(404, "Purchase not found")
     shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
     if not shop:
-        shop = ShopSettings(shop_name="NockBill Solutions")
+        shop = ShopSettings(shop_name=_DEFAULT_SHOP_NAME)
 
     inv_name = purchase.invoice_number or f"PO-{purchase.id}"
     filename = sanitize_download_filename(f"Purchase_{inv_name}.pdf", f"Purchase_{purchase.id}.pdf")
@@ -224,7 +232,7 @@ def get_purchase_s3_url(
         raise HTTPException(404, "Purchase not found")
     shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
     if not shop:
-        shop = ShopSettings(shop_name="NockBill Solutions")
+        shop = ShopSettings(shop_name=_DEFAULT_SHOP_NAME)
 
     inv_name = purchase.invoice_number or f"PO-{purchase.id}"
     filename = sanitize_download_filename(f"Purchase_{inv_name}.pdf", f"Purchase_{purchase.id}.pdf")

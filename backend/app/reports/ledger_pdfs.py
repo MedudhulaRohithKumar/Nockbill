@@ -317,6 +317,11 @@ def generate_thermal_invoice_pdf(sale, shop) -> bytes:
     elements.append(HRFlowable(width="100%", thickness=0.8, color=_DARK_INK, spaceBefore=3, spaceAfter=3))
 
     final_total = Decimal(str(getattr(sale, "grand_total", None) or grand)).quantize(Decimal("0.01"))
+    disc_total = Decimal(str(getattr(sale, "total_discount", 0) or 0)).quantize(Decimal("0.01"))
+    if disc_total > Decimal("0.00"):
+        elements.append(
+            Paragraph(f"DISCOUNT: -Rs.{disc_total:,.2f}", _pstyle("ThDisc", 7.8, mono=True, align=TA_RIGHT))
+        )
     elements.append(
         Paragraph(f"NET PAYABLE: Rs.{final_total:,.2f}", _pstyle("ThTot", 9.5, bold=True, mono=True, align=TA_RIGHT))
     )
@@ -324,7 +329,9 @@ def generate_thermal_invoice_pdf(sale, shop) -> bytes:
         Paragraph("(Inclusive of Category GST)", _pstyle("ThSub", 6.8, mono=True, color=_MUTED_INK, align=TA_RIGHT))
     )
     elements.append(Spacer(1, 3 * mm))
-    elements.append(Paragraph("Thank you! Visit Again.", _pstyle("ThFoot", 7.5, bold=True, mono=True, align=TA_CENTER)))
+    footer_note = getattr(shop, "invoice_footer_note", None) or "Thank you! Visit Again."
+    elements.append(Paragraph(_esc(footer_note), _pstyle("ThFoot", 7.5, bold=True, mono=True, align=TA_CENTER)))
+    elements.append(Paragraph("Powered by NockBill", _pstyle("ThBrand", 6.5, mono=True, color=_MUTED_INK, align=TA_CENTER)))
     doc.build(elements)
     return buf.getvalue()
 

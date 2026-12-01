@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { NavLink, Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -20,6 +20,7 @@ import {
   Truck,
   ShieldCheck,
   ChevronRight,
+  ChevronDown,
   Bell,
   Sun,
   Moon,
@@ -28,7 +29,8 @@ import {
   KeyRound,
   Banknote,
   RefreshCw,
-  Sparkles
+  Sparkles,
+  CreditCard
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useShop } from '../../context/ShopContext';
@@ -60,6 +62,10 @@ export const AppLayout: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isRefreshingTelemetry, setIsRefreshingTelemetry] = useState(false);
   const [showNotificationToast, setShowNotificationToast] = useState(false);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [dismissedFlyoutTo, setDismissedFlyoutTo] = useState<string | null>(null);
+  const notificationMenuRef = useRef<HTMLDivElement>(null);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     if (typeof document !== 'undefined') {
       const isLightCookie = document.cookie.includes('theme=light');
@@ -151,7 +157,37 @@ export const AppLayout: React.FC = () => {
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, [navigate, isOwner]);
 
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (showNotificationToast && notificationMenuRef.current && !notificationMenuRef.current.contains(target)) {
+        setShowNotificationToast(false);
+      }
+      if (showProfileMenu && profileMenuRef.current && !profileMenuRef.current.contains(target)) {
+        setShowProfileMenu(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowNotificationToast(false);
+        setShowProfileMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [showNotificationToast, showProfileMenu]);
+
+  useEffect(() => {
+    setShowProfileMenu(false);
+    setShowNotificationToast(false);
+  }, [location.pathname]);
+
   const handleLogout = () => {
+    setShowProfileMenu(false);
     logout();
     navigate('/login');
   };
@@ -179,7 +215,7 @@ export const AppLayout: React.FC = () => {
       flyoutTitle: 'POS Quick Billing Terminal',
       flyoutBadge: 'ACTIVE TILL',
       flyoutItems: [
-        { to: '/pos', label: '⚡ New Fertilizer Bill' },
+        { to: '/pos', label: '⚡ New Invoice' },
         { to: '/pos', label: '⚡ Fast Counter Bill' },
         { to: '/pos?mode=invoices', label: '📜 Recent Invoices & 80mm Slips' },
         { to: '/pos', label: '🔍 Instant Farmer Mobile Lookup' },
@@ -364,7 +400,15 @@ export const AppLayout: React.FC = () => {
                 (item.to === '/returns' && location.pathname === '/sales-returns');
 
               return (
-                <div key={item.to} className="relative group flex items-center justify-center w-full">
+                <div
+                  key={item.to}
+                  onMouseLeave={() => {
+                    if (dismissedFlyoutTo === item.to) {
+                      setDismissedFlyoutTo(null);
+                    }
+                  }}
+                  className="relative group flex items-center justify-center w-full"
+                >
                   <NavLink
                     to={item.to}
                     aria-label={item.label}
@@ -378,93 +422,38 @@ export const AppLayout: React.FC = () => {
                   </NavLink>
 
                   {/* Smart Floating Sub-Category Box */}
-                  <div className="absolute left-20 ml-2 top-0 invisible opacity-0 translate-x-2 group-hover:visible group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-200 z-50 w-64 bg-surface-container-lowest/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl shadow-xl border border-outline-variant/30 dark:border-slate-800 p-3 pointer-events-auto">
-                    <div className="flex items-center justify-between pb-2 mb-2 border-b border-surface-container-high dark:border-slate-800">
-                      <div className="flex items-center gap-1.5">
-                        <Icon className="w-4 h-4 text-primary" />
-                        <span className="font-bold text-xs text-on-surface dark:text-white truncate max-w-[140px]">
-                          {item.label}
+                  {dismissedFlyoutTo !== item.to && (
+                    <div className="absolute left-20 ml-2 top-0 invisible opacity-0 translate-x-2 group-hover:visible group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-200 z-50 w-64 bg-surface-container-lowest/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl shadow-xl border border-outline-variant/30 dark:border-slate-800 p-3 pointer-events-auto">
+                      <div className="flex items-center justify-between pb-2 mb-2 border-b border-surface-container-high dark:border-slate-800">
+                        <div className="flex items-center gap-1.5">
+                          <Icon className="w-4 h-4 text-primary" />
+                          <span className="font-bold text-xs text-on-surface dark:text-white truncate max-w-[140px]">
+                            {item.label}
+                          </span>
+                        </div>
+                        <span className="text-[9px] font-mono font-bold text-primary dark:text-emerald-400 bg-primary-container/20 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded-full uppercase">
+                          {item.flyoutBadge}
                         </span>
                       </div>
-                      <span className="text-[9px] font-mono font-bold text-primary dark:text-emerald-400 bg-primary-container/20 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded-full uppercase">
-                        {item.flyoutBadge}
-                      </span>
-                    </div>
 
-                    <div className="space-y-1">
-                      {item.flyoutItems.map((sub, sIdx) => (
-                        <Link
-                          key={sIdx}
-                          to={sub.to}
-                          className="flex items-center justify-between px-2.5 py-1.5 text-xs text-on-surface-variant dark:text-slate-300 hover:text-primary dark:hover:text-emerald-400 hover:bg-primary-container/15 dark:hover:bg-slate-800 rounded-lg transition-colors font-medium"
-                        >
-                          <span className="truncate">{sub.label}</span>
-                        </Link>
-                      ))}
+                      <div className="space-y-1">
+                        {item.flyoutItems.map((sub, sIdx) => (
+                          <Link
+                            key={sIdx}
+                            to={sub.to}
+                            onClick={() => setDismissedFlyoutTo(item.to)}
+                            className="flex items-center justify-between px-2.5 py-1.5 text-xs text-on-surface-variant dark:text-slate-300 hover:text-primary dark:hover:text-emerald-400 hover:bg-primary-container/15 dark:hover:bg-slate-800 rounded-lg transition-colors font-medium"
+                          >
+                            <span className="truncate">{sub.label}</span>
+                          </Link>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               );
             })}
           </nav>
-        </div>
-
-        {/* Bottom Profile Trigger with Admin Flyout */}
-        <div className="flex flex-col items-center gap-2 pt-2 border-t border-outline-variant/20 dark:border-slate-800 w-full px-2">
-          <div className="relative group flex items-center justify-center w-full">
-            <button
-              type="button"
-              aria-label="User Profile and Session Options"
-              className="w-11 h-11 rounded-full bg-forest-emerald text-on-primary font-black text-xs flex items-center justify-center shadow-md transition-transform hover:scale-105 active:scale-95 ring-2 ring-emerald-200 dark:ring-emerald-800"
-            >
-              {userInitials}
-            </button>
-
-            {/* Operator Details & PIN Switcher Flyout */}
-            <div className="absolute left-20 ml-2 bottom-0 invisible opacity-0 translate-x-2 group-hover:visible group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-200 z-50 w-64 bg-surface-container-lowest/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl shadow-xl border border-outline-variant/30 dark:border-slate-800 p-3.5 pointer-events-auto">
-              <div className="flex items-center gap-2.5 pb-2.5 mb-2.5 border-b border-surface-container-high dark:border-slate-800">
-                <div className="w-10 h-10 rounded-full bg-emerald-800 text-white font-bold text-xs flex items-center justify-center shrink-0">
-                  {userInitials}
-                </div>
-                <div className="overflow-hidden">
-                  <div className="font-bold text-xs text-on-surface dark:text-white truncate">
-                    {user?.full_name || user?.username || 'Store Operator'}
-                  </div>
-                  <div className="text-[10px] font-mono text-outline-variant dark:text-slate-400 truncate">
-                    @{user?.username || 'operator'}
-                  </div>
-                  <span className="inline-block mt-0.5 text-[9px] font-bold px-1.5 py-0.2 rounded bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300 uppercase">
-                    {isOwner ? 'ADMINISTRATOR' : 'CASHIER POS'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <Link
-                  to="/settings"
-                  className="flex items-center justify-between px-2.5 py-1.5 text-xs text-on-surface-variant dark:text-slate-300 hover:text-primary dark:hover:text-emerald-400 hover:bg-primary-container/15 dark:hover:bg-slate-800 rounded-lg transition-colors"
-                >
-                  <span className="flex items-center gap-2">
-                    <KeyRound className="w-3.5 h-3.5 text-outline dark:text-slate-400" />
-                    <span>Terminal PIN & Roster</span>
-                  </span>
-                  <ChevronRight className="w-3.5 h-3.5 text-outline-variant dark:text-slate-500" />
-                </Link>
-
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs text-critical-rose hover:bg-critical-rose-bg/60 dark:hover:bg-rose-950/40 rounded-lg transition-colors font-semibold"
-                >
-                  <span className="flex items-center gap-2">
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Lock Till & Logout</span>
-                  </span>
-                  <Lock className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          </div>
         </div>
       </aside>
 
@@ -553,11 +542,15 @@ export const AppLayout: React.FC = () => {
           </button>
 
           {/* Notification Bell */}
-          <div className="relative shrink-0">
+          <div ref={notificationMenuRef} className="relative shrink-0">
             <button
               type="button"
               aria-label="Notifications"
-              onClick={() => setShowNotificationToast(prev => !prev)}
+              aria-expanded={showNotificationToast}
+              onClick={() => {
+                setShowProfileMenu(false);
+                setShowNotificationToast((prev) => !prev);
+              }}
               className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 flex items-center justify-center rounded-xl border border-outline-variant/30 dark:border-slate-800 bg-surface-container-lowest dark:bg-slate-800 p-2 text-on-surface-variant dark:text-slate-300 hover:text-primary transition-all relative"
             >
               <Bell className="h-4 w-4" />
@@ -580,19 +573,118 @@ export const AppLayout: React.FC = () => {
             )}
           </div>
 
-          {/* User Profile Pill */}
-          <div className="hidden md:flex items-center gap-2 pl-2 border-l border-outline-variant/30 dark:border-slate-800">
-            <div className="text-right">
-              <div className="text-xs font-bold text-on-surface dark:text-white truncate max-w-[120px]">
-                {user?.full_name || user?.username || 'Store Owner'}
+          {/* Interactive Top-Right User Profile Menu */}
+          <div ref={profileMenuRef} className="relative pl-1 sm:pl-2 sm:border-l border-outline-variant/30 dark:border-slate-800 shrink-0">
+            <button
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={showProfileMenu}
+              aria-label="User Profile and Session Options"
+              onClick={() => {
+                setShowNotificationToast(false);
+                setShowProfileMenu((prev) => !prev);
+              }}
+              className="flex items-center gap-2 rounded-xl px-1.5 py-1 hover:bg-surface-container-low dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <div className="hidden md:block text-right">
+                <div className="text-xs font-bold text-on-surface dark:text-white truncate max-w-[120px]">
+                  {user?.full_name || user?.username || 'Store Owner'}
+                </div>
+                <div className="text-[9px] font-bold tracking-wider text-purple-700 dark:text-purple-400 uppercase">
+                  {isOwner ? 'Authorized Licensee' : 'Counter Operator'}
+                </div>
               </div>
-              <div className="text-[9px] font-bold tracking-wider text-purple-700 dark:text-purple-400 uppercase">
-                {isOwner ? 'Authorized Licensee' : 'Counter Operator'}
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-800 text-xs font-black text-white shadow-xs ring-2 ring-emerald-200 dark:ring-emerald-800">
+                {userInitials}
               </div>
-            </div>
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-800 text-xs font-black text-white shadow-xs">
-              {userInitials}
-            </div>
+              <ChevronDown
+                className={`hidden md:block w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
+                  showProfileMenu ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {showProfileMenu && (
+              <div
+                role="menu"
+                aria-label="Operator Account Details"
+                className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[4.25rem] sm:top-auto sm:mt-2 sm:w-64 bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-3.5 z-50 text-xs animate-in fade-in slide-in-from-top-1 duration-150"
+              >
+                <div className="flex items-center gap-2.5 pb-2.5 mb-2.5 border-b border-slate-100 dark:border-slate-800">
+                  <div className="w-10 h-10 rounded-full bg-emerald-800 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                    {userInitials}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-bold text-xs text-slate-900 dark:text-white truncate">
+                      {user?.full_name || user?.username || 'Store Operator'}
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                      @{user?.username || 'operator'}
+                    </div>
+                    {user?.email && (
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        {user.email}
+                      </div>
+                    )}
+                    {user?.phone && (
+                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                        +91 {user.phone}
+                      </div>
+                    )}
+                    <span className="inline-block mt-1 text-[9px] font-bold px-1.5 py-0.2 rounded bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300 uppercase">
+                      {isOwner ? 'ADMINISTRATOR' : 'CASHIER POS'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 px-2 pb-2 truncate">
+                  Store: <strong className="text-slate-800 dark:text-slate-200">{shopNameDisplay}</strong>
+                </div>
+
+                <div className="space-y-1">
+                  <Link
+                    to="/settings"
+                    role="menuitem"
+                    onClick={() => setShowProfileMenu(false)}
+                    className="flex items-center justify-between px-2.5 py-2 text-xs text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                  >
+                    <span className="flex items-center gap-2">
+                      <KeyRound className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Store Settings &amp; Terminal PIN</span>
+                    </span>
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  </Link>
+
+                  {isOwner && (
+                    <Link
+                      to="/subscription"
+                      role="menuitem"
+                      onClick={() => setShowProfileMenu(false)}
+                      className="flex items-center justify-between px-2.5 py-2 text-xs text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                    >
+                      <span className="flex items-center gap-2">
+                        <CreditCard className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Subscription &amp; Plan</span>
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                    </Link>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={handleLogout}
+                    className="w-full flex items-center justify-between px-2.5 py-2 text-xs text-critical-rose hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors font-semibold"
+                  >
+                    <span className="flex items-center gap-2">
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Lock Till &amp; Logout</span>
+                    </span>
+                    <Lock className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </header>

@@ -806,6 +806,34 @@ def refill_stock(
         .with_for_update()
         .all()
     )
+
+    canonical_cat = normalize_category_name(product.category)
+    if prev_stock > Decimal("0") and not existing_batches:
+        # Materialize the previously untracked opening shelf stock as its own batch so
+        # adding a new batch keeps sum(batches.current_stock) == product.current_stock.
+        opening_batch_no = (product.batch_number or product.product_code or f"BAT-{product.id}").strip()
+        if supplied_batch and opening_batch_no.upper() == supplied_batch.upper():
+            opening_batch_no = f"{opening_batch_no}-OPEN"
+        open_sell = product.selling_price or Decimal("0")
+        if open_sell <= Decimal("0"):
+            open_sell = product.purchase_price or Decimal("1")
+        opening_batch = ProductBatch(
+            product_id=product.id,
+            batch_number=opening_batch_no,
+            trade_name=product.trade_name or effective_trade_name,
+            company_name=product.company_name or effective_company,
+            manufacture_date=product.manufacture_date[:10] if product.manufacture_date else None,
+            expiry_date=None if canonical_cat == "Others" else (product.expiry_date[:10] if product.expiry_date else None),
+            purchase_price=product.purchase_price or Decimal("0"),
+            selling_price=open_sell,
+            mrp=open_sell,
+            current_stock=prev_stock,
+            is_active=True,
+        )
+        db.add(opening_batch)
+        db.flush()
+        existing_batches.append(opening_batch)
+
     if supplied_batch:
         batch_no = supplied_batch
     elif prev_stock > Decimal("0") and existing_batches:
@@ -813,16 +841,17 @@ def refill_stock(
         next_seq = len(existing_batches) + 1
         base_code = product.product_code or f"SKU{product.id}"
         batch_no = f"{base_code}-B{next_seq:02d}"
-        while any(b.batch_number == batch_no for b in existing_batches):
+        while any((b.batch_number or "").strip().upper() == batch_no.upper() for b in existing_batches):
             next_seq += 1
             batch_no = f"{base_code}-B{next_seq:02d}"
     else:
         batch_no = product.batch_number or product.product_code or f"BAT-{product.id}"
 
-    mfg_dt = (payload.manufacture_date or "").strip() or None
-    canonical_cat = normalize_category_name(product.category)
+    raw_mfg = (payload.manufacture_date or "").strip()
+    mfg_dt = raw_mfg[:10] if raw_mfg else None
     raw_exp = (payload.new_expiry_date or payload.expiry_date or "").strip()
-    expiry_dt = None if canonical_cat == "Others" else (raw_exp or (product.expiry_date if not existing_batches else None))
+    fallback_exp = None if existing_batches else (product.expiry_date[:10] if product.expiry_date else None)
+    expiry_dt = None if canonical_cat == "Others" else ((raw_exp[:10] if raw_exp else None) or fallback_exp)
 
     # Update or create ProductBatch for multi-batch tracking
     p_price = Decimal(str(payload.purchase_price)) if (payload.purchase_price is not None and Decimal(str(payload.purchase_price)) > 0) else (product.purchase_price or Decimal("0"))
@@ -836,7 +865,7 @@ def refill_stock(
         s_price = p_price if p_price > 0 else Decimal("1")
     mrp_val = Decimal(str(payload.mrp)) if (payload.mrp is not None and Decimal(str(payload.mrp)) > 0) else s_price
 
-    batch = next((b for b in existing_batches if b.batch_number == batch_no), None)
+    batch = next((b for b in existing_batches if (b.batch_number or "").strip().upper() == batch_no.upper()), None)
 
     if batch:
         batch.current_stock = (batch.current_stock or Decimal("0")) + qty
@@ -856,7 +885,7 @@ def refill_stock(
             batch_number=batch_no,
             trade_name=effective_trade_name,
             company_name=effective_company,
-            manufacture_date=mfg_dt or product.manufacture_date,
+            manufacture_date=mfg_dt or (product.manufacture_date[:10] if product.manufacture_date else None),
             expiry_date=expiry_dt,
             purchase_price=p_price,
             selling_price=s_price,
@@ -947,7 +976,11 @@ def refill_stock(
         db.rollback()
         raise internal_server_error(logger, "Failed to save stock refill")
 
-    db.refresh(product)
+    product = db.query(Product).options(
+        selectinload(Product.variants),
+        selectinload(Product.batches),
+        selectinload(Product.price_list),
+    ).filter(Product.id == product.id, Product.shop_id == shop_id).first()
     resp_body["product"] = serialize_product(product)
     return resp_body
 

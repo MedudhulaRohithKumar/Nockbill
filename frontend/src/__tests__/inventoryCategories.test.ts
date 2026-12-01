@@ -44,6 +44,8 @@ export function runInventoryCategoryTests(): number {
   const fert = getCategoryConfig('Fertilizer');
   assertArrayEqual(fert.allowedUnits, ['Kg', 'Grams', 'Litre', 'ml', 'Bags'], 'Fertilizer units');
   assertEqual(fert.defaultGstRate, 5, 'Fertilizer GST 5%');
+  assertEqual(fert.hsnRequired, true, 'Fertilizer HSN mandatory');
+  assertEqual(fert.batchField.required, true, 'Fertilizer batch mandatory');
   assertEqual(fert.dateFields.expiryRequired, false, 'Fertilizer expiry optional');
 
   const pest = getCategoryConfig('Pesticide');
@@ -64,7 +66,7 @@ export function runInventoryCategoryTests(): number {
 
   const micro = getCategoryConfig('Micronutrients');
   assertArrayEqual(micro.allowedUnits, ['Grams', 'Kg', 'ml', 'Litre'], 'Micronutrients units');
-  assertEqual(micro.defaultGstRate, 12, 'Micronutrients GST 12%');
+  assertEqual(micro.defaultGstRate, 5, 'Micronutrients GST 5%');
   assertEqual(micro.batchRotation, 'FEFO', 'Micronutrients uses FEFO');
   assertEqual(micro.batchField.required, true, 'Micronutrients batch mandatory');
 

@@ -941,6 +941,8 @@ class SaleCreate(BaseModel):
     eway_bill_date: Optional[datetime] = None
     notes: Optional[str] = None
     idempotency_key: Optional[str] = None
+    bill_discount_percent: Optional[Decimal] = Field(default=Decimal("0"), ge=0, le=100)
+    bill_discount_amount: Optional[Decimal] = Field(default=Decimal("0"), ge=0)
     items: List[SaleItemCreate] = Field(..., min_length=1)
 
     @model_validator(mode='before')
@@ -967,6 +969,8 @@ class SaleCreate(BaseModel):
             self.customer_phone = validate_phone(self.customer_phone)
         else:
             self.customer_phone = None
+        if self.payment_method == PaymentMethod.CREDIT and not self.customer_phone:
+            raise ValueError("Customer 10-digit mobile number is mandatory for Khata (Credit) bills.")
         self.customer_address = sanitize_text(self.customer_address, 300) if self.customer_address else None
         self.customer_gstin = validate_gstin(self.customer_gstin) if self.customer_gstin else None
         self.vehicle_no = sanitize_code(self.vehicle_no, 30) if self.vehicle_no else None

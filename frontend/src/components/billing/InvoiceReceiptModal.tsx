@@ -171,6 +171,9 @@ export const InvoiceDocumentView: React.FC<InvoiceDocumentViewProps> = ({ sale, 
         <div className="text-center text-[9px] text-slate-500 space-y-1">
           <p className="whitespace-pre-line">{settings.terms_conditions}</p>
           <p className="font-bold text-slate-700 pt-1">{footerNote}</p>
+          <p className="text-[8px] font-bold tracking-wider uppercase text-slate-400 pt-1">
+            Powered by NockBill
+          </p>
         </div>
       </div>
     );
@@ -200,15 +203,15 @@ export const InvoiceDocumentView: React.FC<InvoiceDocumentViewProps> = ({ sale, 
                 </div>
               )}
               <div>
-                <span className="text-[10px] uppercase tracking-widest font-bold opacity-85 block">
-                  GST Tax Invoice
-                </span>
                 <h1 className="text-lg sm:text-2xl font-black tracking-tight uppercase">
                   {settings.shop_name}
                 </h1>
                 {settings.invoice_header_tagline && (
                   <p className="text-[11px] opacity-90 mt-0.5">{settings.invoice_header_tagline}</p>
                 )}
+                <span className="text-[10px] uppercase tracking-widest font-bold opacity-85 block mt-0.5">
+                  GST Tax Invoice
+                </span>
               </div>
             </div>
             <div className="sm:text-right bg-black/20 backdrop-blur-sm px-3.5 py-2.5 rounded-xl border border-white/15">
@@ -289,14 +292,11 @@ export const InvoiceDocumentView: React.FC<InvoiceDocumentViewProps> = ({ sale, 
       {/* Header Variant 3: CLASSIC_GST (Default) */}
       {template === 'CLASSIC_GST' && (
         <div className="border-b-2 pb-4 mb-4 text-center" style={{ borderColor: accentColor }}>
-          <p className="text-[10px] uppercase font-bold tracking-widest text-slate-500 mb-1">
-            TAX INVOICE / RETAIL CASH MEMO
-          </p>
           {showLogo && settings.logo_path && (
             <img
               src={settings.logo_path}
               alt={settings.shop_name}
-              className="h-14 w-auto max-w-[160px] object-contain mx-auto my-1.5"
+              className="h-14 w-auto max-w-[160px] object-contain mx-auto mb-1.5"
             />
           )}
           <h1
@@ -316,7 +316,11 @@ export const InvoiceDocumentView: React.FC<InvoiceDocumentViewProps> = ({ sale, 
               .join(', ')}
           </p>
           <p className="text-[11px] sm:text-xs text-slate-600">
-            Phone: <strong>{settings.phone}</strong> | Email: {settings.email || 'N/A'}
+            Phone: <strong>{settings.phone}</strong>
+            {settings.email ? ` | Email: ${settings.email}` : ''}
+          </p>
+          <p className="text-[10px] uppercase font-bold tracking-widest text-slate-500 mt-2">
+            TAX INVOICE / RETAIL CASH MEMO
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-4 mt-2 font-mono text-[10px] sm:text-[11px] bg-slate-50 py-1.5 px-3 rounded-lg border border-slate-200">
             <span>
@@ -432,7 +436,12 @@ export const InvoiceDocumentView: React.FC<InvoiceDocumentViewProps> = ({ sale, 
                   {safeNumber(item.gst_rate)}%
                 </td>
                 <td className="py-1.5 px-2 text-right font-bold">
-                  ₹{formatCurrency(item.total_amount ?? item.total)}
+                  <div>₹{formatCurrency(item.total_amount ?? item.total)}</div>
+                  {safeNumber(item.discount_amount) > 0 && (
+                    <div className="text-[9px] font-semibold text-emerald-700">
+                      -₹{formatCurrency(item.discount_amount)}
+                    </div>
+                  )}
                 </td>
               </tr>
             ))}
@@ -557,6 +566,9 @@ export const InvoiceDocumentView: React.FC<InvoiceDocumentViewProps> = ({ sale, 
           {footerNote}
         </div>
       )}
+      <div className="mt-2 pt-1.5 border-t border-slate-200/70 text-center text-[9px] font-bold tracking-wider uppercase text-slate-400">
+        Powered by NockBill
+      </div>
     </div>
   );
 };
@@ -589,7 +601,8 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({
     // Opens the backend-generated standalone invoice PDF (never prints the live web screen)
     void openPdfForPrintFromApi(
       `/invoices/${sale.id}/pdf`,
-      `Invoice_${sale.invoice_number || sale.id}.pdf`
+      `Invoice_${sale.invoice_number || sale.id}.pdf`,
+      { regenerate: true }
     ).catch(() => window.open(salesApi.getPdfUrl(sale.id), '_blank', 'noopener'));
   };
 
@@ -598,7 +611,7 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({
       await downloadPdfFromApi(
         `/invoices/${sale.id}/pdf`,
         `Invoice_${sale.invoice_number || sale.id}.pdf`,
-        { inline: false }
+        { inline: false, regenerate: true }
       );
     } catch {
       window.open(salesApi.getPdfUrl(sale.id), '_blank', 'noopener');

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Printer,
@@ -67,6 +67,8 @@ import {
   formatCompactINR,
   safeNumber,
   safeString,
+  sanitizePhoneInput,
+  isValidPhone,
   buildWhatsAppInvoiceUrl,
 } from '../utils/formatters';
 
@@ -122,8 +124,31 @@ export const DashboardPage: React.FC = () => {
   const [searchResults, setSearchResults] = useState<Product[]>([]);
   const [selectedTender, setSelectedTender] = useState<'UPI' | 'Cash' | 'Credit'>('UPI');
   const [selectedCustomerName, setSelectedCustomerName] = useState<string>('');
+  const [fastTillPhone, setFastTillPhone] = useState<string>('');
+  const [fastTillName, setFastTillName] = useState<string>('');
+  const [fastTillPhoneError, setFastTillPhoneError] = useState<string | null>(null);
+  const fastTillOmnibarRef = useRef<HTMLDivElement>(null);
   const [isDockVisible, setIsDockVisible] = useState(true);
   const [thermalFeedbackMsg, setThermalFeedbackMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (fastTillOmnibarRef.current && !fastTillOmnibarRef.current.contains(e.target as Node)) {
+        setSearchResults([]);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSearchResults([]);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, []);
 
   // ─── EXPIRY FILTER STATE ───────────────────────────────────────────────────
   const [expiryFilter, setExpiryFilter] = useState<'critical' | 'all'>('critical');
@@ -316,8 +341,26 @@ export const DashboardPage: React.FC = () => {
   }, [stagedItems]);
 
   const handleProceedToBilling = () => {
+    if (selectedTender === 'Credit') {
+      const cleanPhone = sanitizePhoneInput(fastTillPhone);
+      if (cleanPhone.length !== 10 || !isValidPhone(cleanPhone)) {
+        setFastTillPhoneError('A valid 10-digit farmer mobile number is mandatory for Khata (Credit) bills.');
+        document.getElementById('dashboard-fast-till-phone')?.focus();
+        return;
+      }
+    }
+    setFastTillPhoneError(null);
     if (stagedItems.length === 0) {
-      navigate('/billing');
+      navigate('/billing', {
+        state:
+          fastTillPhone || fastTillName || selectedCustomerName
+            ? {
+                selectedTender,
+                customerPhone: sanitizePhoneInput(fastTillPhone) || undefined,
+                customerName: (fastTillName || selectedCustomerName || '').trim() || undefined,
+              }
+            : undefined,
+      });
       return;
     }
     const stagedCartItems = stagedItems.map((item) => ({
@@ -340,6 +383,8 @@ export const DashboardPage: React.FC = () => {
       state: {
         stagedCartItems,
         selectedTender,
+        customerPhone: sanitizePhoneInput(fastTillPhone) || undefined,
+        customerName: (fastTillName || selectedCustomerName || '').trim() || undefined,
       },
     });
   };
@@ -816,7 +861,7 @@ export const DashboardPage: React.FC = () => {
             </div>
 
             {/* Omnibar Search / Barcode Input */}
-            <div className="relative mt-4">
+            <div ref={fastTillOmnibarRef} className="relative mt-4">
               <div className="flex items-center gap-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800 px-3.5 py-2.5 focus-within:border-emerald-600 focus-within:bg-white dark:focus-within:bg-slate-800 focus-within:ring-2 focus-within:ring-emerald-500/20 transition-all">
                 <ScanLine className="h-5 w-5 text-slate-400 dark:text-slate-500 shrink-0" />
                 <input
@@ -970,13 +1015,67 @@ export const DashboardPage: React.FC = () => {
               )}
             </div>
 
+            {/* Khata Mandatory Mobile Prompt when Credit is selected */}
+            {selectedTender === 'Credit' && (
+              <div className="mt-4 p-3 rounded-2xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-300/70 dark:border-amber-800/60 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-amber-900 dark:text-amber-300">
+                  <span>Farmer Mobile Required for Khata (Credit) Tracking *</span>
+                  <span className="font-mono text-[10px]">Mandatory</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="dashboard-fast-till-phone" className="sr-only">
+                      Farmer 10-Digit Mobile Number
+                    </label>
+                    <input
+                      id="dashboard-fast-till-phone"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={10}
+                      required
+                      aria-invalid={Boolean(fastTillPhoneError)}
+                      value={fastTillPhone}
+                      onChange={(e) => {
+                        setFastTillPhone(sanitizePhoneInput(e.target.value));
+                        if (fastTillPhoneError) setFastTillPhoneError(null);
+                      }}
+                      placeholder="10-Digit Farmer Mobile *"
+                      className="w-full h-9 px-3 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="dashboard-fast-till-name" className="sr-only">
+                      Farmer Full Name
+                    </label>
+                    <input
+                      id="dashboard-fast-till-name"
+                      type="text"
+                      maxLength={120}
+                      value={fastTillName}
+                      onChange={(e) => setFastTillName(e.target.value)}
+                      placeholder="Farmer Name (if new)"
+                      className="w-full h-9 px-3 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+                </div>
+                {fastTillPhoneError && (
+                  <p role="alert" className="text-[11px] font-semibold text-red-700 dark:text-red-400">
+                    {fastTillPhoneError}
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Bottom Tender & Action Bar */}
             <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 dark:border-slate-800 pt-4">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-slate-500 dark:text-slate-400">Payment Tender:</span>
                 <button
                   type="button"
-                  onClick={() => setSelectedTender('UPI')}
+                  onClick={() => {
+                    setSelectedTender('UPI');
+                    setFastTillPhoneError(null);
+                  }}
                   className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
                     selectedTender === 'UPI'
                       ? 'bg-emerald-700 text-white shadow'
@@ -987,7 +1086,10 @@ export const DashboardPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedTender('Cash')}
+                  onClick={() => {
+                    setSelectedTender('Cash');
+                    setFastTillPhoneError(null);
+                  }}
                   className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
                     selectedTender === 'Cash'
                       ? 'bg-emerald-700 text-white shadow'

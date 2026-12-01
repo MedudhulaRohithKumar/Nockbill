@@ -298,11 +298,17 @@ export const productsApi = {
     invoice_number?: string;
     notes?: string;
   }) => {
+    const cleanBatch = data.batch_number?.trim() || undefined;
+    const cleanExpiry = data.expiry_date?.trim() || undefined;
+    const cleanMfg = data.manufacture_date?.trim() || undefined;
     const res = await api.post<{ success: boolean; message: string; product: Product; purchase_id: number }>('/products/refill', {
       ...data,
+      batch_number: cleanBatch,
+      manufacture_date: cleanMfg,
+      expiry_date: cleanExpiry,
       additional_quantity: data.quantity,
-      new_batch_number: data.batch_number,
-      new_expiry_date: data.expiry_date,
+      new_batch_number: cleanBatch,
+      new_expiry_date: cleanExpiry,
     });
     return res.data;
   },

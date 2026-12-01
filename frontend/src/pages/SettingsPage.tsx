@@ -1,40 +1,28 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Store,
-  Building,
   FileText,
   Landmark,
-  ShieldCheck,
-  Check,
+  Users,
   Save,
   AlertCircle,
-  Users,
-  UserPlus,
-  Edit3,
-  Trash2,
-  KeyRound,
-  Copy,
+  Check,
   Upload,
+  Trash2,
   Download,
-  Eye,
-  X,
+  RefreshCw,
   Printer,
   QrCode,
-  CreditCard,
-  Lock,
-  BadgeCheck,
-  RefreshCw,
-  Phone,
-  Clock,
-  Sparkles,
-  ArrowRight,
+  UserPlus,
+  Edit3,
+  X,
   ChevronRight,
-  Fingerprint,
-  Zap
+  ChevronDown,
+  Palette,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { useAuth } from '../context/AuthContext';
-import { ShopSettings, IamUser } from '../types';
+import { ShopSettings, IamUser, InvoiceTemplateId, Sale } from '../types';
 import {
   sanitizeTextInput,
   sanitizeCodeInput,
@@ -44,40 +32,154 @@ import {
   isValidPincode,
   isValidGstin,
   isValidIfsc,
-  formatCurrency
 } from '../utils/formatters';
 import { authApi, settingsApi, getErrorMessage } from '../api';
 import { openPdfForPrintFromApi } from '../utils/pdfExport';
+import { CustomSelect } from '../components/common/CustomSelect';
+import { InvoiceDocumentView } from '../components/billing/InvoiceReceiptModal';
+
+type SettingsTabId = 'store' | 'templates' | 'bank' | 'staff';
+
+const TEMPLATE_CARDS: Array<{
+  id: InvoiceTemplateId;
+  title: string;
+  subtitle: string;
+  badge: string;
+}> = [
+  {
+    id: 'CLASSIC_GST',
+    title: 'Classic GST',
+    subtitle: 'Traditional shop-first GST tax invoice & cash memo',
+    badge: 'A4 Standard',
+  },
+  {
+    id: 'MODERN_CORPORATE',
+    title: 'Modern Corporate',
+    subtitle: 'Accent color header banner with crisp item grid',
+    badge: 'A4 Branded',
+  },
+  {
+    id: 'COMPACT_RETAIL',
+    title: 'Compact Retail',
+    subtitle: 'Split compact header for high-volume counter billing',
+    badge: 'A4 Compact',
+  },
+  {
+    id: 'THERMAL_80MM',
+    title: 'Thermal 80mm POS',
+    subtitle: 'Narrow ESC/POS receipt slip for thermal printers',
+    badge: '80mm Slip',
+  },
+];
+
+const ACCENT_PRESETS: Array<{ hex: string; label: string }> = [
+  { hex: '#15803d', label: 'Agri Emerald' },
+  { hex: '#1d4ed8', label: 'Royal Blue' },
+  { hex: '#0f766e', label: 'Deep Teal' },
+  { hex: '#b45309', label: 'Harvest Amber' },
+  { hex: '#be123c', label: 'Crimson Red' },
+  { hex: '#334155', label: 'Slate Charcoal' },
+];
+
+const ROLE_OPTIONS = [
+  { value: 'STAFF', label: 'Staff / Cashier' },
+  { value: 'OWNER', label: 'Shop Owner' },
+];
+
+const SAMPLE_PREVIEW_SALE: Sale = {
+  id: 108,
+  invoice_number: 'KSK-202612-00108',
+  invoice_date: '2026-12-01T10:30:00Z',
+  sale_date: '2026-12-01T10:30:00Z',
+  customer_name: 'Ramesh Patil',
+  customer_phone: '9876543210',
+  customer_address: 'Adilabad Mandal',
+  payment_mode: 'UPI',
+  payment_method: 'UPI',
+  status: 'Completed',
+  is_interstate: false,
+  subtotal: 1619.05,
+  gst_amount: 80.95,
+  total_discount: 50,
+  bill_discount_percent: 0,
+  bill_discount_amount: 0,
+  total_taxable: 1619.05,
+  total_cgst: 40.48,
+  total_sgst: 40.47,
+  total_igst: 0,
+  round_off: 0,
+  grand_total: 1700,
+  items: [
+    {
+      product_id: 1,
+      product_name: 'IFFCO Nano Urea 500ml',
+      company_name: 'IFFCO',
+      batch_number: 'NU-2604A',
+      expiry_date: '2028-04-30',
+      hsn_code: '31021000',
+      unit: 'Bottle',
+      quantity: 2,
+      unit_price: 550,
+      price: 550,
+      mrp: 550,
+      discount_percent: 0,
+      discount_amount: 50,
+      taxable_amount: 1000,
+      gst_rate: 5,
+      gst_amount: 50,
+      cgst_amount: 25,
+      sgst_amount: 25,
+      igst_amount: 0,
+      total_amount: 1050,
+      total: 1050,
+    },
+    {
+      product_id: 2,
+      product_name: 'Zinc Chelated Micronutrient 1Kg',
+      company_name: 'Coromandel',
+      batch_number: 'ZN-9912B',
+      expiry_date: '2027-11-15',
+      hsn_code: '38249900',
+      unit: 'Kg',
+      quantity: 1,
+      unit_price: 650,
+      price: 650,
+      mrp: 680,
+      discount_percent: 0,
+      discount_amount: 0,
+      taxable_amount: 619.05,
+      gst_rate: 5,
+      gst_amount: 30.95,
+      cgst_amount: 15.48,
+      sgst_amount: 15.47,
+      igst_amount: 0,
+      total_amount: 650,
+      total: 650,
+    },
+  ],
+};
 
 export const SettingsPage: React.FC = () => {
   const { settings, updateSettings } = useShop();
   const { user: currentUser } = useAuth();
+  const isOwner = currentUser?.role === 'owner';
 
-  // Active Tab
-  const [activeTab, setActiveTab] = useState<'panel-store' | 'panel-bank' | 'panel-escpos' | 'panel-rbac' | 'panel-sync'>('panel-store');
-
-  // Form State
+  const [activeTab, setActiveTab] = useState<SettingsTabId>('store');
   const [formData, setFormData] = useState<Partial<ShopSettings>>({});
   const [iamUsers, setIamUsers] = useState<IamUser[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loadingUsers, setLoadingUsers] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  const [notificationMsg, setNotificationMsg] = useState<{ text: string; type: 'success' | 'info' | 'error' } | null>(null);
+  const [notificationMsg, setNotificationMsg] = useState<{
+    text: string;
+    type: 'success' | 'info' | 'error';
+  } | null>(null);
 
-  // Hardware Simulation States
-  const [paperSize, setPaperSize] = useState<'80mm' | '58mm'>('80mm');
-  const [printerPort, setPrinterPort] = useState<string>('USB001 (TVS RP-3200 Star)');
-  const [baudRate, setBaudRate] = useState<string>('19200 bps (High Speed)');
-  const [charEncoding, setCharEncoding] = useState<string>('UTF-8 (Kannada + English)');
-  const [autoCutter, setAutoCutter] = useState<boolean>(true);
-  const [cashDrawerKick, setCashDrawerKick] = useState<boolean>(true);
-  const [printKhataLedger, setPrintKhataLedger] = useState<boolean>(true);
-  const [printDbtToken, setPrintDbtToken] = useState<boolean>(true);
-  const [footerStatutoryText, setFooterStatutoryText] = useState<string>(
-    'Goods once sold will not be returned without bill. Store fertilizers in dry place. Keep crop protection chemicals safely away from children. Jai Jawan, Jai Kisan!'
-  );
+  // Live UPI QR Preview
+  const [liveQrSvg, setLiveQrSvg] = useState<string | null>(null);
+  const [qrLoading, setQrLoading] = useState<boolean>(false);
 
-  // User Management Modal
+  // Staff User Add/Edit Modal & Revoke Confirmation Modal
   const [showUserModal, setShowUserModal] = useState<boolean>(false);
   const [editingUserId, setEditingUserId] = useState<number | null>(null);
   const [userName, setUserName] = useState<string>('');
@@ -87,32 +189,27 @@ export const SettingsPage: React.FC = () => {
   const [userEmail, setUserEmail] = useState<string>('');
   const [userPassword, setUserPassword] = useState<string>('');
   const [isSavingUser, setIsSavingUser] = useState<boolean>(false);
+  const [pendingDeleteUser, setPendingDeleteUser] = useState<IamUser | null>(null);
 
-  // Biometric Test State
-  const [biometricStatus, setBiometricStatus] = useState<string | null>(null);
+  const showNotification = useCallback(
+    (text: string, type: 'success' | 'info' | 'error' = 'success') => {
+      setNotificationMsg({ text, type });
+      window.setTimeout(() => setNotificationMsg(null), 4000);
+    },
+    []
+  );
 
-  const showNotification = (text: string, type: 'success' | 'info' | 'error' = 'success') => {
-    setNotificationMsg({ text, type });
-    setTimeout(() => setNotificationMsg(null), 4000);
-  };
-
-  // Sync settings into formData
   useEffect(() => {
     if (settings) {
       setFormData({ ...settings });
-      if (settings.invoice_footer_note) {
-        setFooterStatutoryText(settings.invoice_footer_note);
-      }
     }
   }, [settings]);
 
-  // Load IAM Users
   const fetchIamUsers = useCallback(async () => {
     try {
       const users = await authApi.listUsers();
       setIamUsers(users);
     } catch {
-      // Fallback: If listUsers returns error or user is not owner, show current user
       if (currentUser) {
         setIamUsers([
           {
@@ -128,7 +225,7 @@ export const SettingsPage: React.FC = () => {
         ]);
       }
     } finally {
-      setLoading(false);
+      setLoadingUsers(false);
     }
   }, [currentUser]);
 
@@ -136,139 +233,147 @@ export const SettingsPage: React.FC = () => {
     void fetchIamUsers();
   }, [fetchIamUsers]);
 
-  // Keyboard Shortcuts: Ctrl+S (Save), F9 (Print Test Slip)
+  // Refresh dynamic UPI QR preview whenever UPI VPA changes on Bank tab
+  useEffect(() => {
+    const upi = (formData.upi_id || '').trim();
+    if (!upi || !upi.includes('@')) {
+      setLiveQrSvg(null);
+      return;
+    }
+    let active = true;
+    setQrLoading(true);
+    const timer = window.setTimeout(() => {
+      void settingsApi
+        .getUpiQr({ upi_id: upi, amount: 500, invoice_number: 'PREVIEW' })
+        .then((res) => {
+          if (active) setLiveQrSvg(res.qr_svg_data_uri);
+        })
+        .catch(() => {
+          if (active) setLiveQrSvg(null);
+        })
+        .finally(() => {
+          if (active) setQrLoading(false);
+        });
+    }, 300);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [formData.upi_id]);
+
+  const handleInputChange = <K extends keyof ShopSettings>(field: K, value: ShopSettings[K]) => {
+    setFormData((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const handleSaveAllChanges = useCallback(async () => {
+    if (formData.phone && !isValidPhone(formData.phone)) {
+      setError('Please enter a valid 10-digit store phone number.');
+      return;
+    }
+    if (formData.pincode && !isValidPincode(formData.pincode)) {
+      setError('Please enter a valid 6-digit pincode.');
+      return;
+    }
+    if (formData.gstin && !isValidGstin(formData.gstin)) {
+      setError('Please enter a valid 15-character GSTIN or leave it blank.');
+      return;
+    }
+    if (formData.bank_ifsc && !isValidIfsc(formData.bank_ifsc)) {
+      setError('Please enter a valid 11-character IFSC code.');
+      return;
+    }
+
+    setIsSaving(true);
+    setError(null);
+    try {
+      await updateSettings(formData);
+      showNotification('Store settings & invoice template saved successfully!');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Failed to save settings. Please verify entered details.'));
+    } finally {
+      setIsSaving(false);
+    }
+  }, [formData, showNotification, updateSettings]);
+
+  // Keyboard shortcut Ctrl/Cmd+S
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault();
         void handleSaveAllChanges();
-      } else if (e.key === 'F9') {
-        e.preventDefault();
-        handlePrintTestSlip();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  });
+  }, [handleSaveAllChanges]);
 
-  const handleInputChange = (field: keyof ShopSettings, value: any) => {
-    setFormData((prev) => ({ ...prev, [field]: value }));
-  };
-
-  // Save All Settings
-  const handleSaveAllChanges = async () => {
-    setIsSaving(true);
-    setError(null);
-    try {
-      const payload: Partial<ShopSettings> = {
-        ...formData,
-        invoice_footer_note: footerStatutoryText,
-      };
-
-      await updateSettings(payload);
-      showNotification('Store settings & hardware configuration saved successfully!');
-    } catch (err: unknown) {
-      setError(getErrorMessage(err, 'Failed to save settings. Please verify license and bank data.'));
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  // Restore Defaults
   const handleRestoreDefaults = () => {
     if (settings) {
       setFormData({ ...settings });
-      if (settings.invoice_footer_note) {
-        setFooterStatutoryText(settings.invoice_footer_note);
-      }
     }
-    showNotification('Form restored to current active store configuration.', 'info');
+    setError(null);
+    showNotification('Reverted unsaved changes back to current saved settings.', 'info');
   };
 
-  // Export Backup JSON
   const handleExportBackup = () => {
     const backupData = {
       store_settings: formData,
-      hardware_config: {
-        paper_size: paperSize,
-        printer_port: printerPort,
-        baud_rate: baudRate,
-        char_encoding: charEncoding,
-        auto_cutter: autoCutter,
-        cash_drawer_kick: cashDrawerKick,
-        print_khata_ledger: printKhataLedger,
-        print_dbt_token: printDbtToken,
-        footer_note: footerStatutoryText,
-      },
       export_timestamp: new Date().toISOString(),
-      erp_version: 'v4.2.8 Enterprise',
     };
-
-    const jsonStr = JSON.stringify(backupData, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `nockbill_store_config_backup_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `nockbill_settings_backup_${new Date().toISOString().split('T')[0]}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    showNotification('Store configuration backup exported as JSON.');
+    showNotification('Store settings backup exported as JSON.');
   };
 
-  // Logo Upload
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
     if (!file.type.startsWith('image/')) {
       showNotification('Please select a valid image file (PNG/JPG).', 'error');
       return;
     }
-
     try {
       const updated = await settingsApi.uploadLogo(file);
-      setFormData(prev => ({ ...prev, logo_path: updated.logo_path }));
-      showNotification('Store monogram seal uploaded successfully!');
+      setFormData((prev) => ({ ...prev, logo_path: updated.logo_path }));
+      await updateSettings({ logo_path: updated.logo_path });
+      showNotification('Store logo uploaded successfully!');
     } catch (err: unknown) {
       showNotification(getErrorMessage(err, 'Failed to upload store logo.'), 'error');
     }
   };
 
-  // Print Test Slip (standalone 80mm backend PDF — never prints the settings screen)
+  const handleDeleteLogo = async () => {
+    try {
+      const updated = await settingsApi.deleteLogo();
+      setFormData((prev) => ({ ...prev, logo_path: updated.logo_path ?? null }));
+      await updateSettings({ logo_path: null });
+      showNotification('Store logo removed.', 'info');
+    } catch (err: unknown) {
+      showNotification(getErrorMessage(err, 'Failed to remove store logo.'), 'error');
+    }
+  };
+
   const handlePrintTestSlip = () => {
-    void openPdfForPrintFromApi('/settings/test-slip.pdf', 'ESC_POS_80mm_Test_Slip.pdf', {
-      port: printerPort,
-    })
-      .then(() => showNotification(`80mm test slip PDF generated for ${printerPort} (F9).`))
+    void openPdfForPrintFromApi('/settings/test-slip.pdf', 'ESC_POS_80mm_Test_Slip.pdf')
+      .then(() => showNotification('80mm test slip PDF generated.'))
       .catch(() => showNotification('Could not generate the 80mm test slip PDF.', 'error'));
   };
 
-  // Print Merchant UPI QR Standee (standalone A5 backend PDF)
   const handlePrintUpiStandee = () => {
     void openPdfForPrintFromApi('/settings/upi-standee.pdf', 'Merchant_UPI_Standee.pdf')
       .then(() => showNotification('Merchant UPI QR standee PDF generated.'))
       .catch(() =>
-        showNotification('Could not generate the UPI standee. Add your UPI ID in settings and save first.', 'error')
+        showNotification('Save a valid Merchant UPI VPA first to generate the standee.', 'error')
       );
   };
 
-  // Calibrate Cutter
-  const handleCalibrateCutter = () => {
-    showNotification('GS V 66 0 full cut code pulse sent to TVS RP-3200 Star cutter.', 'info');
-  };
-
-  // Test Biometric Device
-  const handleTestBiometric = () => {
-    setBiometricStatus('Connecting to Morpho RD Service...');
-    setTimeout(() => {
-      setBiometricStatus('Morpho MSO-1300 E3 Ready (Sensor Clean, Aadhaar DBT Capture Validated).');
-      setTimeout(() => setBiometricStatus(null), 4000);
-    }, 1200);
-  };
-
-  // User Management
   const handleOpenAddUser = () => {
     setEditingUserId(null);
     setUserName('');
@@ -303,10 +408,10 @@ export const SettingsPage: React.FC = () => {
           role: userRole,
           password: userPassword || undefined,
         });
-        showNotification(`Operator "${userName}" privileges updated successfully.`);
+        showNotification(`Operator "${userName}" updated successfully.`);
       } else {
         if (!userPassword) {
-          showNotification('Password is required for new staff PIN.', 'error');
+          showNotification('Password is required for a new operator.', 'error');
           setIsSavingUser(false);
           return;
         }
@@ -318,1246 +423,946 @@ export const SettingsPage: React.FC = () => {
           phone: userPhone || undefined,
           email: userEmail || undefined,
         });
-        showNotification(`New operator "${userName}" added to terminal roster.`);
+        showNotification(`Added operator "${userName}".`);
       }
       setShowUserModal(false);
       void fetchIamUsers();
     } catch (err: unknown) {
-      showNotification(getErrorMessage(err, 'Failed to save staff credentials.'), 'error');
+      showNotification(getErrorMessage(err, 'Failed to save operator account.'), 'error');
     } finally {
       setIsSavingUser(false);
     }
   };
 
-  const handleDeleteUser = async (u: IamUser) => {
-    if (u.role === 'OWNER') {
-      showNotification('Cannot delete root store owner profile.', 'error');
+  const handleConfirmDeleteUser = async () => {
+    if (!pendingDeleteUser) return;
+    if (pendingDeleteUser.role === 'OWNER') {
+      showNotification('Cannot remove root store owner.', 'error');
+      setPendingDeleteUser(null);
       return;
     }
-    if (!window.confirm(`Are you sure you want to revoke POS access for ${u.name}?`)) return;
-
     try {
-      await authApi.deleteUser(u.id);
-      showNotification(`Revoked terminal access for ${u.name}.`);
+      await authApi.deleteUser(pendingDeleteUser.id);
+      showNotification(`Removed operator ${pendingDeleteUser.name}.`);
+      setPendingDeleteUser(null);
       void fetchIamUsers();
     } catch (err: unknown) {
-      showNotification(getErrorMessage(err, 'Failed to remove user.'), 'error');
+      showNotification(getErrorMessage(err, 'Failed to remove operator.'), 'error');
     }
   };
 
+  const previewSettings: ShopSettings = useMemo(
+    () => ({
+      ...(settings || ({} as ShopSettings)),
+      ...formData,
+      shop_name: formData.shop_name || settings?.shop_name || 'NockBill Agro Center',
+      proprietor_name: formData.proprietor_name || settings?.proprietor_name || 'Store Owner',
+      gstin: formData.gstin || settings?.gstin || '',
+      address_line1: formData.address_line1 || settings?.address_line1 || 'Main Market Road',
+      city: formData.city || settings?.city || 'Adilabad',
+      state: formData.state || settings?.state || 'Telangana',
+      pincode: formData.pincode || settings?.pincode || '504001',
+      phone: formData.phone || settings?.phone || '9876543210',
+      invoice_prefix: formData.invoice_prefix || settings?.invoice_prefix || 'KSK',
+      invoice_template: formData.invoice_template || 'CLASSIC_GST',
+      invoice_accent_color: formData.invoice_accent_color || '#15803d',
+    }),
+    [formData, settings]
+  );
+
+  const selectedTemplate = formData.invoice_template || 'CLASSIC_GST';
+  const selectedAccent = formData.invoice_accent_color || '#15803d';
+
+  const tabs: Array<{ id: SettingsTabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'store', label: 'Store Profile & Licenses', icon: Store },
+    { id: 'templates', label: 'Invoice Templates', icon: FileText },
+    { id: 'bank', label: 'Bank & UPI QR', icon: Landmark },
+    { id: 'staff', label: 'Staff & Access', icon: Users },
+  ];
+
   return (
-    <div className="p-3 sm:p-6 max-w-7xl mx-auto space-y-6 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white min-h-screen transition-colors">
-      
-      {/* Top Sticky Context & Subheader Bar */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 transition-colors">
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+    <div className="p-3 sm:p-6 max-w-7xl mx-auto space-y-5 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white min-h-screen transition-colors">
+      {/* Header Bar */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800">
+        <div>
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
             <span>Dashboard</span>
             <ChevronRight className="w-3.5 h-3.5" />
-            <span>System &amp; Hardware</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-            <span className="text-emerald-800 dark:text-emerald-300 font-bold bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full">
-              Store Settings &amp; POS Configuration
-            </span>
+            <span className="text-emerald-700 dark:text-emerald-400 font-bold">Settings</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight mt-0.5">
-            Store Settings &amp; Hardware Configuration
+            Store Settings &amp; Invoice Studio
           </h1>
-          <p className="text-xs text-slate-600 dark:text-slate-300 max-w-3xl leading-relaxed">
-            Dealership trade licenses, statutory fertilizer compliance, merchant banking UPI VPA, thermal ESC/POS printer engine, and counter terminal role policies.
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+            Configure your store identity, trade licenses, custom invoice templates, UPI collections, and operator accounts.
           </p>
         </div>
 
-        {/* Action Suite */}
-        <div className="flex flex-wrap items-center gap-2 self-start xl:self-center">
-          <button
-            type="button"
-            onClick={handleRestoreDefaults}
-            className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl text-slate-800 dark:text-slate-200 text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-2xs"
-          >
-            <RefreshCw className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
-            <span>Restore Defaults</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportBackup}
-            className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl text-slate-800 dark:text-slate-200 text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-2xs"
-          >
-            <Download className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
-            <span>Export Backup (JSON)</span>
-          </button>
-
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             disabled={isSaving}
-            onClick={handleSaveAllChanges}
-            className="px-5 py-2 bg-emerald-800 hover:bg-emerald-900 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-xs transition-all"
+            onClick={() => void handleSaveAllChanges()}
+            className="px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-sm transition-colors"
           >
-            <Save className="w-4 h-4 text-emerald-300" />
-            <span>{isSaving ? 'Saving Changes...' : 'Save All Changes'}</span>
+            <Save className="w-4 h-4" />
+            <span>{isSaving ? 'Saving...' : 'Save Changes'}</span>
           </button>
         </div>
       </div>
 
-      {/* Quick-Jump Navigation Tabs */}
-      <div className="mobile-tab-strip items-center gap-1.5 pb-1 bg-white/70 dark:bg-slate-900/80 backdrop-blur-xs p-1.5 rounded-2xl shadow-xs border border-slate-200 dark:border-slate-800 transition-colors">
-        {[
-          { id: 'panel-store', label: 'Trade Licenses & Store Profile', icon: Store, badge: '3 ACTIVE', badgeColor: 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300' },
-          { id: 'panel-bank', label: 'Bank & Merchant UPI QR', icon: Landmark, badge: 'NPCI T+0', badgeColor: 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300' },
-          { id: 'panel-escpos', label: 'Thermal ESC/POS Hardware', icon: Printer, badge: '80MM READY', badgeColor: 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-300' },
-          { id: 'panel-rbac', label: 'Cashier & RBAC Access', icon: Users, badge: `${iamUsers.length} OPERATORS`, badgeColor: 'bg-purple-100 dark:bg-purple-950/80 text-purple-800 dark:text-purple-300' },
-          { id: 'panel-sync', label: 'Audit & Cloud Sync', icon: ShieldCheck, badge: 'HEALTHY', badgeColor: 'bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300' },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setActiveTab(tab.id as any);
-                const el = document.getElementById(tab.id);
-                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 ${
-                isActive
-                  ? 'bg-emerald-800 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ml-1 ${isActive ? 'bg-emerald-950 text-emerald-200' : tab.badgeColor}`}>
-                {tab.badge}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Notifications */}
+      {/* Feedback Banners */}
       {error && (
-        <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs flex items-center justify-between">
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-semibold"
+        >
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
-          <button type="button" onClick={() => setError(null)} className="text-rose-500 hover:text-rose-700">
+          <button type="button" onClick={() => setError(null)} aria-label="Dismiss error">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {notificationMsg && (
-        <div className={`p-3 rounded-xl text-xs flex items-center justify-between border ${
-          notificationMsg.type === 'success' 
-            ? 'bg-emerald-50 border-emerald-200 text-emerald-800' 
-            : notificationMsg.type === 'error'
-            ? 'bg-rose-50 border-rose-200 text-rose-800'
-            : 'bg-sky-50 border-sky-200 text-sky-800'
-        }`}>
+        <div
+          className={`flex items-center justify-between gap-3 p-3.5 rounded-xl text-xs font-semibold border ${
+            notificationMsg.type === 'error'
+              ? 'bg-red-50 dark:bg-red-950/60 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
+              : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+          }`}
+        >
           <div className="flex items-center gap-2">
-            {notificationMsg.type === 'success' ? (
-              <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-            ) : (
-              <Sparkles className="w-4 h-4 text-sky-600 shrink-0" />
-            )}
-            <span className="font-semibold">{notificationMsg.text}</span>
+            <Check className="w-4 h-4 shrink-0" />
+            <span>{notificationMsg.text}</span>
           </div>
-          <button type="button" onClick={() => setNotificationMsg(null)} className="opacity-70 hover:opacity-100">
+          <button type="button" onClick={() => setNotificationMsg(null)} aria-label="Dismiss message">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* SECTION 1: STORE PROFILE & STATUTORY LICENSES */}
-      <section id="panel-store" className="grid grid-cols-1 lg:grid-cols-12 gap-6 scroll-mt-24">
-        
-        {/* Dealership & APMC Profile (7 Cols) */}
-        <div className="lg:col-span-7 bg-white dark:bg-slate-900 p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col gap-4 transition-colors">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 flex items-center justify-center">
-                <Store className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">Dealership &amp; APMC Profile</h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Legal entity info printed on e-invoices, Form O receipts, and tax ledgers</p>
-              </div>
-            </div>
-            <span className="text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 rounded-full uppercase">
-              Verified GSTIN
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="settings-store-name" className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
-                <span>Dealership / Kendra Name</span>
-                <span className="text-[10px] text-slate-500 dark:text-slate-400">Header print</span>
-              </label>
-              <div className="relative">
-                <input
-                  id="settings-store-name"
-                  type="text"
-                  value={formData.shop_name || ''}
-                  onChange={(e) => handleInputChange('shop_name', sanitizeTextInput(e.target.value))}
-                  placeholder="Green Valley Agro Kendra"
-                  className="w-full text-xs font-bold px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-                <BadgeCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 absolute right-3 top-3" />
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="settings-proprietor-name" className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
-                <span>Proprietor / Signatory</span>
-                <span className="text-[10px] text-slate-500 dark:text-slate-400">Principal</span>
-              </label>
-              <input
-                id="settings-proprietor-name"
-                type="text"
-                value={formData.proprietor_name || ''}
-                onChange={(e) => handleInputChange('proprietor_name', sanitizeTextInput(e.target.value))}
-                placeholder="Proprietor / Signatory Name"
-                className="w-full text-xs font-semibold px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="settings-gstin" className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
-                <span>GSTIN Identification No.</span>
-                <span className="text-[10px] font-bold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 px-1.5 py-0.5 rounded">GST Regular</span>
-              </label>
-              <input
-                id="settings-gstin"
-                type="text"
-                value={formData.gstin || ''}
-                onChange={(e) => handleInputChange('gstin', sanitizeCodeInput(e.target.value).toUpperCase())}
-                placeholder="29AAAAA0000A1Z5"
-                className="w-full text-xs font-mono font-bold uppercase px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="settings-mobile" className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
-                <span>Contact Mobile &amp; WhatsApp</span>
-                <span className="text-[10px] text-slate-500 dark:text-slate-400">E-Bill Sender</span>
-              </label>
-              <input
-                id="settings-mobile"
-                type="text"
-                value={formData.phone || ''}
-                onChange={(e) => handleInputChange('phone', sanitizePhoneInput(e.target.value))}
-                placeholder="+91 98765 43210"
-                className="w-full text-xs font-mono font-bold px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label htmlFor="settings-address" className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
-                <span>Physical Mandi / Yard Address</span>
-                <span className="text-[10px] text-slate-500 dark:text-slate-400">APMC Mandya Cluster</span>
-              </label>
-              <textarea
-                id="settings-address"
-                rows={2}
-                value={formData.address_line1 || ''}
-                onChange={(e) => handleInputChange('address_line1', e.target.value)}
-                placeholder="Plot 42, APMC Market Yard, Bengaluru-Mysuru Highway, Mandya - 571401"
-                className="w-full text-xs font-medium p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-          </div>
-
-          {/* Store Logo & Seal Zone */}
-          <div className="flex flex-col sm:flex-row items-center gap-4 p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-800">
-            <div className="w-14 h-14 rounded-2xl bg-white dark:bg-slate-800 shadow-xs flex items-center justify-center p-2 shrink-0 border border-slate-200 dark:border-slate-700 overflow-hidden">
-              {formData.logo_path ? (
-                <img src={formData.logo_path} alt="Store Logo" className="w-full h-full object-contain" />
-              ) : (
-                <div className="w-10 h-10 rounded-xl bg-emerald-800 text-white flex items-center justify-center font-bold text-sm">
-                  {formData.shop_name ? formData.shop_name.slice(0, 2).toUpperCase() : 'AG'}
-                </div>
-              )}
-            </div>
-            <div className="flex-1 flex flex-col gap-0.5 text-center sm:text-left">
-              <div className="flex items-center justify-center sm:justify-start gap-1.5">
-                <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Store Monogram &amp; Thermal Seal</span>
-                <span className="text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 px-1.5 py-0.2 rounded-full">
-                  128x128px MONOCHROME
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                High-contrast 1-bit rasterized glyph printed at the apex of 80mm thermal receipts.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <label htmlFor="store-logo-file-input" className="cursor-pointer px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold shadow-2xs border border-slate-200 dark:border-slate-700 transition-colors">
-                <span>Upload Logo</span>
-                <input
-                  id="store-logo-file-input"
-                  type="file"
-                  accept="image/png,image/jpeg"
-                  className="hidden"
-                  onChange={handleLogoUpload}
-                />
-              </label>
-            </div>
-          </div>
-        </div>
-
-        {/* Statutory Agricultural Compliance Cards (5 Cols) */}
-        <div className="lg:col-span-5 flex flex-col gap-4">
-          <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col gap-3.5 transition-colors">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 flex items-center justify-center">
-                  <ShieldCheck className="w-4 h-4" />
-                </div>
-                <h2 className="text-sm font-bold text-slate-900 dark:text-white">Statutory Ag-Licenses</h2>
-              </div>
-              <span className="text-[10px] font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full">
-                Audit Active
-              </span>
-            </div>
-
-            {/* License 1: Fertilizer FCO */}
-            <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-col gap-1">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Fertilizer Control Order (FCO)</span>
-                <span className="text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 rounded-full">
-                  FCO SYNCED
-                </span>
-              </div>
-              <input
-                type="text"
-                value={formData.fertilizer_license_no || ''}
-                onChange={(e) => handleInputChange('fertilizer_license_no', e.target.value)}
-                placeholder="FERT/KA-2023/8892"
-                className="w-full text-xs font-mono font-bold text-emerald-900 dark:text-emerald-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 mt-0.5 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 pt-1">
-                <span>Valid till: <strong className="text-slate-800 dark:text-slate-200">31-Mar-2027</strong></span>
-                <span className="text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                  <Check className="w-3 h-3" /> Form O Authorized
-                </span>
-              </div>
-            </div>
-
-            {/* License 2: CIB & RC Insecticides */}
-            <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-col gap-1">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Pesticide &amp; Insecticide (CIB)</span>
-                <span className="text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 rounded-full">
-                  CIB-RC COMPLIANT
-                </span>
-              </div>
-              <input
-                type="text"
-                value={formData.pesticide_license_no || ''}
-                onChange={(e) => handleInputChange('pesticide_license_no', e.target.value)}
-                placeholder="CIB-PEST/2021/0412"
-                className="w-full text-xs font-mono font-bold text-emerald-900 dark:text-emerald-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 mt-0.5 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 pt-1">
-                <span>Valid till: <strong className="text-slate-800 dark:text-slate-200">14-Oct-2026</strong></span>
-                <span className="text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                  <Check className="w-3 h-3" /> Batch Audit Ready
-                </span>
-              </div>
-            </div>
-
-            {/* License 3: Certified Seed Dealer */}
-            <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-col gap-1">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Certified Seed Dealer Reg.</span>
-                <span className="text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 rounded-full">
-                  GERMINATION OK
-                </span>
-              </div>
-              <input
-                type="text"
-                value={formData.seed_license_no || ''}
-                onChange={(e) => handleInputChange('seed_license_no', e.target.value)}
-                placeholder="SEED-REG/MND-9918"
-                className="w-full text-xs font-mono font-bold text-emerald-900 dark:text-emerald-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 mt-0.5 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 pt-1">
-                <span>Valid till: <strong className="text-slate-800 dark:text-slate-200">30-Jun-2028</strong></span>
-                <span className="text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                  <Check className="w-3 h-3" /> 8-Yr Record Auto-Save
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* DBT Portal Biometric Status Card */}
-          <div className="p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/80 rounded-2xl flex items-center justify-between shadow-2xs">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0">
-                <Fingerprint className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-bold text-slate-900 dark:text-white">Morpho MSO-1300 E3</span>
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                </div>
-                <span className="text-[10px] text-slate-600 dark:text-slate-300 block mt-0.5">
-                  RD Service 3.2.0 • Aadhaar DBT Ready
-                </span>
-                {biometricStatus && (
-                  <span className="text-[10px] font-bold text-emerald-800 dark:text-emerald-300 block mt-1">
-                    {biometricStatus}
-                  </span>
-                )}
-              </div>
-            </div>
+      {/* 4 Focused Navigation Tabs */}
+      <div className="mobile-tab-strip items-center gap-1.5 bg-white dark:bg-slate-900 p-1.5 rounded-2xl shadow-xs border border-slate-200 dark:border-slate-800">
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
             <button
+              key={tab.id}
               type="button"
-              onClick={handleTestBiometric}
-              className="px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-emerald-900 dark:text-emerald-300 text-[11px] font-bold rounded-xl shadow-2xs border border-emerald-200 dark:border-emerald-700 transition-colors shrink-0"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+                isActive
+                  ? 'bg-emerald-700 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
             >
-              TEST BIOMETRIC
+              <Icon className="w-4 h-4" />
+              <span>{tab.label}</span>
             </button>
-          </div>
-        </div>
+          );
+        })}
+      </div>
 
-      </section>
-
-      {/* SECTION 2: BANK ACCOUNT & MERCHANT UPI QR ENGINE */}
-      <section id="panel-bank" className="bg-white dark:bg-slate-900 p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col gap-5 scroll-mt-24 transition-colors">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 flex items-center justify-center">
-              <QrCode className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">Banking Settlement &amp; Dynamic Counter UPI QR</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Instant customer UPI scan at checkout with soundbox webhook &amp; zero-touch ledger credit</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 px-2.5 py-1 rounded-full uppercase">
-              NPCI T+0 SETTLEMENT
-            </span>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          
-          {/* Form (7 Cols) */}
-          <div className="lg:col-span-7 flex flex-col gap-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="settings-bank-name" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  Depository Bank Name
-                </label>
-                <input
-                  id="settings-bank-name"
-                  type="text"
-                  value={formData.bank_name || ''}
-                  onChange={(e) => handleInputChange('bank_name', e.target.value)}
-                  placeholder="Canara Bank (Mandya Main Branch)"
-                  className="w-full text-xs font-bold px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="settings-bank-acc" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  Current Account Number
-                </label>
-                <input
-                  id="settings-bank-acc"
-                  type="text"
-                  value={formData.bank_account_no || ''}
-                  onChange={(e) => handleInputChange('bank_account_no', e.target.value)}
-                  placeholder="0192 1010 88291"
-                  className="w-full text-xs font-mono font-bold tracking-wider px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="settings-bank-ifsc" className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
-                  <span>IFSC Clearing Code</span>
-                  <span className="text-[10px] font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.2 rounded">VALIDATED</span>
-                </label>
-                <input
-                  id="settings-bank-ifsc"
-                  type="text"
-                  value={formData.bank_ifsc || ''}
-                  onChange={(e) => handleInputChange('bank_ifsc', e.target.value.toUpperCase())}
-                  placeholder="CNRB0000192"
-                  className="w-full text-xs font-mono font-bold uppercase px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="settings-upi-vpa" className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
-                  <span>Primary Merchant UPI VPA</span>
-                  <span className="text-[10px] font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.2 rounded">BHIM VERIFIED</span>
-                </label>
-                <input
-                  id="settings-upi-vpa"
-                  type="text"
-                  value={formData.upi_id || ''}
-                  onChange={(e) => handleInputChange('upi_id', e.target.value.toLowerCase())}
-                  placeholder="greenvalleyagro@okcanara"
-                  className="w-full text-xs font-mono font-bold text-emerald-800 dark:text-emerald-300 px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-            </div>
-
-            {/* Settlement & Soundbox Parameters */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-              <div className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 rounded-xl flex flex-col gap-1">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Soundbox Terminal</span>
-                <div className="flex items-center justify-between mt-0.5">
-                  <span className="text-xs font-bold text-slate-900 dark:text-white">Paytm Soundbox 4.0</span>
-                  <span className="text-[9px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 px-1.5 py-0.2 rounded">ONLINE</span>
-                </div>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
-                  Kannada &amp; English audio voice announcements on ₹ receive.
-                </p>
-              </div>
-
-              <div className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 rounded-xl flex flex-col gap-1">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Settlement Cadence</span>
-                <div className="flex items-center justify-between mt-0.5">
-                  <span className="text-xs font-bold text-slate-900 dark:text-white">Realtime T+0</span>
-                  <span className="text-[9px] font-bold bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 px-1.5 py-0.2 rounded">INSTANT</span>
-                </div>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
-                  Direct credit to store current account without escrow delay.
-                </p>
-              </div>
-
-              <div className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 rounded-xl flex flex-col gap-1">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Auto-Reconciliation</span>
-                <div className="flex items-center justify-between mt-0.5">
-                  <span className="text-xs font-bold text-slate-900 dark:text-white">12-Digit RRN</span>
-                  <span className="text-[9px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 px-1.5 py-0.2 rounded">ENABLED</span>
-                </div>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
-                  Matches customer UPI UTR directly to invoice number in Till register.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Counter Standee Simulator (5 Cols) */}
-          <div className="lg:col-span-5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl flex flex-col items-center justify-center text-center gap-4 transition-colors">
-            <div className="flex flex-col items-center gap-1">
-              <span className="text-[10px] font-bold bg-white dark:bg-slate-800 text-emerald-800 dark:text-emerald-300 px-3 py-1 rounded-full shadow-2xs border border-slate-200 dark:border-slate-700">
-                COUNTER STAND DISPLAY SIMULATOR
-              </span>
-              <span className="text-sm font-black text-slate-900 dark:text-white mt-1">
-                {formData.shop_name || 'Green Valley Agro Kendra'}
-              </span>
-              <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                UPI VPA: {formData.upi_id || 'greenvalleyagro@okcanara'}
-              </span>
-            </div>
-
-            {/* Dynamic QR SVG */}
-            <div className="p-4 bg-white rounded-2xl shadow-md border border-slate-200 flex items-center justify-center relative">
-              <div className="w-44 h-44 flex items-center justify-center">
-                <QrCode className="w-40 h-40 text-slate-900" />
-                <div className="absolute inset-0 m-auto w-10 h-10 bg-emerald-800 text-white rounded-xl flex items-center justify-center font-bold text-base shadow-md border-2 border-white">
-                  ₹
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {['GPay', 'PhonePe', 'Paytm', 'BHIM'].map((app) => (
-                <span key={app} className="text-[10px] font-bold bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded shadow-2xs border border-slate-200 dark:border-slate-700">
-                  {app}
-                </span>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-2 w-full pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(formData.upi_id || '');
-                  showNotification('UPI VPA copied to clipboard.');
-                }}
-                className="flex-1 py-2 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl text-xs font-semibold shadow-2xs border border-slate-200 dark:border-slate-700 transition-colors"
-              >
-                Copy UPI ID
-              </button>
-              <button
-                type="button"
-                onClick={handlePrintUpiStandee}
-                className="px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold transition-colors shadow-2xs"
-              >
-                Print Standee
-              </button>
-            </div>
-          </div>
-
-        </div>
-      </section>
-
-      {/* SECTION 3: POS HARDWARE & THERMAL ESC/POS RECEIPT ENGINE */}
-      <section id="panel-escpos" className="bg-white dark:bg-slate-900 p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col gap-5 scroll-mt-24 transition-colors">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 flex items-center justify-center">
-              <Printer className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">Thermal ESC/POS Hardware &amp; Bill Engine</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Direct USB/Network printer drivers, auto-cutter telemetry, Kannada font rendering, and live bill preview</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleCalibrateCutter}
-              className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1"
-            >
-              Calibrate Cutter
-            </button>
-            <button
-              type="button"
-              onClick={handlePrintTestSlip}
-              className="px-3.5 py-1.5 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 shadow-2xs"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print Test Slip</span>
-              <span className="bg-black/20 text-white text-[10px] px-1.5 py-0.2 rounded font-mono ml-0.5">F9</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          
-          {/* Controls (7 Cols) */}
-          <div className="lg:col-span-7 flex flex-col gap-4">
-            
-            {/* Paper Width Radio */}
-            <div>
-              <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-2">
-                Paper Width &amp; Roll Specification
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className={`p-3.5 rounded-xl cursor-pointer flex items-start gap-3 border transition-all ${
-                  paperSize === '80mm'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500 ring-2 ring-emerald-500/20 shadow-2xs'
-                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
-                }`}>
+      {/* PANEL 1: STORE PROFILE & LICENSES */}
+      {activeTab === 'store' && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {/* Store Details Form */}
+            <div className="lg:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xs">
+              <h2 className="text-sm font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                Shop Identity &amp; Statutory Licenses
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="shop_name" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Shop / Business Name *
+                  </label>
                   <input
-                    type="radio"
-                    name="paper-size"
-                    checked={paperSize === '80mm'}
-                    onChange={() => setPaperSize('80mm')}
-                    className="mt-0.5 text-emerald-800 focus:ring-emerald-500"
+                    id="shop_name"
+                    type="text"
+                    value={formData.shop_name || ''}
+                    onChange={(e) => handleInputChange('shop_name', sanitizeTextInput(e.target.value))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    placeholder="e.g. Sri Sai Agro Kendra"
                   />
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold text-slate-900 dark:text-white">80mm Direct Thermal</span>
-                      <span className="text-[9px] font-bold bg-emerald-800 text-white px-1.5 py-0.2 rounded">RECOMMENDED</span>
-                    </div>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
-                      Standard 3-inch counter roll (48/56 chars per line, ESC/POS native)
-                    </span>
-                  </div>
-                </label>
-
-                <label className={`p-3.5 rounded-xl cursor-pointer flex items-start gap-3 border transition-all ${
-                  paperSize === '58mm'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500 ring-2 ring-emerald-500/20 shadow-2xs'
-                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
-                }`}>
+                </div>
+                <div>
+                  <label htmlFor="proprietor_name" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Proprietor Name
+                  </label>
                   <input
-                    type="radio"
-                    name="paper-size"
-                    checked={paperSize === '58mm'}
-                    onChange={() => setPaperSize('58mm')}
-                    className="mt-0.5 text-emerald-800 focus:ring-emerald-500"
+                    id="proprietor_name"
+                    type="text"
+                    value={formData.proprietor_name || ''}
+                    onChange={(e) => handleInputChange('proprietor_name', sanitizeTextInput(e.target.value))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    placeholder="Owner full name"
                   />
+                </div>
+                <div>
+                  <label htmlFor="shop_phone" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Store Phone (10-digit) *
+                  </label>
+                  <input
+                    id="shop_phone"
+                    type="tel"
+                    maxLength={10}
+                    value={formData.phone || ''}
+                    onChange={(e) => handleInputChange('phone', sanitizePhoneInput(e.target.value))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    placeholder="9876543210"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="shop_email" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Store Email
+                  </label>
+                  <input
+                    id="shop_email"
+                    type="email"
+                    value={formData.email || ''}
+                    onChange={(e) => handleInputChange('email', e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    placeholder="shop@example.com"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="shop_gstin" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    GSTIN
+                  </label>
+                  <input
+                    id="shop_gstin"
+                    type="text"
+                    maxLength={15}
+                    value={formData.gstin || ''}
+                    onChange={(e) => handleInputChange('gstin', sanitizeCodeInput(e.target.value.toUpperCase()))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    placeholder="36ABCDE1234F1Z5"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="shop_address1" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Address Line
+                  </label>
+                  <input
+                    id="shop_address1"
+                    type="text"
+                    value={formData.address_line1 || ''}
+                    onChange={(e) => handleInputChange('address_line1', sanitizeTextInput(e.target.value))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    placeholder="Shop address, market yard"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="shop_city" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    City / Town
+                  </label>
+                  <input
+                    id="shop_city"
+                    type="text"
+                    value={formData.city || ''}
+                    onChange={(e) => handleInputChange('city', sanitizeTextInput(e.target.value))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold text-slate-900 dark:text-white">58mm Pocket Thermal</span>
-                      <span className="text-[9px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-1.5 py-0.2 rounded">BLUETOOTH</span>
-                    </div>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
-                      Compact 2-inch mobile roll (32 chars, van sales / field billing)
-                    </span>
+                    <label htmlFor="shop_state" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      State
+                    </label>
+                    <input
+                      id="shop_state"
+                      type="text"
+                      value={formData.state || ''}
+                      onChange={(e) => handleInputChange('state', sanitizeTextInput(e.target.value))}
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
                   </div>
-                </label>
-              </div>
-            </div>
-
-            {/* Comm Port & Baud Rate */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label htmlFor="settings-printer-port" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  Printer Comm Port
-                </label>
-                <select
-                  id="settings-printer-port"
-                  value={printerPort}
-                  onChange={(e) => setPrinterPort(e.target.value)}
-                  className="w-full text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl px-2.5 py-2.5 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                >
-                  <option value="USB001 (TVS RP-3200 Star)">USB001 (TVS RP-3200 Star)</option>
-                  <option value="COM3 - 9600 bps Serial">COM3 - 9600 bps Serial</option>
-                  <option value="IP 192.168.1.150:9100">IP 192.168.1.150:9100</option>
-                  <option value="Bluetooth TVS_BT01">Bluetooth TVS_BT01</option>
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="settings-baud-rate" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  Baud Transmission Rate
-                </label>
-                <select
-                  id="settings-baud-rate"
-                  value={baudRate}
-                  onChange={(e) => setBaudRate(e.target.value)}
-                  className="w-full text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl px-2.5 py-2.5 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                >
-                  <option value="9600 bps (Standard)">9600 bps (Standard)</option>
-                  <option value="19200 bps (High Speed)">19200 bps (High Speed)</option>
-                  <option value="115200 bps (USB Direct)">115200 bps (USB Direct)</option>
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="settings-char-encoding" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  Character Codepage
-                </label>
-                <select
-                  id="settings-char-encoding"
-                  value={charEncoding}
-                  onChange={(e) => setCharEncoding(e.target.value)}
-                  className="w-full text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl px-2.5 py-2.5 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                >
-                  <option value="UTF-8 (Kannada + English)">UTF-8 (Kannada + English)</option>
-                  <option value="PC437 (Standard English)">PC437 (Standard English)</option>
-                  <option value="ISCII Devnagari / Hindi">ISCII Devnagari / Hindi</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Check Toggles */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <label className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-800 cursor-pointer">
-                <div>
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">Auto-Cutter Mechanism</span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">Sends GS V 66 0 full cut code</span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={autoCutter}
-                  onChange={(e) => setAutoCutter(e.target.checked)}
-                  className="w-4 h-4 accent-emerald-700 rounded"
-                />
-              </label>
-
-              <label className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-800 cursor-pointer">
-                <div>
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">Cash Drawer Kick Pulse</span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">Fires 24V pin on cash settlement</span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={cashDrawerKick}
-                  onChange={(e) => setCashDrawerKick(e.target.checked)}
-                  className="w-4 h-4 accent-emerald-700 rounded"
-                />
-              </label>
-
-              <label className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-800 cursor-pointer">
-                <div>
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">Print Farmer Khata Ledger</span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">Shows previous due + new balance</span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={printKhataLedger}
-                  onChange={(e) => setPrintKhataLedger(e.target.checked)}
-                  className="w-4 h-4 accent-emerald-700 rounded"
-                />
-              </label>
-
-              <label className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-800 cursor-pointer">
-                <div>
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">Print DBT Aadhaar Token</span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">Masked UID: XXXX-XXXX-4912</span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={printDbtToken}
-                  onChange={(e) => setPrintDbtToken(e.target.checked)}
-                  className="w-4 h-4 accent-emerald-700 rounded"
-                />
-              </label>
-            </div>
-
-            {/* Footer Statutory Text */}
-            <div>
-              <label htmlFor="settings-footer-text" className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
-                <span>Receipt Footer Statutory Text</span>
-                <span className="text-[10px] text-slate-400 dark:text-slate-500">{footerStatutoryText.length} / 160 chars</span>
-              </label>
-              <textarea
-                id="settings-footer-text"
-                rows={2}
-                value={footerStatutoryText}
-                onChange={(e) => setFooterStatutoryText(e.target.value)}
-                className="w-full text-xs font-mono p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-          </div>
-
-          {/* Thermal Receipt Visual Simulator Card (5 Cols) */}
-          <div className="lg:col-span-5 flex flex-col items-center justify-center">
-            <div data-keep-light="true" className="w-full max-w-sm bg-white p-5 rounded-2xl shadow-xl font-mono text-[11px] text-black leading-tight flex flex-col select-none border border-slate-200 relative">
-              
-              {/* Serrated Top Edge */}
-              <div className="flex items-center justify-between opacity-40 -mt-2 mb-2 pb-1 text-center text-[9px] uppercase tracking-widest border-b border-dashed border-slate-300">
-                <span>- - - 80mm ESC/POS EMULATOR - - -</span>
-              </div>
-
-              {/* Receipt Header */}
-              <div className="flex flex-col items-center text-center gap-0.5">
-                <span className="text-[14px] font-black uppercase tracking-tight">
-                  {formData.shop_name || 'GREEN VALLEY AGRO KENDRA'}
-                </span>
-                <span className="text-[10px] text-slate-600">
-                  {formData.address_line1 || 'APMC Yard, Mandya, Karnataka - 571401'}
-                </span>
-                <span className="text-[10px] font-bold">
-                  GSTIN: {formData.gstin || '29AAAAA0000A1Z5'} | PH: {formData.phone || '9876543210'}
-                </span>
-                <span className="text-[9px] text-slate-500">
-                  FERT LIC: {formData.fertilizer_license_no || 'FERT-REGISTERED'}
-                </span>
-              </div>
-
-              <div className="my-2 border-b-2 border-dashed border-black/40"></div>
-
-              {/* Bill Metadata */}
-              <div className="flex justify-between text-[10px]">
-                <span>INV: #INV-LIVE</span>
-                <span>DATE: {new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase()}</span>
-              </div>
-              <div className="flex justify-between text-[10px]">
-                <span>FARMER: REGISTERED GROWER</span>
-                <span>COUNTER: POS #01</span>
-              </div>
-
-              <div className="my-1.5 border-b border-black"></div>
-
-              {/* Table Header */}
-              <div className="flex justify-between font-bold text-[10px] uppercase">
-                <span className="w-6/12">ITEM &amp; BATCH</span>
-                <span className="w-2/12 text-center">QTY</span>
-                <span className="w-2/12 text-right">RATE</span>
-                <span className="w-2/12 text-right">AMT</span>
-              </div>
-
-              <div className="my-1 border-b border-black/60"></div>
-
-              {/* Line Items */}
-              <div className="flex flex-col gap-1.5 py-1 text-[10px]">
-                <div>
-                  <div className="flex justify-between font-bold">
-                    <span className="w-6/12 truncate">IFFCO Urea 45kg Neem</span>
-                    <span className="w-2/12 text-center">2 BAG</span>
-                    <span className="w-2/12 text-right">266.50</span>
-                    <span className="w-2/12 text-right">533.00</span>
-                  </div>
-                  <div className="text-[9px] text-slate-500">B:UF-8812 EXP:12/26 HSN:3102</div>
-                </div>
-                <div>
-                  <div className="flex justify-between font-bold">
-                    <span className="w-6/12 truncate">Bayer Regent 0.3% GR 1kg</span>
-                    <span className="w-2/12 text-center">1 CAN</span>
-                    <span className="w-2/12 text-right">620.00</span>
-                    <span className="w-2/12 text-right">620.00</span>
-                  </div>
-                  <div className="text-[9px] text-slate-500">B:BY-2024 EXP:08/26 HSN:3808</div>
-                </div>
-                <div>
-                  <div className="flex justify-between font-bold">
-                    <span className="w-6/12 truncate">Mahyco Pioneer Corn 3396</span>
-                    <span className="w-2/12 text-center">3 PKT</span>
-                    <span className="w-2/12 text-right">450.00</span>
-                    <span className="w-2/12 text-right">1,350.00</span>
-                  </div>
-                  <div className="text-[9px] text-slate-500">B:MH-9011 EXP:04/25 HSN:1209</div>
-                </div>
-              </div>
-
-              <div className="my-1.5 border-b border-black"></div>
-
-              {/* Totals */}
-              <div className="flex justify-between font-bold text-[11px]">
-                <span>SUBTOTAL (3 ITEMS)</span>
-                <span>₹2,503.00</span>
-              </div>
-              <div className="flex justify-between text-[10px]">
-                <span>CGST @ 2.5% + SGST @ 2.5%</span>
-                <span>₹125.15</span>
-              </div>
-              <div className="flex justify-between text-[10px]">
-                <span>FERTILIZER SUBSIDY (DBT GOVT)</span>
-                <span>- ₹320.00</span>
-              </div>
-
-              <div className="my-1.5 border-b-2 border-black"></div>
-
-              <div className="flex justify-between font-black text-[13px]">
-                <span>NET PAYABLE</span>
-                <span>₹2,308.15</span>
-              </div>
-
-              {/* Khata Segment */}
-              {printKhataLedger && (
-                <div className="my-2 p-1.5 bg-slate-100 rounded flex justify-between font-bold text-[10px]">
-                  <span>PREVIOUS KHATA CREDIT DUE</span>
-                  <span>₹4,200.00</span>
-                </div>
-              )}
-
-              {/* QR Simulation */}
-              <div className="flex flex-col items-center justify-center gap-1 mt-2">
-                <QrCode className="w-16 h-16 text-black" />
-                <span className="text-[9px] font-bold">SCAN TO PAY UPI • ₹2,308.15</span>
-                <span className="text-[8px] text-slate-500">TXN: 9821-20240524-KENDRA</span>
-              </div>
-
-              <div className="my-2 border-b-2 border-dashed border-black/40"></div>
-
-              <div className="text-[9px] text-center leading-normal text-slate-700">
-                {footerStatutoryText}
-              </div>
-
-              <div className="text-[8px] font-bold text-center mt-1 text-slate-400">
-                ** POWERED BY NOCKBILL AGRI ERP **
-              </div>
-            </div>
-          </div>
-
-        </div>
-      </section>
-
-      {/* SECTION 4: CASHIER & RBAC TERMINAL ACCESS CONTROL */}
-      <section id="panel-rbac" className="bg-white dark:bg-slate-900 p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col gap-5 scroll-mt-24 transition-colors">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-purple-100 dark:bg-purple-950/80 text-purple-800 dark:text-purple-300 flex items-center justify-center">
-              <Users className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">Cashier &amp; RBAC Terminal Operators</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Store staff authorization, maximum counter discount allowances, and till drawer locking rules</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleOpenAddUser}
-            className="px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors self-start sm:self-auto"
-          >
-            <UserPlus className="w-4 h-4 text-emerald-300" />
-            <span>Add Cashier / Staff PIN</span>
-          </button>
-        </div>
-
-        {/* Operator Cards Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {iamUsers.map((u) => {
-            const isOwner = u.role === 'OWNER';
-            const initials = u.name
-              ? u.name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase()
-              : u.username.slice(0, 2).toUpperCase();
-
-            return (
-              <div key={u.id} className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col justify-between gap-3 shadow-2xs transition-colors">
-                <div>
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-xs ${
-                        isOwner ? 'bg-emerald-800 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200'
-                      }`}>
-                        {initials}
-                      </div>
-                      <div className="flex flex-col">
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">{u.name}</span>
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">@{u.username}</span>
-                      </div>
-                    </div>
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                      isOwner ? 'bg-purple-100 dark:bg-purple-950/80 text-purple-800 dark:text-purple-300' : 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300'
-                    }`}>
-                      {isOwner ? 'STORE OWNER' : 'CASHIER'}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-col gap-1 mt-3 text-xs">
-                    <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-                      <span>Terminal Access:</span>
-                      <span className="font-semibold text-slate-800 dark:text-slate-200">{isOwner ? 'All POS & Reports' : 'Counter #01 POS'}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-                      <span>Max Discount:</span>
-                      <span className="font-semibold text-slate-800 dark:text-slate-200">{isOwner ? 'Unlimited (100%)' : 'Up to 5.0% MRP'}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-                      <span>Khata Credit Approval:</span>
-                      <span className={`font-bold ${isOwner ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
-                        {isOwner ? 'Full Privilege' : 'Up to ₹10,000'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-                      <span>Base MRP Override:</span>
-                      <span className={`font-bold ${isOwner ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                        {isOwner ? 'Allowed' : 'LOCKED'}
-                      </span>
-                    </div>
+                  <div>
+                    <label htmlFor="shop_pincode" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      Pincode
+                    </label>
+                    <input
+                      id="shop_pincode"
+                      type="text"
+                      maxLength={6}
+                      value={formData.pincode || ''}
+                      onChange={(e) => handleInputChange('pincode', sanitizePincodeInput(e.target.value))}
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
                   </div>
                 </div>
+                <div>
+                  <label htmlFor="fert_lic" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Fertilizer License No.
+                  </label>
+                  <input
+                    id="fert_lic"
+                    type="text"
+                    value={formData.fertilizer_license_no || ''}
+                    onChange={(e) => handleInputChange('fertilizer_license_no', sanitizeCodeInput(e.target.value))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="pest_lic" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Pesticide License No.
+                  </label>
+                  <input
+                    id="pest_lic"
+                    type="text"
+                    value={formData.pesticide_license_no || ''}
+                    onChange={(e) => handleInputChange('pesticide_license_no', sanitizeCodeInput(e.target.value))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="seed_lic" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Seed License No.
+                  </label>
+                  <input
+                    id="seed_lic"
+                    type="text"
+                    value={formData.seed_license_no || ''}
+                    onChange={(e) => handleInputChange('seed_license_no', sanitizeCodeInput(e.target.value))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+              </div>
+            </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                    u.is_active ? 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300' : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}>
-                    {u.is_active ? 'ACTIVE' : 'DISABLED'}
-                  </span>
-                  <div className="flex items-center gap-2">
+            {/* Store Logo & Compact Utilities */}
+            <div className="space-y-4">
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xs">
+                <h2 className="text-sm font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  Store Logo / Seal
+                </h2>
+                <div className="flex flex-col items-center justify-center p-4 rounded-xl border-2 border-dashed border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 min-h-[140px]">
+                  {formData.logo_path ? (
+                    <img
+                      src={formData.logo_path}
+                      alt={formData.shop_name || 'Store Logo'}
+                      className="max-h-24 w-auto object-contain rounded-lg"
+                    />
+                  ) : (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 text-center">
+                      Upload your shop monogram or logo to appear at the top of invoices.
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="store_logo_upload"
+                    className="flex-1 cursor-pointer px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold text-center inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Upload Logo</span>
+                  </label>
+                  <input
+                    id="store_logo_upload"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => void handleLogoUpload(e)}
+                    className="sr-only"
+                  />
+                  {formData.logo_path && (
                     <button
                       type="button"
-                      onClick={() => handleOpenEditUser(u)}
-                      className="text-emerald-800 dark:text-emerald-400 font-bold hover:underline"
+                      onClick={() => void handleDeleteLogo()}
+                      className="px-3 py-2 rounded-xl border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-bold inline-flex items-center gap-1"
                     >
-                      Edit
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove</span>
                     </button>
-                    {!isOwner && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteUser(u)}
-                        className="text-rose-600 dark:text-rose-400 font-bold hover:underline"
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </div>
+                  )}
                 </div>
               </div>
-            );
-          })}
-        </div>
 
-        {/* Security Policy Banner */}
-        <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2.5">
-            <Lock className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              {/* Compact Collapsible Utilities Drawer */}
+              <details className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs group">
+                <summary className="cursor-pointer list-none flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200">
+                  <span>Utilities, Backup &amp; Printer Test</span>
+                  <ChevronDown className="w-4 h-4 text-slate-400 group-open:rotate-180 transition-transform" />
+                </summary>
+                <div className="pt-3 mt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                  <button
+                    type="button"
+                    onClick={handlePrintTestSlip}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold flex items-center gap-2"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Test 80mm Thermal Slip PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportBackup}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold flex items-center gap-2"
+                  >
+                    <Download className="w-3.5 h-3.5 text-sky-600" />
+                    <span>Export Settings Backup (JSON)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRestoreDefaults}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold flex items-center gap-2"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Discard Unsaved Edits</span>
+                  </button>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PANEL 2: CUSTOM INVOICE TEMPLATES STUDIO */}
+      {activeTab === 'templates' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          {/* Controls Column */}
+          <div className="xl:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-5 shadow-xs">
             <div>
-              <span className="font-bold text-slate-900 dark:text-white block">Store POS Guardrail Policy Active</span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Terminal auto-locks after 5 minutes of inactivity. Manager PIN required for credit balance write-offs.
+              <h2 className="text-sm font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                Choose Invoice Layout
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3">
+                {TEMPLATE_CARDS.map((tpl) => {
+                  const active = selectedTemplate === tpl.id;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => {
+                        handleInputChange('invoice_template', tpl.id);
+                        handleInputChange('thermal_print', tpl.id === 'THERMAL_80MM');
+                      }}
+                      className={`p-3 rounded-xl border text-left transition-all ${
+                        active
+                          ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/50 ring-2 ring-emerald-600/25'
+                          : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">{tpl.title}</span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          {tpl.badge}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{tpl.subtitle}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Brand Accent Color */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
+                  <Palette className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Brand Accent Color</span>
+                </span>
+                <div className="flex items-center gap-2">
+                  <label htmlFor="invoice_accent_color" className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    {selectedAccent}
+                  </label>
+                  <input
+                    id="invoice_accent_color"
+                    type="color"
+                    value={selectedAccent}
+                    onChange={(e) => handleInputChange('invoice_accent_color', e.target.value)}
+                    className="w-7 h-7 rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer bg-transparent"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {ACCENT_PRESETS.map((preset) => (
+                  <button
+                    key={preset.hex}
+                    type="button"
+                    aria-label={preset.label}
+                    title={preset.label}
+                    onClick={() => handleInputChange('invoice_accent_color', preset.hex)}
+                    className={`w-7 h-7 rounded-full border-2 transition-transform ${
+                      selectedAccent.toLowerCase() === preset.hex.toLowerCase()
+                        ? 'scale-110 border-slate-900 dark:border-white'
+                        : 'border-white dark:border-slate-800'
+                    }`}
+                    style={{ backgroundColor: preset.hex }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            {/* Text Customizations */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="invoice_prefix" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Invoice Prefix
+                </label>
+                <input
+                  id="invoice_prefix"
+                  type="text"
+                  maxLength={12}
+                  value={formData.invoice_prefix || ''}
+                  onChange={(e) => handleInputChange('invoice_prefix', sanitizeCodeInput(e.target.value.toUpperCase()))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  placeholder="KSK"
+                />
+              </div>
+              <div>
+                <label htmlFor="invoice_signature_label" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Signature Label
+                </label>
+                <input
+                  id="invoice_signature_label"
+                  type="text"
+                  value={formData.invoice_signature_label || ''}
+                  onChange={(e) => handleInputChange('invoice_signature_label', sanitizeTextInput(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  placeholder="Authorized Signatory"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="invoice_header_tagline" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Header Tagline
+                </label>
+                <input
+                  id="invoice_header_tagline"
+                  type="text"
+                  value={formData.invoice_header_tagline || ''}
+                  onChange={(e) => handleInputChange('invoice_header_tagline', sanitizeTextInput(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  placeholder="e.g. Authorized Agri Input Dealer • Quality Guaranteed"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="invoice_footer_note" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Footer Message
+                </label>
+                <input
+                  id="invoice_footer_note"
+                  type="text"
+                  value={formData.invoice_footer_note || ''}
+                  onChange={(e) => handleInputChange('invoice_footer_note', sanitizeTextInput(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  placeholder="Thank you for shopping with us!"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="terms_conditions" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Terms &amp; Conditions
+                </label>
+                <textarea
+                  id="terms_conditions"
+                  rows={3}
+                  value={formData.terms_conditions || ''}
+                  onChange={(e) => handleInputChange('terms_conditions', e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  placeholder="1. Goods once sold will not be returned without bill."
+                />
+              </div>
+            </div>
+
+            {/* Section Visibility Toggles */}
+            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <p className="text-xs font-bold text-slate-700 dark:text-slate-300">Visible Invoice Sections</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <label htmlFor="toggle_logo" className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    id="toggle_logo"
+                    type="checkbox"
+                    checked={formData.invoice_show_logo !== false}
+                    onChange={(e) => handleInputChange('invoice_show_logo', e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                  />
+                  <span>Show Store Logo</span>
+                </label>
+                <label htmlFor="toggle_licenses" className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    id="toggle_licenses"
+                    type="checkbox"
+                    checked={formData.invoice_show_licenses !== false}
+                    onChange={(e) => handleInputChange('invoice_show_licenses', e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                  />
+                  <span>Show Trade Licenses</span>
+                </label>
+                <label htmlFor="toggle_bank" className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    id="toggle_bank"
+                    type="checkbox"
+                    checked={formData.invoice_show_bank_details !== false}
+                    onChange={(e) => handleInputChange('invoice_show_bank_details', e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                  />
+                  <span>Show Bank &amp; UPI QR</span>
+                </label>
+                <label htmlFor="toggle_batch" className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    id="toggle_batch"
+                    type="checkbox"
+                    checked={formData.invoice_show_batch_expiry !== false}
+                    onChange={(e) => handleInputChange('invoice_show_batch_expiry', e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                  />
+                  <span>Show Batch &amp; Expiry</span>
+                </label>
+                <label htmlFor="toggle_hsn" className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    id="toggle_hsn"
+                    type="checkbox"
+                    checked={Boolean(formData.invoice_show_hsn)}
+                    onChange={(e) => handleInputChange('invoice_show_hsn', e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                  />
+                  <span>Show HSN Codes</span>
+                </label>
+                <label htmlFor="toggle_thermal" className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    id="toggle_thermal"
+                    type="checkbox"
+                    checked={Boolean(formData.thermal_print)}
+                    onChange={(e) => handleInputChange('thermal_print', e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                  />
+                  <span>Default to 80mm Slip</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* Live Preview Column */}
+          <div className="xl:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-xs">
+            <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-slate-100 dark:border-slate-800">
+              <div>
+                <h2 className="text-sm font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  Live Invoice Preview
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Updates instantly as you change layout, accent color, tagline, or visibility toggles.
+                </p>
+              </div>
+              <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                {selectedTemplate}
               </span>
             </div>
-          </div>
-          <span className="text-[10px] font-mono font-bold bg-white dark:bg-slate-800 text-emerald-800 dark:text-emerald-300 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 shrink-0">
-            AUDIT LOG: ENABLED
-          </span>
-        </div>
-      </section>
-
-      {/* SECTION 5: AUDIT LOGS & CLOUD DATA SYNC TELEMETRY */}
-      <section id="panel-sync" className="bg-white dark:bg-slate-900 p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col gap-4 scroll-mt-24 transition-colors">
-        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 flex items-center justify-center">
-              <RefreshCw className="w-4 h-4" />
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-2 sm:p-4 bg-slate-100 dark:bg-slate-950 overflow-x-auto">
+              <InvoiceDocumentView sale={SAMPLE_PREVIEW_SALE} settings={previewSettings} />
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* PANEL 3: BANK & UPI QR */}
+      {activeTab === 'bank' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div className="lg:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xs">
+            <h2 className="text-sm font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+              Settlement Bank &amp; Merchant UPI Details
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="bank_name" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Bank Name
+                </label>
+                <input
+                  id="bank_name"
+                  type="text"
+                  value={formData.bank_name || ''}
+                  onChange={(e) => handleInputChange('bank_name', sanitizeTextInput(e.target.value))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  placeholder="e.g. State Bank of India"
+                />
+              </div>
+              <div>
+                <label htmlFor="bank_account_no" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Account Number
+                </label>
+                <input
+                  id="bank_account_no"
+                  type="text"
+                  value={formData.bank_account_no || ''}
+                  onChange={(e) => handleInputChange('bank_account_no', sanitizeCodeInput(e.target.value))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+              <div>
+                <label htmlFor="bank_ifsc" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  IFSC Code
+                </label>
+                <input
+                  id="bank_ifsc"
+                  type="text"
+                  maxLength={11}
+                  value={formData.bank_ifsc || ''}
+                  onChange={(e) => handleInputChange('bank_ifsc', sanitizeCodeInput(e.target.value.toUpperCase()))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  placeholder="SBIN0001234"
+                />
+              </div>
+              <div>
+                <label htmlFor="bank_branch" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Branch Name
+                </label>
+                <input
+                  id="bank_branch"
+                  type="text"
+                  value={formData.bank_branch || ''}
+                  onChange={(e) => handleInputChange('bank_branch', sanitizeTextInput(e.target.value))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="upi_id" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Merchant UPI VPA
+                </label>
+                <input
+                  id="upi_id"
+                  type="text"
+                  value={formData.upi_id || ''}
+                  onChange={(e) => handleInputChange('upi_id', e.target.value.trim())}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  placeholder="shopname@okicici"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 flex flex-col items-center justify-between gap-4 shadow-xs">
+            <div className="text-center space-y-1">
+              <h2 className="text-sm font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
+                <QrCode className="w-4 h-4 text-emerald-600" />
+                <span>UPI QR Preview</span>
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Embedded automatically on customer invoices when Bank &amp; UPI QR is enabled.
+              </p>
+            </div>
+            <div className="p-3 bg-white rounded-xl border border-slate-200 min-h-[168px] flex items-center justify-center">
+              {qrLoading && <span className="text-xs text-slate-500">Generating QR...</span>}
+              {!qrLoading && liveQrSvg && (
+                <img src={liveQrSvg} alt="Merchant UPI QR" className="w-36 h-36 object-contain" />
+              )}
+              {!qrLoading && !liveQrSvg && (
+                <span className="text-xs text-slate-400 text-center max-w-[160px]">
+                  Enter a valid UPI VPA (e.g. name@bank) to preview QR
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={handlePrintUpiStandee}
+              className="w-full px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold flex items-center justify-center gap-2"
+            >
+              <Printer className="w-4 h-4 text-emerald-600" />
+              <span>Download Counter UPI Standee PDF</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* PANEL 4: STAFF & ACCESS */}
+      {activeTab === 'staff' && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">Cloud Sync &amp; Hardware Telemetry Logs</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Realtime background replication status with State Ag-Department Portal and offline buffer</p>
+              <h2 className="text-sm font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                Shop Operators &amp; Role Access
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Owners manage settings, pricing overrides, and bill discounts; staff operate POS &amp; inventory refills.
+              </p>
             </div>
+            {isOwner && (
+              <button
+                type="button"
+                onClick={handleOpenAddUser}
+                className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>Add Operator</span>
+              </button>
+            )}
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span className="text-xs font-bold text-emerald-800 dark:text-emerald-400 font-mono">ALL SERVICES HEALTHY</span>
-          </div>
-        </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="bg-slate-50 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 text-[11px] font-semibold uppercase tracking-wider border-y border-slate-200 dark:border-slate-800">
-                <th className="py-2.5 px-3">Timestamp</th>
-                <th className="py-2.5 px-3">Hardware / Channel</th>
-                <th className="py-2.5 px-3">Operator</th>
-                <th className="py-2.5 px-3">Event Telemetry</th>
-                <th className="py-2.5 px-3 text-right">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-300 font-mono">
-              <tr className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors">
-                <td className="py-2.5 px-3 text-slate-400 dark:text-slate-500">11:42:09</td>
-                <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white font-sans">ESC/POS Thermal Engine ({printerPort})</td>
-                <td className="py-2.5 px-3 font-sans text-slate-800 dark:text-slate-200">{currentUser?.full_name || 'Counter Operator'}</td>
-                <td className="py-2.5 px-3 font-sans text-slate-600 dark:text-slate-400">Printed Invoice #INV-LIVE (80mm 42-line slip)</td>
-                <td className="py-2.5 px-3 text-right">
-                  <span className="text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 rounded-full">
-                    SUCCESS 200
-                  </span>
-                </td>
-              </tr>
-              <tr className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors">
-                <td className="py-2.5 px-3 text-slate-400 dark:text-slate-500">11:40:18</td>
-                <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white font-sans">Canara Merchant UPI Webhook</td>
-                <td className="py-2.5 px-3 font-sans text-slate-800 dark:text-slate-200">System daemon</td>
-                <td className="py-2.5 px-3 font-sans text-slate-600 dark:text-slate-400">Merchant UPI settlement webhook reconciliation active</td>
-                <td className="py-2.5 px-3 text-right">
-                  <span className="text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 rounded-full">
-                    CONFIRMED
-                  </span>
-                </td>
-              </tr>
-              <tr className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors">
-                <td className="py-2.5 px-3 text-slate-400 dark:text-slate-500">11:35:44</td>
-                <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white font-sans">DBT Aadhaar Biometric Service</td>
-                <td className="py-2.5 px-3 font-sans text-slate-800 dark:text-slate-200">{currentUser?.full_name || 'Counter Operator'}</td>
-                <td className="py-2.5 px-3 font-sans text-slate-600 dark:text-slate-400">Morpho fingerprint biometric validation handshake OK</td>
-                <td className="py-2.5 px-3 text-right">
-                  <span className="text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 rounded-full">
-                    AUTH OK
-                  </span>
-                </td>
-              </tr>
-              <tr className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors">
-                <td className="py-2.5 px-3 text-slate-400 dark:text-slate-500">10:55:02</td>
-                <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white font-sans">Fertilizer FCO Portal Sync</td>
-                <td className="py-2.5 px-3 font-sans text-slate-800 dark:text-slate-200">Cloud Worker</td>
-                <td className="py-2.5 px-3 font-sans text-slate-600 dark:text-slate-400">Replicated stock batch verification to State Ag-Dept gateway</td>
-                <td className="py-2.5 px-3 text-right">
-                  <span className="text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 rounded-full">
-                    SYNCED
-                  </span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          {loadingUsers ? (
+            <p className="text-xs text-slate-500 py-4">Loading operators...</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 uppercase text-[11px]">
+                  <tr>
+                    <th className="py-2.5 pr-3">Name</th>
+                    <th className="py-2.5 pr-3">Username</th>
+                    <th className="py-2.5 pr-3">Role</th>
+                    <th className="py-2.5 pr-3">Contact</th>
+                    {isOwner && <th className="py-2.5 text-right">Actions</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {iamUsers.map((u) => (
+                    <tr key={u.id}>
+                      <td className="py-3 pr-3 font-bold text-slate-900 dark:text-white">{u.name}</td>
+                      <td className="py-3 pr-3 font-mono text-slate-600 dark:text-slate-300">@{u.username}</td>
+                      <td className="py-3 pr-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            u.role === 'OWNER'
+                              ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {u.role}
+                        </span>
+                      </td>
+                      <td className="py-3 pr-3 text-slate-600 dark:text-slate-400">
+                        {u.phone || u.email || '-'}
+                      </td>
+                      {isOwner && (
+                        <td className="py-3 text-right space-x-2">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditUser(u)}
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+                          {u.role !== 'OWNER' && (
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteUser(u)}
+                              className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 dark:bg-red-950/60 dark:hover:bg-red-900/60 text-red-600 dark:text-red-300 text-xs font-semibold inline-flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Remove</span>
+                            </button>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
-      </section>
+      )}
 
-      {/* USER MANAGEMENT MODAL */}
+      {/* Staff Add/Edit Modal */}
       {showUserModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-md shadow-2xl border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white overflow-hidden flex flex-col">
-            <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">
-                {editingUserId ? 'Edit Operator Privileges' : 'Add Cashier / Staff PIN'}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 w-full max-w-md p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black text-slate-900 dark:text-white">
+                {editingUserId ? 'Edit Operator' : 'Add Operator'}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowUserModal(false)}
-                className="text-slate-400 hover:text-white"
+                aria-label="Close operator dialog"
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
-
-            <form onSubmit={handleSaveUser} className="p-5 space-y-3.5">
+            <form onSubmit={(e) => void handleSaveUser(e)} className="space-y-3">
               <div>
-                <label htmlFor="user-fullname" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  Full Name
+                <label htmlFor="modal_user_name" className="block text-xs font-bold mb-1">
+                  Full Name *
                 </label>
                 <input
-                  id="user-fullname"
+                  id="modal_user_name"
                   type="text"
                   required
                   value={userName}
-                  onChange={(e) => setUserName(e.target.value)}
-                  placeholder="e.g. Counter Operator"
-                  className="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:ring-2 focus:ring-emerald-500"
+                  onChange={(e) => setUserName(sanitizeTextInput(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                 />
               </div>
-
+              {!editingUserId && (
+                <div>
+                  <label htmlFor="modal_user_username" className="block text-xs font-bold mb-1">
+                    Username *
+                  </label>
+                  <input
+                    id="modal_user_username"
+                    type="text"
+                    required
+                    value={userUsername}
+                    onChange={(e) => setUserUsername(sanitizeCodeInput(e.target.value.toLowerCase()))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                  />
+                </div>
+              )}
               <div>
-                <label htmlFor="user-login-username" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  Username
-                </label>
-                <input
-                  id="user-login-username"
-                  type="text"
-                  required
-                  disabled={Boolean(editingUserId)}
-                  value={userUsername}
-                  onChange={(e) => setUserUsername(e.target.value)}
-                  placeholder="e.g. operator_pos"
-                  className="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:ring-2 focus:ring-emerald-500 disabled:opacity-50"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="user-terminal-role" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  Terminal Authorization Role
-                </label>
-                <select
-                  id="user-terminal-role"
+                <span className="block text-xs font-bold mb-1">Role</span>
+                <CustomSelect
                   value={userRole}
-                  onChange={(e) => setUserRole(e.target.value as any)}
-                  className="w-full text-xs font-semibold px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:ring-2 focus:ring-emerald-500"
-                >
-                  <option value="STAFF">Cashier / Staff (Standard Counter POS)</option>
-                  <option value="OWNER">Store Owner (Root Administrator)</option>
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="user-phone-number" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  Mobile Number (Optional)
-                </label>
-                <input
-                  id="user-phone-number"
-                  type="text"
-                  value={userPhone}
-                  onChange={(e) => setUserPhone(sanitizePhoneInput(e.target.value))}
-                  placeholder="e.g. 9876543210"
-                  className="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:ring-2 focus:ring-emerald-500"
+                  onChange={(val) => setUserRole(val === 'OWNER' ? 'OWNER' : 'STAFF')}
+                  options={ROLE_OPTIONS}
                 />
               </div>
-
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="modal_user_phone" className="block text-xs font-bold mb-1">
+                    Phone
+                  </label>
+                  <input
+                    id="modal_user_phone"
+                    type="tel"
+                    maxLength={10}
+                    value={userPhone}
+                    onChange={(e) => setUserPhone(sanitizePhoneInput(e.target.value))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="modal_user_email" className="block text-xs font-bold mb-1">
+                    Email
+                  </label>
+                  <input
+                    id="modal_user_email"
+                    type="email"
+                    value={userEmail}
+                    onChange={(e) => setUserEmail(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                  />
+                </div>
+              </div>
               <div>
-                <label htmlFor="user-password-input" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  {editingUserId ? 'New PIN / Password (Leave blank to keep current)' : 'POS PIN / Password'}
+                <label htmlFor="modal_user_password" className="block text-xs font-bold mb-1">
+                  {editingUserId ? 'New Password (optional)' : 'Password *'}
                 </label>
                 <input
-                  id="user-password-input"
+                  id="modal_user_password"
                   type="password"
                   required={!editingUserId}
                   value={userPassword}
                   onChange={(e) => setUserPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
-                  className="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:ring-2 focus:ring-emerald-500"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                 />
               </div>
-
-              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2">
+              <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowUserModal(false)}
-                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSavingUser}
-                  className="px-5 py-2 bg-emerald-800 hover:bg-emerald-900 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors shadow-xs"
+                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold"
                 >
-                  {isSavingUser ? 'Saving...' : editingUserId ? 'Save Changes' : 'Create Operator'}
+                  {isSavingUser ? 'Saving...' : 'Save Operator'}
                 </button>
               </div>
             </form>
@@ -1565,6 +1370,35 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
+      {/* Revoke Operator Confirmation Modal */}
+      {pendingDeleteUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 w-full max-w-sm p-5 shadow-xl space-y-4">
+            <h3 className="text-sm font-black text-slate-900 dark:text-white">
+              Revoke Operator Access?
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Remove POS login access for <strong>{pendingDeleteUser.name}</strong> (@{pendingDeleteUser.username})?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteUser(null)}
+                className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDeleteUser()}
+                className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold"
+              >
+                Remove Operator
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

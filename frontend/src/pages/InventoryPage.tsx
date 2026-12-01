@@ -658,6 +658,12 @@ export const InventoryPage: React.FC = () => {
       return;
     }
 
+    const cleanHsn = sanitizeCodeInput(editingProduct.hsn_code || '', 30).trim();
+    if (catConfig.hsnRequired && !cleanHsn) {
+      alert(`HSN Code is mandatory for ${catConfig.label} products.`);
+      return;
+    }
+
     const cleanBatch = sanitizeCodeInput(editingProduct.batch_number || '', 60).trim();
     if (catConfig.batchField.required && !cleanBatch) {
       alert(`${catConfig.batchField.label} is mandatory for ${catConfig.label} products.`);
@@ -764,25 +770,34 @@ export const InventoryPage: React.FC = () => {
 
     setRefillSubmitting(true);
     try {
-      await productsApi.refillStock({
+      const cleanBatch = sanitizeCodeInput(refillBatch, 60).trim();
+      const res = await productsApi.refillStock({
         product_id: refillProductId,
         quantity: clampNonNegative(refillQty),
         unit: normalizeUnit(refillUnit),
         company_name: cleanCompany || undefined,
         trade_name: cleanTrade || undefined,
-        batch_number: sanitizeCodeInput(refillBatch, 60),
+        batch_number: cleanBatch || undefined,
         manufacture_date: refillCategoryConfig.dateFields.showMfgDate ? refillMfgDate || undefined : undefined,
-        expiry_date: refillCategoryConfig.dateFields.showExpiryDate ? refillExpiry : undefined,
+        expiry_date: refillCategoryConfig.dateFields.showExpiryDate ? (refillExpiry || undefined) : undefined,
         purchase_price: clampNonNegative(refillPurchasePrice),
         selling_price: clampNonNegative(refillSellingPrice),
         mrp: clampNonNegative(refillMrp),
-        supplier_name: sanitizeTextInput(refillSupplier, 200),
-        invoice_number: sanitizeCodeInput(refillInvoice, 60),
-        notes: sanitizeTextInput(refillNotes, 400),
+        supplier_name: sanitizeTextInput(refillSupplier, 200) || undefined,
+        invoice_number: sanitizeCodeInput(refillInvoice, 60) || undefined,
+        notes: sanitizeTextInput(refillNotes, 400) || undefined,
       });
+      if (res?.product?.id) {
+        const updatedProd = res.product;
+        setPageItems((prev) => prev.map((p) => (p.id === updatedProd.id ? updatedProd : p)));
+        setCatalog((prev) => prev.map((p) => (p.id === updatedProd.id ? updatedProd : p)));
+      }
       setIsRefillModalOpen(false);
-      void loadProducts();
-      alert('Stock successfully refilled and purchase inward recorded!');
+      await loadProducts();
+      alert(
+        res?.message ||
+          `Stock refilled (+${refillQty} ${normalizeUnit(refillUnit)}). Total stock: ${res?.product?.current_stock ?? ''}`
+      );
     } catch (err: any) {
       alert(getErrorMessage(err, 'Failed to refill stock'));
     } finally {
@@ -1533,6 +1548,16 @@ export const InventoryPage: React.FC = () => {
                                   Mfg: {p.manufacture_date}
                                 </span>
                               )}
+                              {(p.batches?.filter((b) => safeNumber(b.current_stock) > 0).length || 0) > 1 && (
+                                <span className="text-[10px] font-mono text-emerald-700 dark:text-emerald-400 mt-0.5">
+                                  {p.batches!.filter((b) => safeNumber(b.current_stock) > 0).length} Batches:{' '}
+                                  {p.batches!
+                                    .filter((b) => safeNumber(b.current_stock) > 0)
+                                    .slice(0, 3)
+                                    .map((b) => `${b.batch_number} (${safeNumber(b.current_stock)})`)
+                                    .join(' • ')}
+                                </span>
+                              )}
                               <div className="mt-1">
                                 <span className={`font-label-badge text-label-badge px-2 py-0.5 rounded-full font-bold inline-flex items-center gap-1 ${expiryBadge.colorClass}`}>
                                   <Clock className="w-3 h-3" />
@@ -2084,7 +2109,7 @@ export const InventoryPage: React.FC = () => {
                     id="refill-qty"
                     type="number"
                     step="0.01"
-                    min="0.1"
+                    min="0.01"
                     required
                     value={refillQty}
                     onChange={(e) => setRefillQty(Number.parseFloat(e.target.value) || 0)}
@@ -2170,7 +2195,7 @@ export const InventoryPage: React.FC = () => {
                   <input
                     id="refill-purchase-price"
                     type="number"
-                    step="0.5"
+                    step="0.01"
                     min="0"
                     value={refillPurchasePrice}
                     onChange={(e) => setRefillPurchasePrice(Number.parseFloat(e.target.value) || 0)}
@@ -2184,7 +2209,7 @@ export const InventoryPage: React.FC = () => {
                   <input
                     id="refill-selling-price"
                     type="number"
-                    step="0.5"
+                    step="0.01"
                     min="0"
                     value={refillSellingPrice}
                     onChange={(e) => setRefillSellingPrice(Number.parseFloat(e.target.value) || 0)}
@@ -2198,7 +2223,7 @@ export const InventoryPage: React.FC = () => {
                   <input
                     id="refill-mrp"
                     type="number"
-                    step="0.5"
+                    step="0.01"
                     min="0"
                     value={refillMrp}
                     onChange={(e) => setRefillMrp(Number.parseFloat(e.target.value) || 0)}

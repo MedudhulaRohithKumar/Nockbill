@@ -211,6 +211,58 @@ async function runFrontendSuite() {
   totalAssertions += 2;
   console.log('✓ [Test 3h] Trusted Types default policy hardening & subscription route guard verified');
 
+  // Test 3i: CustomSelect auto-close, AppLayout top-right profile + New Invoice branding,
+  // Khata mandatory mobile + item/bill discounts, Micronutrients 5% GST, Fertilizer mandatory HSN/Batch,
+  // and Settings Custom Invoice Templates studio
+  const customSelectTsx = fs.readFileSync(path.join(SRC_DIR, 'components/common/CustomSelect.tsx'), 'utf8');
+  const appLayoutTsx = fs.readFileSync(path.join(SRC_DIR, 'components/layout/AppLayout.tsx'), 'utf8');
+  const receiptModalTsx = fs.readFileSync(path.join(SRC_DIR, 'components/billing/InvoiceReceiptModal.tsx'), 'utf8');
+  const settingsTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/SettingsPage.tsx'), 'utf8');
+  const billingPosTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/BillingPage.tsx'), 'utf8');
+  const categoriesTs = fs.readFileSync(path.join(SRC_DIR, 'config/inventoryCategories.ts'), 'utf8');
+
+  assert.ok(
+    customSelectTsx.includes('role="option"') &&
+      customSelectTsx.includes('<button') &&
+      customSelectTsx.includes('e.stopPropagation()'),
+    'CustomSelect must render button role="option" with stopPropagation so label ancestors cannot re-open menus'
+  );
+  assert.ok(
+    appLayoutTsx.includes('New Invoice') &&
+      !appLayoutTsx.includes('New Fertilizer Bill') &&
+      appLayoutTsx.includes('profileMenuRef') &&
+      appLayoutTsx.includes('showProfileMenu'),
+    'AppLayout must label POS action New Invoice and host user profile dropdown in top-right header'
+  );
+  assert.ok(
+    receiptModalTsx.includes('Powered by NockBill') &&
+      !receiptModalTsx.includes('Fertilizer Bill'),
+    'InvoiceReceiptModal must display Powered by NockBill footer and omit Fertilizer Bill title'
+  );
+  assert.ok(
+    settingsTsx.includes('CLASSIC_GST') &&
+      settingsTsx.includes('MODERN_CORPORATE') &&
+      settingsTsx.includes('COMPACT_RETAIL') &&
+      settingsTsx.includes('THERMAL_80MM') &&
+      settingsTsx.includes('<InvoiceDocumentView') &&
+      !settingsTsx.includes('Morpho MSO-1300'),
+    'SettingsPage must provide streamlined 4-tab studio with all 4 invoice templates and InvoiceDocumentView live preview'
+  );
+  assert.ok(
+    billingPosTsx.includes('bill_discount_percent') &&
+      billingPosTsx.includes('bill_discount_amount') &&
+      billingPosTsx.includes('discount_mode') &&
+      billingPosTsx.includes('10-digit farmer mobile number'),
+    'BillingPage must support per-item and overall bill %/Rs discounts and mandatory Khata mobile check'
+  );
+  assert.ok(
+    categoriesTs.includes('hsnRequired: true') &&
+      categoriesTs.includes('defaultGstRate: 5'),
+    'inventoryCategories.ts must enforce Fertilizer hsnRequired and 5% GST for Micronutrients'
+  );
+  totalAssertions += 6;
+  console.log('✓ [Test 3i] Dropdown auto-close, POS branding/discounts, Khata mobile, Fertilizer HSN/Batch, Micronutrients 5%, & Invoice Studio verified');
+
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;
   console.log(`✓ [Test 3c] Executed frontend TypeScript runtime unit tests (${runtimeAssertions} assertions passed)`);

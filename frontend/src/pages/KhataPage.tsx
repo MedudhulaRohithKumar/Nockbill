@@ -510,7 +510,8 @@ export const KhataPage: React.FC = () => {
                     role="option"
                     aria-selected={isSelected}
                     type="button"
-                    onClick={() => {
+                    onClick={(e) => {
+                      e.stopPropagation();
                       handleTabChange(opt.id);
                       setIsDropdownOpen(false);
                     }}

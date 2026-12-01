@@ -212,7 +212,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label htmlFor="edit-prod-hsn" className="font-semibold text-slate-700 dark:text-slate-200">
-                    HSN Code
+                    HSN Code{categoryConfig.hsnRequired && <span className="text-red-500 ml-0.5">*</span>}
                   </label>
                   <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
                     {categoryConfig.hsnPrefixHint}
@@ -221,6 +221,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 <input
                   id="edit-prod-hsn"
                   type="text"
+                  required={categoryConfig.hsnRequired}
                   value={editingProduct.hsn_code ?? ''}
                   onChange={(e) => setEditingProduct({ ...editingProduct, hsn_code: e.target.value })}
                   placeholder={categoryConfig.placeholders.hsnCode}
