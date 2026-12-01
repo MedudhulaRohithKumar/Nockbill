@@ -1103,19 +1103,22 @@ passwords across unencrypted emails or chat messages.
                     </button>
                   </div>
                   <div className="grid grid-cols-12 gap-1.5 items-center">
-                    <div className="col-span-7 relative h-8 rounded-lg overflow-hidden border border-white/30 bg-black/60 flex items-center justify-center shadow-inner select-none">
+                    <div
+                      data-keep-light="true"
+                      className="col-span-7 relative h-11 rounded-lg overflow-hidden border border-white/30 bg-[#f6fbf8] flex items-center justify-center shadow-inner select-none"
+                    >
                       {captchaImage ? (
                         <img
                           src={captchaImage}
                           alt="Security CAPTCHA Challenge"
                           draggable={false}
                           onContextMenu={(e) => e.preventDefault()}
-                          className={`w-full h-full object-cover select-none pointer-events-none transition-opacity duration-200 ${
+                          className={`w-full h-full object-contain select-none pointer-events-none transition-opacity duration-200 ${
                             captchaLoading ? 'opacity-40' : 'opacity-100'
                           }`}
                         />
                       ) : (
-                        <span className="text-[9px] text-slate-400 font-medium">
+                        <span className="text-[9px] text-slate-600 font-medium">
                           {captchaLoading ? 'Generating...' : 'Unavailable'}
                         </span>
                       )}
@@ -1130,11 +1133,11 @@ passwords across unencrypted emails or chat messages.
                         spellCheck={false}
                         value={captchaCode}
                         onChange={(e) => setCaptchaCode(sanitizeCaptchaCode(e.target.value))}
-                        className="luminous-input w-full h-8 px-1.5 text-center font-mono text-sm font-black tracking-[0.12em] text-white uppercase"
+                        className="luminous-input w-full h-11 px-1.5 text-center font-mono text-sm font-black tracking-[0.12em] text-white uppercase"
                         placeholder="6-CHAR"
                       />
                       {captchaCode.length === CAPTCHA_LENGTH && (
-                        <CheckCircle2 className="w-3 h-3 text-emerald-400 absolute right-1 top-2 pointer-events-none" />
+                        <CheckCircle2 className="w-3 h-3 text-emerald-400 absolute right-1 top-3.5 pointer-events-none" />
                       )}
                     </div>
                   </div>

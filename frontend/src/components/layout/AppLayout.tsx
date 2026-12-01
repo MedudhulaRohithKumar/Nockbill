@@ -35,6 +35,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useShop } from '../../context/ShopContext';
 import { reportsApi } from '../../api';
+import { StoreNotification } from '../../types';
 import { formatCurrency } from '../../utils/formatters';
 
 interface NavFlyoutItem {
@@ -62,6 +63,9 @@ export const AppLayout: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isRefreshingTelemetry, setIsRefreshingTelemetry] = useState(false);
   const [showNotificationToast, setShowNotificationToast] = useState(false);
+  const [notifications, setNotifications] = useState<StoreNotification[]>([]);
+  const [readNotificationIds, setReadNotificationIds] = useState<string[]>([]);
+  const [loadingNotifications, setLoadingNotifications] = useState(true);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [dismissedFlyoutTo, setDismissedFlyoutTo] = useState<string | null>(null);
   const notificationMenuRef = useRef<HTMLDivElement>(null);
@@ -101,17 +105,45 @@ export const AppLayout: React.FC = () => {
 
   const isOwner = (user?.role || '').toLowerCase() === 'owner';
 
-  // Fetch live counter telemetry
+  // Fetch live counter telemetry and store notifications
   const fetchTelemetry = useCallback(async () => {
     setIsRefreshingTelemetry(true);
+    setLoadingNotifications(true);
     try {
-      await reportsApi.getDashboard();
+      const [, notifRes] = await Promise.allSettled([
+        reportsApi.getDashboard(),
+        reportsApi.getNotifications(),
+      ]);
+      if (notifRes.status === 'fulfilled' && Array.isArray(notifRes.value?.notifications)) {
+        setNotifications(notifRes.value.notifications);
+      }
     } catch {
       // Telemetry sync
     } finally {
       setIsRefreshingTelemetry(false);
+      setLoadingNotifications(false);
     }
   }, []);
+
+  const unreadNotifications = useMemo(
+    () => notifications.filter((n) => !readNotificationIds.includes(n.id)),
+    [notifications, readNotificationIds]
+  );
+
+  const criticalOrWarningUnread = useMemo(
+    () => unreadNotifications.filter((n) => n.severity === 'critical' || n.severity === 'warning').length,
+    [unreadNotifications]
+  );
+
+  const handleNotificationClick = (item: StoreNotification) => {
+    setReadNotificationIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+    setShowNotificationToast(false);
+    navigate(item.route);
+  };
+
+  const handleMarkAllRead = () => {
+    setReadNotificationIds(notifications.map((n) => n.id));
+  };
 
   useEffect(() => {
     void fetchTelemetry();
@@ -570,20 +602,110 @@ export const AppLayout: React.FC = () => {
               className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 flex items-center justify-center rounded-xl border border-outline-variant/30 dark:border-slate-800 bg-surface-container-lowest dark:bg-slate-800 p-2 text-on-surface-variant dark:text-slate-300 hover:text-primary transition-all relative"
             >
               <Bell className="h-4 w-4" />
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-critical-rose" />
+              {unreadNotifications.length > 0 && (
+                <span
+                  aria-label={`${unreadNotifications.length} unread store notifications`}
+                  className={`absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-black text-white flex items-center justify-center shadow-xs ${
+                    criticalOrWarningUnread > 0 ? 'bg-critical-rose' : 'bg-emerald-600'
+                  }`}
+                >
+                  {unreadNotifications.length > 9 ? '9+' : unreadNotifications.length}
+                </span>
+              )}
             </button>
 
             {showNotificationToast && (
-              <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[4.25rem] sm:top-auto sm:mt-2 sm:w-72 bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-3 z-50 text-xs">
-                <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100 dark:border-slate-800 font-bold text-slate-800 dark:text-slate-100">
-                  <span>Store Notifications</span>
-                  <span className="text-[10px] text-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-300 px-1.5 py-0.5 rounded font-mono">1 NEW</span>
-                </div>
-                <div className="space-y-2">
-                  <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700">
-                    <p className="font-semibold text-slate-900 dark:text-white">Kharif Cycle Active</p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Kharif seasonal catalog and fertilizer quota limits updated.</p>
+              <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[4.25rem] sm:top-auto sm:mt-2 sm:w-96 max-h-[70dvh] flex flex-col bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-3 z-50 text-xs">
+                <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100 dark:border-slate-800 shrink-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-slate-800 dark:text-slate-100">Store Notifications</span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold ${
+                        unreadNotifications.length > 0
+                          ? criticalOrWarningUnread > 0
+                            ? 'text-rose-700 bg-rose-50 dark:bg-rose-950/60 dark:text-rose-300'
+                            : 'text-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'text-slate-600 bg-slate-100 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {unreadNotifications.length > 0 ? `${unreadNotifications.length} NEW` : 'ALL CAUGHT UP'}
+                    </span>
                   </div>
+                  <div className="flex items-center gap-1.5">
+                    {unreadNotifications.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkAllRead}
+                        className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline px-1.5 py-0.5 rounded cursor-pointer"
+                      >
+                        Mark all read
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void fetchTelemetry()}
+                      disabled={isRefreshingTelemetry}
+                      aria-label="Refresh Store Notifications"
+                      className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:text-primary px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isRefreshingTelemetry ? 'animate-spin' : ''}`} />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-y-auto space-y-2 pr-0.5">
+                  {loadingNotifications && notifications.length === 0 ? (
+                    <div className="py-6 text-center text-slate-500 dark:text-slate-400">
+                      Checking stock, expiry, Khata &amp; compliance alerts...
+                    </div>
+                  ) : notifications.length === 0 ? (
+                    <div className="py-6 text-center text-slate-500 dark:text-slate-400">
+                      All operations look healthy. No pending store alerts right now.
+                    </div>
+                  ) : (
+                    notifications.map((item) => {
+                      const isRead = readNotificationIds.includes(item.id);
+                      const dotClass =
+                        item.severity === 'critical'
+                          ? 'bg-rose-500'
+                          : item.severity === 'warning'
+                          ? 'bg-amber-500'
+                          : item.severity === 'success'
+                          ? 'bg-emerald-500'
+                          : 'bg-sky-500';
+                      const cardTone =
+                        item.severity === 'critical'
+                          ? 'border-rose-200/80 dark:border-rose-900/60 bg-rose-50/40 dark:bg-rose-950/25'
+                          : item.severity === 'warning'
+                          ? 'border-amber-200/80 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/20'
+                          : 'border-slate-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-800';
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleNotificationClick(item)}
+                          className={`w-full text-left p-2.5 rounded-xl border transition-all hover:border-emerald-400 dark:hover:border-emerald-500 flex items-start gap-2.5 cursor-pointer ${cardTone} ${
+                            isRead ? 'opacity-70' : ''
+                          }`}
+                        >
+                          <span className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="font-semibold text-slate-900 dark:text-white truncate">{item.title}</p>
+                              <span className="text-[9px] font-mono uppercase font-bold px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900/80 text-slate-700 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700 shrink-0">
+                                {item.category}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 leading-snug">
+                              {item.message}
+                            </p>
+                          </div>
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-1" />
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               </div>
             )}

@@ -758,19 +758,17 @@ export const LoginPage: React.FC = () => {
 
                   {/* CAPTCHA Box Grid */}
                   <div className="grid grid-cols-12 gap-2 items-center">
-                    {/* Distorted Graphic Style CAPTCHA Image Container (Zero <img> tags) */}
-                    <div 
-                      className="col-span-7 h-10 rounded-xl bg-forest-950 border border-emerald-500/25 relative overflow-hidden flex items-center justify-center select-none captcha-noise"
+                    {/* Server-rendered CAPTCHA Image Container (Zero <img> tags) */}
+                    <div
+                      data-keep-light="true"
+                      className="col-span-7 h-12 rounded-xl bg-[#f6fbf8] border border-emerald-500/30 relative overflow-hidden flex items-center justify-center select-none"
                       style={captchaImage ? { backgroundImage: `url(${captchaImage})`, backgroundSize: 'contain', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' } : undefined}
                     >
-                      {/* Abstract distorted lines */}
-                      <svg className="absolute inset-0 w-full h-full pointer-events-none opacity-40" viewBox="0 0 160 40">
-                        <path d="M0,22 Q30,5 70,28 T160,18" fill="none" stroke="#34d399" strokeWidth="1.8" />
-                        <path d="M0,8 Q45,35 90,12 T160,25" fill="none" stroke="#38bdf8" strokeWidth="1.5" />
-                        <path d="M10,38 Q80,2 150,30" fill="none" stroke="#f59e0b" strokeWidth="1.2" />
-                      </svg>
+                      {!captchaImage && !captchaLoading && (
+                        <span className="text-[10px] font-mono text-slate-600">Loading...</span>
+                      )}
                       {captchaLoading && (
-                        <span className="text-[10px] font-mono text-emerald-300 z-10 bg-black/60 px-2 py-0.5 rounded">
+                        <span className="text-[10px] font-mono text-emerald-900 z-10 bg-white/85 px-2 py-0.5 rounded">
                           Refreshing...
                         </span>
                       )}
@@ -792,7 +790,7 @@ export const LoginPage: React.FC = () => {
                           setCaptchaCode(sanitized);
                         }}
                         placeholder="6-CHAR"
-                        className="agro-input w-full text-center py-2 text-xs font-mono font-bold tracking-widest uppercase rounded-xl text-emerald-100 placeholder:text-emerald-500/30"
+                        className="agro-input w-full h-12 text-center py-2 text-xs font-mono font-bold tracking-widest uppercase rounded-xl text-emerald-100 placeholder:text-emerald-500/30"
                       />
                       <span className={`absolute -bottom-4 right-1 text-[9px] font-mono transition-colors ${captchaCode.length === 6 ? 'text-emerald-300 font-bold' : 'text-emerald-400/60'}`}>
                         {captchaCode.length}/6

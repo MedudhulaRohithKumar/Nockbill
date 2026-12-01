@@ -94,6 +94,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     void initAuth();
   }, []);
 
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      localStorage.removeItem('shop_settings');
+      setUser(null);
+      setToken(null);
+    };
+    window.addEventListener('nockbill:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('nockbill:unauthorized', handleUnauthorized);
+  }, []);
+
   const login = async (
     username: string,
     password: string,

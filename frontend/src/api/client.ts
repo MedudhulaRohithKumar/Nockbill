@@ -50,7 +50,7 @@ api.interceptors.response.use(
       if (!isAuthEndpoint && !isAuthPage) {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
-        window.location.href = '/login';
+        window.dispatchEvent(new CustomEvent('nockbill:unauthorized'));
       }
     }
     return Promise.reject(error);

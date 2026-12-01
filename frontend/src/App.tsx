@@ -1,5 +1,5 @@
-import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { Suspense, lazy, useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ShopProvider } from './context/ShopContext';
 import { ToastProvider } from './context/ToastContext';
@@ -76,10 +76,103 @@ const PermissionRoute: React.FC<{
   return <ErrorBoundary>{children}</ErrorBoundary>;
 };
 
+const ROUTE_META: Record<string, { title: string; description: string }> = {
+  '/': {
+    title: 'NockBill Solutions — Retail Billing, Inventory & GST Suite',
+    description: 'NockBill Solutions — Retail Billing, Batch Stock, Code-128 Thermal Labels & GST Suite',
+  },
+  '/login': {
+    title: 'Sign In — NockBill Solutions',
+    description: 'Sign in to NockBill Solutions Agro Billing ERP counter and store console.',
+  },
+  '/register': {
+    title: 'Open Store Account — NockBill Solutions',
+    description: 'Create a NockBill Solutions store account for rapid POS billing, batch inventory, and GST compliance.',
+  },
+  '/subscription': {
+    title: 'Plan & Subscription — NockBill Solutions',
+    description: 'Activate and manage your NockBill Solutions Agro Billing ERP subscription.',
+  },
+  '/dashboard': {
+    title: 'Dashboard — NockBill Solutions',
+    description: 'Live daily revenue, stock alerts, Khata dues, and Agri Doctor recommendations.',
+  },
+  '/billing': {
+    title: 'POS Billing — NockBill Solutions',
+    description: 'Fast counter POS billing with barcode scanning, splits, discounts, and ESC/POS or A4 GST invoices.',
+  },
+  '/pos': {
+    title: 'POS Terminal — NockBill Solutions',
+    description: 'Fast counter POS billing with barcode scanning, splits, discounts, and ESC/POS or A4 GST invoices.',
+  },
+  '/inventory': {
+    title: 'Stock & Inventory — NockBill Solutions',
+    description: 'Batch stock management, FEFO/FIFO rotation, refills, and thermal barcode labels.',
+  },
+  '/products': {
+    title: 'Product Catalog — NockBill Solutions',
+    description: 'Manage fertilizer, pesticide, seed, micronutrient, and agricultural input SKUs.',
+  },
+  '/khata': {
+    title: 'Farmer Khata & Form O — NockBill Solutions',
+    description: 'Farmer credit ledger, supplier payables, cashier shift handover, and statutory Form O register.',
+  },
+  '/campaigns': {
+    title: 'WhatsApp Broadcast — NockBill Solutions',
+    description: 'Seasonal English crop advisory and farmer payment reminder WhatsApp broadcasts.',
+  },
+  '/marketing': {
+    title: 'WhatsApp Broadcast — NockBill Solutions',
+    description: 'Seasonal English crop advisory and farmer payment reminder WhatsApp broadcasts.',
+  },
+  '/returns': {
+    title: 'Sales Returns — NockBill Solutions',
+    description: 'Process customer sales returns, batch restocks, and credit refund notes.',
+  },
+  '/sales-returns': {
+    title: 'Sales Returns — NockBill Solutions',
+    description: 'Process customer sales returns, batch restocks, and credit refund notes.',
+  },
+  '/purchases': {
+    title: 'Inward Purchases — NockBill Solutions',
+    description: 'Distributor purchase invoices, landed costing, and inward batch stock entry.',
+  },
+  '/price-lists': {
+    title: 'Price Lists — NockBill Solutions',
+    description: 'Configure tiered farmer retail, wholesale, and bulk rate cards.',
+  },
+  '/reports': {
+    title: 'GST & Financial Reports — NockBill Solutions',
+    description: 'Export GSTR-1, GSTR-3B, profit and loss, and statutory stock valuation reports.',
+  },
+  '/analytics': {
+    title: 'Analytics — NockBill Solutions',
+    description: 'Real-time store category share, margin performance, and credit aging analytics.',
+  },
+  '/settings': {
+    title: 'Store Settings & Staff Access — NockBill Solutions',
+    description: 'Configure store profile, statutory licenses, custom invoice templates, and staff RBAC permissions.',
+  },
+};
+
+const RouteMetaSync: React.FC = () => {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const meta = ROUTE_META[pathname] || ROUTE_META['/'];
+    document.title = meta.title;
+    const descEl = document.querySelector('meta[name="description"]');
+    if (descEl) {
+      descEl.setAttribute('content', meta.description);
+    }
+  }, [pathname]);
+  return null;
+};
+
 export const App: React.FC = () => {
   return (
     <ErrorBoundary>
       <BrowserRouter>
+        <RouteMetaSync />
         <AuthProvider>
           <ShopProvider>
             <ToastProvider>

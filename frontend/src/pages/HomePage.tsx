@@ -19,7 +19,9 @@ import {
   AlertTriangle,
   Check, 
   Zap,
-  Cpu
+  Cpu,
+  Sun,
+  Moon
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { agriDoctorApi, getErrorMessage } from '../api';
@@ -67,7 +69,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Executive Live Dashboard',
         path: '/dashboard',
         badge: 'Real-Time Telemetry',
-        badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+        badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700/60',
         summary: 'Live daily revenue, gross profit margins, outstanding credit totals, and cashier drawer balances.',
         detail: 'Instant graphical overview of counter footfall, fast-moving fertilizer rankings, and cashier till status updated with zero page refresh.',
       },
@@ -77,7 +79,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'New Bill (POS) Quick Checkout',
         path: '/billing',
         badge: '3-Sec Billing',
-        badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+        badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700/60',
         summary: 'High-speed keyboard billing with barcode gun scanning, split Cash + UPI payments, and batch auto-allocation.',
         detail: 'Single-keystroke F1 counter checkout. Automatically computes statutory HSN taxes and prints 80mm ESC/POS thermal slips or full A4 GST invoices.',
         shortcut: 'F1 Key',
@@ -88,7 +90,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Sales Returns & Credit Vouchers',
         path: '/returns',
         badge: 'Auto-Restock',
-        badgeColor: 'bg-rose-100 text-rose-800 border-rose-200',
+        badgeColor: 'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/80 dark:text-rose-300 dark:border-rose-700/60',
         summary: 'Instant original invoice lookup, partial bag returns, inventory auto-restock, and farmer refund notes.',
         detail: 'Enables smooth customer returns of unused seed or fertilizer bags with batch verification, automatically restoring godown stock and adjusting the farmer credit ledger.',
       },
@@ -109,7 +111,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Farmer Credit Ledger (Khata)',
         path: '/khata?tab=farmers',
         badge: 'Credit Recovery',
-        badgeColor: 'bg-amber-100 text-amber-800 border-amber-200',
+        badgeColor: 'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/80 dark:text-amber-300 dark:border-amber-700/60',
         summary: 'Farmer-wise credit tracking, repayment receipts, and 1-click WhatsApp payment reminders with dynamic UPI QR.',
         detail: 'Eliminates paper credit diaries. Tracks season-long agricultural credit, partial repayments, and dispatches automated payment reminders with direct UPI payment links.',
       },
@@ -119,7 +121,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Supplier Payables Ledger (Khata)',
         path: '/khata?tab=suppliers',
         badge: 'Payables Control',
-        badgeColor: 'bg-blue-100 text-blue-800 border-blue-200',
+        badgeColor: 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-950/80 dark:text-blue-300 dark:border-blue-700/60',
         summary: 'Inward distributor invoices, pending supplier payables, payout logs, and vendor balance reconciliations.',
         detail: 'Records credit days and payment due dates for major fertilizer and agrochemical manufacturing companies, avoiding overdue interest charges.',
       },
@@ -129,7 +131,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: '1-Click Agri Catalog & Clearance',
         path: '/khata?tab=catalog',
         badge: 'Expiry Watch',
-        badgeColor: 'bg-purple-100 text-purple-800 border-purple-200',
+        badgeColor: 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/80 dark:text-purple-300 dark:border-purple-700/60',
         summary: '500+ pre-seeded fertilizers, seeds, and agrochemicals with automated 90-day expiry clearance alerts.',
         detail: 'Instantly imports verified products with pre-configured HSN codes and GST rates. Automated clearance warnings alert store owners to discount near-expiry batches.',
       },
@@ -139,7 +141,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Cashier Shift Handover',
         path: '/khata?tab=handover',
         badge: 'Till Security',
-        badgeColor: 'bg-slate-100 text-slate-800 border-slate-200',
+        badgeColor: 'bg-slate-100 text-slate-800 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
         summary: 'Morning/evening cash drawer reconciliation, denomination counting, and cash handover audit trails.',
         detail: 'Prevents register leakage between shifts. Cashiers log exact physical currency denominations and reconcile with billed cash sales before closing the till.',
       },
@@ -149,7 +151,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Agri Inspector Register (Form O)',
         path: '/khata?tab=compliance',
         badge: 'Statutory FCO',
-        badgeColor: 'bg-sky-100 text-sky-800 border-sky-200',
+        badgeColor: 'bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/80 dark:text-sky-300 dark:border-sky-700/60',
         summary: 'Fertilizer Control Order (FCO 1985) digital statutory register for Agriculture Officers and inspections.',
         detail: 'Mandatory statutory register capturing manufacturer license numbers, batch numbers, expiry dates, chemical active percentages, and farmer landholding records.',
       },
@@ -170,7 +172,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Fertilizer Category',
         path: '/inventory?category=Fertilizer',
         badge: '5% GST Rate',
-        badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+        badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700/60',
         summary: 'Urea, DAP, MOP, SSP, NPK complexes, and water-soluble fertilizers with strict batch tracking.',
         detail: 'Category-assigned 5% GST with HSN 3102/3105. Batch-wise tracking of 45kg/50kg bags with FEFO/FIFO rotation.',
         gstRate: '5%',
@@ -181,7 +183,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Pesticide Category',
         path: '/inventory?category=Pesticide',
         badge: '18% GST Rate',
-        badgeColor: 'bg-rose-100 text-rose-800 border-rose-200',
+        badgeColor: 'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/80 dark:text-rose-300 dark:border-rose-700/60',
         summary: 'Insecticides, fungicides, herbicides, and weedicides with technical chemical active tracking.',
         detail: 'Category-assigned 18% GST with HSN 3808. Strict FEFO expiry enforcement under the Insecticides Act 1968.',
         gstRate: '18%',
@@ -192,7 +194,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Seeds Category',
         path: '/inventory?category=Seeds',
         badge: '0% GST (Exempt)',
-        badgeColor: 'bg-teal-100 text-teal-800 border-teal-200',
+        badgeColor: 'bg-teal-100 text-teal-800 border-teal-200 dark:bg-teal-950/80 dark:text-teal-300 dark:border-teal-700/60',
         summary: 'Hybrid seeds, certified field crop varieties with lot numbers, purity, and germination validity.',
         detail: 'Zero tax (0% GST) with HSN 1209. FEFO lot-number rotation, germination validity periods, and seed certification registry.',
         gstRate: '0%',
@@ -202,11 +204,11 @@ export const STACKED_CARDS: StackedCard[] = [
         code: 'MOD-12',
         name: 'Micronutrients Category',
         path: '/inventory?category=Micronutrients',
-        badge: '12% GST Rate',
-        badgeColor: 'bg-amber-100 text-amber-800 border-amber-200',
+        badge: '5% GST Rate',
+        badgeColor: 'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/80 dark:text-amber-300 dark:border-amber-700/60',
         summary: 'Chelated zinc, boron, ferrous, magnesium, and multi-micronutrient foliar spray formulations.',
-        detail: 'Category-assigned 12% GST rate with HSN 3824 and FEFO shelf-life rotation for foliar and basal nutrition.',
-        gstRate: '12%',
+        detail: 'Category-assigned 5% GST rate with HSN 3824 and FEFO shelf-life rotation for foliar and basal nutrition.',
+        gstRate: '5%',
       },
       {
         id: 'inv-bio-fertilizer',
@@ -214,7 +216,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Bio-Fertilizer Category',
         path: '/inventory?category=Bio-Fertilizer',
         badge: '5% GST Rate',
-        badgeColor: 'bg-lime-100 text-lime-800 border-lime-200',
+        badgeColor: 'bg-lime-100 text-lime-800 border-lime-200 dark:bg-lime-950/80 dark:text-lime-300 dark:border-lime-700/60',
         summary: 'Rhizobium, Azotobacter, PSB, mycorrhiza, and living organic microbial inoculants.',
         detail: 'Eco-friendly bio-fertilizers with 5% GST rate and strict FEFO shelf-life rotation for live microbial cultures.',
         gstRate: '5%',
@@ -225,7 +227,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Microgreens Category',
         path: '/inventory?category=Microgreens',
         badge: '5% GST Rate',
-        badgeColor: 'bg-cyan-100 text-cyan-800 border-cyan-200',
+        badgeColor: 'bg-cyan-100 text-cyan-800 border-cyan-200 dark:bg-cyan-950/80 dark:text-cyan-300 dark:border-cyan-700/60',
         summary: 'Microgreen seed kits, live punnets, growing trays, and harvest-dated specialty greens.',
         detail: 'Category-assigned 5% GST rate with FEFO harvest/lot expiry priority across punnets, trays, packets, and gram packs.',
         gstRate: '5%',
@@ -236,7 +238,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Organic Category',
         path: '/inventory?category=Organic',
         badge: '0% GST (Exempt)',
-        badgeColor: 'bg-green-100 text-green-800 border-green-200',
+        badgeColor: 'bg-green-100 text-green-800 border-green-200 dark:bg-green-950/80 dark:text-green-300 dark:border-green-700/60',
         summary: 'Neem cake, vermicompost, city compost, and organic soil health boosters.',
         detail: 'Zero GST rate on organic compost and soil enrichers with automatic FIFO/FEFO batch allocation.',
         gstRate: '0%',
@@ -247,7 +249,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Agri Equipment & Others',
         path: '/inventory?category=Others',
         badge: '0% GST (Exempt)',
-        badgeColor: 'bg-slate-100 text-slate-800 border-slate-200',
+        badgeColor: 'bg-slate-100 text-slate-800 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
         summary: 'Knapsack sprayers, battery pumps, safety masks, greenhouse tarpaulins, and irrigation fittings.',
         detail: 'General agri-implements and accessories with 0% GST and strict FIFO inward stock rotation.',
         gstRate: '0%',
@@ -269,7 +271,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'WhatsApp Broadcast Marketing',
         path: '/campaigns',
         badge: 'Seasonal Growth',
-        badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+        badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700/60',
         summary: 'Crop-stage seasonal broadcasts, disease alerts, new arrival broadcasts, and payment collections.',
         detail: 'Segment farmers by crop (Cotton, Paddy, Wheat, Chilli), village, or credit status. Dispatch personalized English advisory and payment reminder templates with one click.',
       },
@@ -290,7 +292,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Tiered Price Lists (Owner Locked)',
         path: '/price-lists',
         badge: 'Owner Locked',
-        badgeColor: 'bg-purple-100 text-purple-800 border-purple-200',
+        badgeColor: 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/80 dark:text-purple-300 dark:border-purple-700/60',
         summary: 'Multi-tier pricing rules: Farmer Retail, Cooperative Wholesale, Volume Discounts, and Special Sub-Dealer rates.',
         detail: 'Restricted to store owners. Prevents cashiers from altering negotiated wholesale or retail pricing margins at the counter.',
       },
@@ -300,7 +302,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Inward / Purchases & Landed Costing',
         path: '/purchases',
         badge: 'FIFO Costing',
-        badgeColor: 'bg-blue-100 text-blue-800 border-blue-200',
+        badgeColor: 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-950/80 dark:text-blue-300 dark:border-blue-700/60',
         summary: 'Supplier purchase invoice entry, batch creation, landed cost computation, and inventory auto-update.',
         detail: 'Automated FIFO cost accounting. Records transport freight charges, distributor invoice numbers, and auto-generates scannable product batches.',
       },
@@ -310,7 +312,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'GST & Financial Reports',
         path: '/reports',
         badge: 'GSTR-1 & 3B',
-        badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+        badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700/60',
         summary: 'Official monthly GSTR-1, GSTR-3B tax returns, HSN-wise sales summaries, and P&L balances.',
         detail: 'One-click export of GST-compliant Excel and PDF reports for your chartered accountant. Complete audit trails of all financial entries.',
       },
@@ -320,7 +322,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Live Analytics & Heatmaps',
         path: '/analytics',
         badge: 'Real-Time Telemetry',
-        badgeColor: 'bg-sky-100 text-sky-800 border-sky-200',
+        badgeColor: 'bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/80 dark:text-sky-300 dark:border-sky-700/60',
         summary: 'Category market share breakdowns, sales velocity curves, and aging credit recovery analytics.',
         detail: 'Visual representation of store performance, top farmer spending cohorts, seasonal demand forecasting, and inventory turnover ratios.',
       },
@@ -330,7 +332,7 @@ export const STACKED_CARDS: StackedCard[] = [
         name: 'Shop Management & IAM RBAC',
         path: '/settings',
         badge: 'Staff RBAC Access',
-        badgeColor: 'bg-purple-100 text-purple-800 border-purple-200',
+        badgeColor: 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/80 dark:text-purple-300 dark:border-purple-700/60',
         summary: 'Multi-user roles (Owner, Manager, Cashier, Agronomist), invoice template builder, and statutory licenses.',
         detail: 'Granular permissions, custom logo upload, thermal 80mm vs A4 template switcher, and statutory fertilizer, seed, and pesticide license registrations.',
       },
@@ -448,6 +450,34 @@ export const HomePage: React.FC = () => {
   // Stacking Card state
   const [activeCardIndex, setActiveCardIndex] = useState<number>(0);
   const [expandedFeatureId, setExpandedFeatureId] = useState<string | null>('billing');
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
+    if (typeof document !== 'undefined') {
+      return document.documentElement.classList.contains('dark') || !document.cookie.includes('theme=light');
+    }
+    return true;
+  });
+
+  useEffect(() => {
+    if (isDarkMode) {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+  }, [isDarkMode]);
+
+  const toggleDarkMode = () => {
+    setIsDarkMode((prev) => {
+      const next = !prev;
+      if (next) {
+        document.documentElement.classList.add('dark');
+        document.cookie = 'theme=dark;path=/;max-age=31536000';
+      } else {
+        document.documentElement.classList.remove('dark');
+        document.cookie = 'theme=light;path=/;max-age=31536000';
+      }
+      return next;
+    });
+  };
 
   // Public Agri Doctor Q&A + Reference Directory state
   const [selectedCrop, setSelectedCrop] = useState<string>('Cotton');
@@ -529,7 +559,7 @@ export const HomePage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#faf8ff] text-slate-900 font-sans selection:bg-emerald-700 selection:text-white">
+    <div className="min-h-screen bg-[#faf8ff] dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans selection:bg-emerald-700 selection:text-white transition-colors">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:px-4 focus:py-2 focus:bg-emerald-900 focus:text-white focus:rounded-xl font-bold text-xs shadow-lg"
@@ -544,17 +574,17 @@ export const HomePage: React.FC = () => {
           <Link
             to="/"
             aria-label="NockBill Agri ERP Home"
-            className="flex items-center gap-2 sm:gap-2.5 bg-white/95 hover:bg-white backdrop-blur-md px-3 sm:px-4 py-1.5 sm:py-2 rounded-full border border-slate-200/80 shadow-sm transition-all group shrink-0"
+            className="flex items-center gap-2 sm:gap-2.5 bg-white/95 dark:bg-slate-900/95 hover:bg-white dark:hover:bg-slate-900 backdrop-blur-md px-3 sm:px-4 py-1.5 sm:py-2 rounded-full border border-slate-200/80 dark:border-slate-700/80 shadow-sm transition-all group shrink-0"
           >
             <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-emerald-900 flex items-center justify-center text-emerald-200 shadow-inner shrink-0">
               <Sprout className="w-4 h-4 text-emerald-300" />
             </div>
             <div className="flex flex-col">
               <div className="flex items-baseline gap-1">
-                <span className="font-['Grandstander'] font-black text-lg sm:text-xl text-emerald-950 leading-none tracking-tight">
-                  Nock<span className="text-emerald-800">Bill</span>
+                <span className="font-['Grandstander'] font-black text-lg sm:text-xl text-emerald-950 dark:text-white leading-none tracking-tight">
+                  Nock<span className="text-emerald-800 dark:text-emerald-400">Bill</span>
                 </span>
-                <span className="hidden xs:inline text-[10px] font-mono uppercase tracking-widest text-emerald-900 font-black">
+                <span className="hidden xs:inline text-[10px] font-mono uppercase tracking-widest text-emerald-900 dark:text-emerald-300 font-black">
                   Agri ERP
                 </span>
               </div>
@@ -593,6 +623,15 @@ export const HomePage: React.FC = () => {
 
           {/* Right Action Buttons */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleDarkMode}
+              aria-label={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              className="w-9 h-9 rounded-full flex items-center justify-center bg-white/95 dark:bg-slate-900/95 text-slate-700 dark:text-amber-300 border border-slate-200/80 dark:border-slate-700/80 shadow-sm hover:bg-white dark:hover:bg-slate-800 transition-all cursor-pointer shrink-0"
+            >
+              {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
             {isAuthenticated ? (
               <Link
                 to="/dashboard"
@@ -611,10 +650,11 @@ export const HomePage: React.FC = () => {
                 </Link>
                 <Link
                   to="/register"
-                  className="flex items-center gap-1 sm:gap-1.5 px-3 sm:px-4 py-2 rounded-full font-bold text-xs bg-white text-emerald-800 shadow-md hover:bg-emerald-50 border border-emerald-200 transition-all transform hover:-translate-y-0.5 whitespace-nowrap"
+                  data-keep-light="true"
+                  className="flex items-center gap-1 sm:gap-1.5 px-3 sm:px-4 py-2 rounded-full font-bold text-xs bg-white dark:bg-emerald-400 text-emerald-800 dark:text-emerald-950 shadow-md hover:bg-emerald-50 dark:hover:bg-emerald-300 border border-emerald-200 dark:border-emerald-300 transition-all transform hover:-translate-y-0.5 whitespace-nowrap"
                 >
                   <span>Open Store</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-emerald-800 shrink-0" />
+                  <ArrowRight className="w-3.5 h-3.5 text-emerald-800 dark:text-emerald-950 shrink-0" />
                 </Link>
               </>
             )}
@@ -697,7 +737,8 @@ export const HomePage: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-3.5 mt-6">
                   <Link
                     to="/register"
-                    className="flex items-center justify-center px-7 py-3 rounded-full bg-white text-emerald-800 font-black text-xs sm:text-sm shadow-xl hover:bg-emerald-50 transition-all duration-200 transform hover:-translate-y-0.5 cursor-pointer"
+                    data-keep-light="true"
+                    className="flex items-center justify-center px-7 py-3 rounded-full bg-white dark:bg-emerald-400 text-emerald-800 dark:text-emerald-950 font-black text-xs sm:text-sm shadow-xl hover:bg-emerald-50 dark:hover:bg-emerald-300 transition-all duration-200 transform hover:-translate-y-0.5 cursor-pointer"
                   >
                     Open Your Store
                   </Link>
@@ -706,7 +747,7 @@ export const HomePage: React.FC = () => {
                     href="#platform-features"
                     className="group flex items-center justify-center gap-2 px-5 py-3 rounded-full bg-emerald-200 hover:bg-emerald-100 border border-emerald-300 shadow-lg transition-all duration-200 transform hover:-translate-y-0.5 cursor-pointer"
                   >
-                    <div className="w-5 h-5 rounded-full bg-white flex items-center justify-center shadow-sm">
+                    <div data-keep-light="true" className="w-5 h-5 rounded-full bg-white flex items-center justify-center shadow-sm">
                       <Play className="w-3 h-3 fill-emerald-900 text-emerald-900 ml-0.5" />
                     </div>
                     <span className="font-bold text-emerald-950 text-xs sm:text-sm">
@@ -867,17 +908,17 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* ─── COMPANY MISSION & VISION SECTION (Stats removed per user request) ─── */}
-      <section id="mission-vision" className="w-full py-16 px-4 sm:px-6 lg:px-8 bg-white border-b border-slate-200">
+      <section id="mission-vision" className="w-full py-16 px-4 sm:px-6 lg:px-8 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 transition-colors">
         <div className="max-w-7xl mx-auto">
           <div className="text-center max-w-3xl mx-auto mb-12">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-50 text-emerald-800 font-mono text-xs uppercase tracking-widest font-black mb-3 border border-emerald-200">
-              <Award className="w-4 h-4 text-emerald-700" />
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 font-mono text-xs uppercase tracking-widest font-black mb-3 border border-emerald-200 dark:border-emerald-700/60">
+              <Award className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
               <span>Our Purpose &amp; Horizon</span>
             </div>
-            <h2 className="font-['Grandstander'] text-3xl sm:text-4xl text-emerald-950 font-black tracking-tight">
+            <h2 className="font-['Grandstander'] text-3xl sm:text-4xl text-emerald-950 dark:text-white font-black tracking-tight">
               Company Mission &amp; Vision
             </h2>
-            <p className="text-slate-600 text-xs sm:text-sm md:text-base mt-2 leading-relaxed">
+            <p className="text-slate-600 dark:text-slate-300 text-xs sm:text-sm md:text-base mt-2 leading-relaxed">
               NockBill is built on the ground with agro-dealers, input centers, and agricultural communities across India. Here is what drives every line of code we ship.
             </p>
           </div>
@@ -945,26 +986,26 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* ─── ALL PLATFORM FEATURES: STACKING CARDS & LINE-BY-LINE REVEAL ───────── */}
-      <section id="platform-features" className="w-full py-20 px-4 sm:px-6 lg:px-8 bg-[#faf8ff] border-b border-slate-200">
+      <section id="platform-features" className="w-full py-20 px-4 sm:px-6 lg:px-8 bg-[#faf8ff] dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 transition-colors">
         <div className="max-w-7xl mx-auto">
           {/* Section Header */}
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
             <div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-100 text-emerald-900 font-mono text-xs uppercase tracking-widest font-black mb-2.5">
-                <Layers className="w-4 h-4 text-emerald-700" />
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-900 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-700/60 font-mono text-xs uppercase tracking-widest font-black mb-2.5">
+                <Layers className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                 <span>Stacking Feature Deck</span>
               </div>
-              <h2 className="font-['Grandstander'] text-3xl sm:text-4xl text-emerald-950 font-black tracking-tight">
+              <h2 className="font-['Grandstander'] text-3xl sm:text-4xl text-emerald-950 dark:text-white font-black tracking-tight">
                 All Platform Features
               </h2>
-              <p className="text-slate-600 text-xs sm:text-sm md:text-base mt-1.5 max-w-2xl">
+              <p className="text-slate-600 dark:text-slate-300 text-xs sm:text-sm md:text-base mt-1.5 max-w-2xl">
                 Interactive stacking cards showcasing every module line-by-line. Click on any line to expand detailed specifications.
               </p>
             </div>
 
             {/* Quick Card Stepper */}
             <div className="flex items-center gap-2">
-              <span className="text-xs font-mono text-slate-700 font-bold uppercase tracking-wider hidden lg:inline">
+              <span className="text-xs font-mono text-slate-700 dark:text-slate-300 font-bold uppercase tracking-wider hidden lg:inline">
                 Jump to Deck:
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -976,8 +1017,8 @@ export const HomePage: React.FC = () => {
                     onClick={() => setActiveCardIndex(idx)}
                     className={`px-3 py-1.5 rounded-xl font-mono text-xs font-bold transition-all cursor-pointer ${
                       activeCardIndex === idx
-                        ? 'bg-emerald-800 text-white shadow-sm ring-2 ring-emerald-500/30'
-                        : 'bg-white text-slate-800 border border-slate-300 hover:bg-slate-100'
+                        ? 'bg-emerald-800 dark:bg-emerald-500 text-white dark:text-slate-950 shadow-sm ring-2 ring-emerald-500/30'
+                        : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
                   >
                     {card.index}
@@ -996,8 +1037,8 @@ export const HomePage: React.FC = () => {
                   key={card.id}
                   className={`rounded-3xl border transition-all duration-300 overflow-hidden ${
                     isSelected
-                      ? `bg-white shadow-xl ${card.accentBorder} ring-2 ring-emerald-500/20`
-                      : 'bg-white border-slate-200 hover:border-slate-300 shadow-sm'
+                      ? `bg-white dark:bg-slate-900 shadow-xl ${card.accentBorder} ring-2 ring-emerald-500/20`
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 shadow-sm'
                   }`}
                 >
                   {/* Card Header Banner */}
@@ -1008,7 +1049,7 @@ export const HomePage: React.FC = () => {
                     className={`w-full text-left p-5 sm:p-6 flex items-center justify-between cursor-pointer border-b transition-colors ${
                       isSelected
                         ? 'bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 text-white border-emerald-800/60'
-                        : 'bg-slate-50 hover:bg-slate-100 text-slate-900 border-slate-200'
+                        : 'bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800/90 text-slate-900 dark:text-slate-100 border-slate-200 dark:border-slate-800'
                     }`}
                   >
                     <div className="flex items-center gap-3.5">
@@ -1016,16 +1057,16 @@ export const HomePage: React.FC = () => {
                         className={`w-9 h-9 rounded-xl flex items-center justify-center font-mono font-black text-sm shrink-0 shadow-sm ${
                           isSelected
                             ? 'bg-emerald-400 text-emerald-950'
-                            : 'bg-slate-200 text-slate-800'
+                            : 'bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200'
                         }`}
                       >
                         {card.index}
                       </div>
                       <div>
-                        <h3 className={`text-base sm:text-lg font-bold tracking-tight ${isSelected ? 'text-white' : 'text-slate-900'}`}>
+                        <h3 className={`text-base sm:text-lg font-bold tracking-tight ${isSelected ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
                           {card.title}
                         </h3>
-                        <p className={`text-xs mt-0.5 line-clamp-1 ${isSelected ? 'text-emerald-200' : 'text-slate-600'}`}>
+                        <p className={`text-xs mt-0.5 line-clamp-1 ${isSelected ? 'text-emerald-200' : 'text-slate-600 dark:text-slate-400'}`}>
                           {card.subtitle}
                         </p>
                       </div>
@@ -1033,13 +1074,13 @@ export const HomePage: React.FC = () => {
 
                     <div className="flex items-center gap-3 shrink-0">
                       <span className={`text-[11px] font-mono font-bold px-2.5 py-1 rounded-full hidden sm:inline ${
-                        isSelected ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30' : 'bg-slate-200 text-slate-800'
+                        isSelected ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30' : 'bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-transparent dark:border-slate-700'
                       }`}>
                         {card.features.length} Features
                       </span>
                       <ChevronDown
                         className={`w-5 h-5 transition-transform duration-200 ${
-                          isSelected ? 'rotate-180 text-emerald-300' : 'text-slate-600'
+                          isSelected ? 'rotate-180 text-emerald-300' : 'text-slate-600 dark:text-slate-400'
                         }`}
                       />
                     </div>
@@ -1047,7 +1088,7 @@ export const HomePage: React.FC = () => {
 
                   {/* Line-by-Line Reveal Items (Visible when Card is Selected) */}
                   {isSelected && (
-                    <div className="divide-y divide-slate-100 p-4 sm:p-6 bg-white space-y-2">
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800 p-4 sm:p-6 bg-white dark:bg-slate-900 space-y-2">
                       {card.features.map((feat) => {
                         const isExpanded = expandedFeatureId === feat.id;
                         return (
@@ -1055,8 +1096,8 @@ export const HomePage: React.FC = () => {
                             key={feat.id}
                             className={`rounded-2xl transition-all duration-200 border ${
                               isExpanded
-                                ? 'bg-emerald-50/40 border-emerald-200 shadow-xs'
-                                : 'bg-slate-50/60 hover:bg-slate-50 border-transparent hover:border-slate-200'
+                                ? 'bg-emerald-50/40 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-700/60 shadow-xs'
+                                : 'bg-slate-50/60 dark:bg-slate-800/75 hover:bg-slate-50 dark:hover:bg-slate-800 border-transparent dark:border-slate-700/60 hover:border-slate-200 dark:hover:border-slate-600'
                             }`}
                           >
                             {/* Line Header Row */}
@@ -1067,40 +1108,40 @@ export const HomePage: React.FC = () => {
                               className="w-full text-left p-4 sm:p-4.5 flex flex-col md:flex-row md:items-center justify-between gap-3 cursor-pointer"
                             >
                               <div className="flex items-start sm:items-center gap-3 min-w-0">
-                                <span className="font-mono text-xs font-bold text-slate-600 shrink-0 mt-0.5 sm:mt-0">
+                                <span className="font-mono text-xs font-bold text-slate-600 dark:text-slate-400 shrink-0 mt-0.5 sm:mt-0">
                                   {feat.code}
                                 </span>
                                 <div className="min-w-0">
                                   <div className="flex flex-wrap items-center gap-2">
-                                    <h4 className="text-sm font-bold text-slate-900 hover:text-emerald-800 transition-colors">
+                                    <h4 className="text-sm font-bold text-slate-900 dark:text-white hover:text-emerald-800 dark:hover:text-emerald-300 transition-colors">
                                       {feat.name}
                                     </h4>
                                     <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${feat.badgeColor}`}>
                                       {feat.badge}
                                     </span>
                                     {feat.gstRate && (
-                                      <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 border border-emerald-300">
+                                      <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/90 text-emerald-900 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700/60">
                                         GST: {feat.gstRate}
                                       </span>
                                     )}
                                     {feat.shortcut && (
-                                      <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-slate-200 text-slate-800">
+                                      <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 border border-transparent dark:border-slate-600">
                                         {feat.shortcut}
                                       </span>
                                     )}
                                   </div>
-                                  <p className="text-xs text-slate-700 mt-1 line-clamp-1">
+                                  <p className="text-xs text-slate-700 dark:text-slate-300 mt-1 line-clamp-1">
                                     {feat.summary}
                                   </p>
                                 </div>
                               </div>
 
                               <div className="flex items-center gap-3 shrink-0 self-end md:self-center">
-                                <div className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-900 font-bold bg-emerald-100 px-2.5 py-1 rounded-lg">
-                                  <Check className="w-3.5 h-3.5 text-emerald-800" />
+                                <div className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-900 dark:text-emerald-300 font-bold bg-emerald-100 dark:bg-emerald-950/90 border border-transparent dark:border-emerald-700/60 px-2.5 py-1 rounded-lg">
+                                  <Check className="w-3.5 h-3.5 text-emerald-800 dark:text-emerald-400" />
                                   <span>Active Module</span>
                                 </div>
-                                <span className="text-xs text-slate-600 font-mono font-semibold">
+                                <span className="text-xs text-slate-600 dark:text-slate-300 font-mono font-semibold">
                                   {isExpanded ? 'Hide Specs ▲' : 'Details ▼'}
                                 </span>
                               </div>
@@ -1108,20 +1149,20 @@ export const HomePage: React.FC = () => {
 
                             {/* Line-by-Line Expanded Details */}
                             {isExpanded && (
-                              <div className="px-4 pb-4 pt-1 sm:px-5 sm:pb-5 text-xs text-slate-700 border-t border-emerald-100/60 mt-1">
-                                <div className="p-3.5 bg-white rounded-xl border border-emerald-200/80 shadow-inner space-y-2">
-                                  <div className="flex items-center gap-2 font-mono text-[11px] text-emerald-900 font-bold">
-                                    <Zap className="w-3.5 h-3.5 text-emerald-700" />
+                              <div className="px-4 pb-4 pt-1 sm:px-5 sm:pb-5 text-xs text-slate-700 dark:text-slate-200 border-t border-emerald-100/60 dark:border-emerald-800/50 mt-1">
+                                <div className="p-3.5 bg-white dark:bg-slate-950 rounded-xl border border-emerald-200/80 dark:border-emerald-800/70 shadow-inner space-y-2">
+                                  <div className="flex items-center gap-2 font-mono text-[11px] text-emerald-900 dark:text-emerald-300 font-bold">
+                                    <Zap className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                                     <span>Detailed Operational Capability:</span>
                                   </div>
-                                  <p className="leading-relaxed text-slate-700">
+                                  <p className="leading-relaxed text-slate-700 dark:text-slate-200">
                                     {feat.detail}
                                   </p>
-                                  <div className="pt-2 flex items-center justify-between border-t border-slate-100">
-                                    <span className="text-[10px] font-mono text-slate-600">
-                                      System Endpoint: <code className="text-slate-800 font-bold">{feat.path}</code>
+                                  <div className="pt-2 flex items-center justify-between border-t border-slate-100 dark:border-slate-800">
+                                    <span className="text-[10px] font-mono text-slate-600 dark:text-slate-400">
+                                      System Endpoint: <code className="text-slate-800 dark:text-emerald-300 font-bold">{feat.path}</code>
                                     </span>
-                                    <span className="text-[10px] font-bold text-emerald-800">
+                                    <span className="text-[10px] font-bold text-emerald-800 dark:text-emerald-400">
                                       Ready on Retail POS
                                     </span>
                                   </div>
@@ -1141,18 +1182,18 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* ─── PUBLIC AGRI DOCTOR ADVISORY & UPCOMING AI INTEGRATION ───────────── */}
-      <section id="agri-doctor-section" className="w-full py-20 px-4 sm:px-6 lg:px-8 bg-white border-b border-slate-200">
+      <section id="agri-doctor-section" className="w-full py-20 px-4 sm:px-6 lg:px-8 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 transition-colors">
         <div className="max-w-7xl mx-auto">
           {/* Section Heading */}
           <div className="text-center max-w-3xl mx-auto mb-12">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-sky-50 text-sky-800 font-mono text-xs uppercase tracking-widest font-black mb-3 border border-sky-200">
-              <Stethoscope className="w-4 h-4 text-sky-700" />
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-sky-50 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 font-mono text-xs uppercase tracking-widest font-black mb-3 border border-sky-200 dark:border-sky-800">
+              <Stethoscope className="w-4 h-4 text-sky-700 dark:text-sky-400" />
               <span>Public Agronomic Intelligence</span>
             </div>
-            <h2 className="font-['Grandstander'] text-3xl sm:text-4xl md:text-5xl text-emerald-950 font-black tracking-tight">
+            <h2 className="font-['Grandstander'] text-3xl sm:text-4xl md:text-5xl text-emerald-950 dark:text-white font-black tracking-tight">
               Free Agri Doctor Advisory Engine
             </h2>
-            <p className="text-slate-600 text-xs sm:text-sm md:text-base mt-2">
+            <p className="text-slate-600 dark:text-slate-300 text-xs sm:text-sm md:text-base mt-2">
               Any farmer, dealer, or guest can freely look up disease diagnoses, observed field symptoms, and government-approved chemical molecules with exact spray dosages. (No store login or stock required).
             </p>
           </div>
@@ -1354,11 +1395,11 @@ export const HomePage: React.FC = () => {
           </div>
 
           {/* ─── PUBLIC ADVISORIES DIRECTORY (SEARCH & FILTERS) ───────────────── */}
-          <div className="bg-slate-50 rounded-3xl p-6 sm:p-8 border border-slate-200 mb-8 shadow-xs">
+          <div className="bg-slate-50 dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 mb-8 shadow-xs">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
               {/* Crop Selector Pills */}
               <div>
-                <span id="crop-select-label" className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2.5">
+                <span id="crop-select-label" className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-2.5">
                   Select Target Crop:
                 </span>
                 <div role="group" aria-labelledby="crop-select-label" className="flex flex-wrap gap-2">
@@ -1370,8 +1411,8 @@ export const HomePage: React.FC = () => {
                       onClick={() => setSelectedCrop(crop)}
                       className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         selectedCrop === crop
-                          ? 'bg-emerald-800 text-white shadow-sm'
-                          : 'bg-white text-slate-800 border border-slate-300 hover:bg-slate-100'
+                          ? 'bg-emerald-800 dark:bg-emerald-500 text-white dark:text-slate-950 shadow-sm'
+                          : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
                       }`}
                     >
                       {crop}
@@ -1382,11 +1423,11 @@ export const HomePage: React.FC = () => {
 
               {/* Symptom Search Bar */}
               <div className="w-full lg:w-80">
-                <label htmlFor="search-symptom-input" className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2.5">
+                <label htmlFor="search-symptom-input" className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-2.5">
                   Search Pest / Symptom:
                 </label>
                 <div className="relative">
-                  <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Search className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     id="search-symptom-input"
                     name="symptomSearch"
@@ -1394,14 +1435,14 @@ export const HomePage: React.FC = () => {
                     value={searchSymptom}
                     onChange={(e) => setSearchSymptom(e.target.value)}
                     placeholder="e.g. Bollworm, Blast, Rust, Curl..."
-                    className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-900 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-700"
+                    className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-700 dark:focus:border-emerald-400"
                   />
                   {searchSymptom && (
                     <button
                       type="button"
                       aria-label="Clear symptom search"
                       onClick={() => setSearchSymptom('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-600 hover:text-slate-900 cursor-pointer"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1414,52 +1455,52 @@ export const HomePage: React.FC = () => {
           {/* Public Advisories List */}
           <div className="space-y-4">
             {currentCropAdvisories.length === 0 ? (
-              <div className="p-12 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-300">
-                <Bug className="w-8 h-8 text-slate-600 mx-auto mb-2" />
-                <p className="text-sm font-bold text-slate-800">No matching advisory found for this query.</p>
-                <p className="text-xs text-slate-600 mt-1">Try clearing your search query or selecting a different crop.</p>
+              <div className="p-12 text-center bg-slate-50 dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700">
+                <Bug className="w-8 h-8 text-slate-600 dark:text-slate-400 mx-auto mb-2" />
+                <p className="text-sm font-bold text-slate-800 dark:text-slate-100">No matching advisory found for this query.</p>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">Try clearing your search query or selecting a different crop.</p>
               </div>
             ) : (
               currentCropAdvisories.map((adv, idx) => (
                 <div
                   key={`${adv.crop}-${adv.pest}-${idx}`}
-                  className="bg-white rounded-2xl p-6 sm:p-7 border border-slate-200 shadow-sm hover:border-emerald-300 transition-all flex flex-col lg:flex-row lg:items-center justify-between gap-6"
+                  className="bg-white dark:bg-slate-900 rounded-2xl p-6 sm:p-7 border border-slate-200 dark:border-slate-800 shadow-sm hover:border-emerald-300 dark:hover:border-emerald-700 transition-all flex flex-col lg:flex-row lg:items-center justify-between gap-6"
                 >
                   <div className="max-w-2xl">
                     <div className="flex items-center gap-2.5 mb-2">
-                      <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-sky-900 bg-sky-100 px-2.5 py-0.5 rounded-full border border-sky-200">
+                      <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-sky-900 dark:text-sky-300 bg-sky-100 dark:bg-sky-950/80 px-2.5 py-0.5 rounded-full border border-sky-200 dark:border-sky-800">
                         {adv.category}
                       </span>
-                      <span className="text-xs font-mono text-slate-600 italic">
+                      <span className="text-xs font-mono text-slate-600 dark:text-slate-400 italic">
                         {adv.scientificName}
                       </span>
                     </div>
 
-                    <h3 className="text-lg font-black text-emerald-950">
+                    <h3 className="text-lg font-black text-emerald-950 dark:text-white">
                       {adv.pest} on {adv.crop}
                     </h3>
-                    <p className="text-xs text-slate-700 mt-2 leading-relaxed">
-                      <strong className="text-slate-900">Symptoms:</strong> {adv.symptoms}
+                    <p className="text-xs text-slate-700 dark:text-slate-300 mt-2 leading-relaxed">
+                      <strong className="text-slate-900 dark:text-white">Symptoms:</strong> {adv.symptoms}
                     </p>
-                    <p className="text-xs text-slate-600 mt-1 italic">
-                      <strong className="text-slate-800 not-italic">Application Guidance:</strong> {adv.applicationNotes}
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 italic">
+                      <strong className="text-slate-800 dark:text-slate-100 not-italic">Application Guidance:</strong> {adv.applicationNotes}
                     </p>
                   </div>
 
                   {/* Recommendation Dosage Box */}
-                  <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end justify-between gap-4 shrink-0 p-4 bg-slate-50 rounded-xl border border-slate-200">
+                  <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end justify-between gap-4 shrink-0 p-4 bg-slate-50 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700">
                     <div className="text-left lg:text-right">
-                      <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-600 block">
+                      <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 block">
                         Approved Technical Molecule
                       </span>
-                      <span className="text-xs sm:text-sm font-bold text-emerald-950 block mt-0.5">
+                      <span className="text-xs sm:text-sm font-bold text-emerald-950 dark:text-emerald-300 block mt-0.5">
                         {adv.molecule}
                       </span>
-                      <div className="flex items-center gap-2 mt-1 text-[11px] font-mono text-slate-800">
-                        <span className="bg-emerald-100 text-emerald-900 font-bold px-2 py-0.5 rounded">
+                      <div className="flex items-center gap-2 mt-1 text-[11px] font-mono text-slate-800 dark:text-slate-200">
+                        <span className="bg-emerald-100 dark:bg-emerald-950/90 text-emerald-900 dark:text-emerald-300 border border-transparent dark:border-emerald-700/60 font-bold px-2 py-0.5 rounded">
                           Pump: {adv.dosagePump}
                         </span>
-                        <span className="bg-sky-100 text-sky-900 font-bold px-2 py-0.5 rounded">
+                        <span className="bg-sky-100 dark:bg-sky-950/90 text-sky-900 dark:text-sky-300 border border-transparent dark:border-sky-700/60 font-bold px-2 py-0.5 rounded">
                           Acre: {adv.dosageAcre}
                         </span>
                       </div>

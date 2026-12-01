@@ -324,6 +324,43 @@ async function runFrontendSuite() {
   totalAssertions += 3;
   console.log('✓ [Test 3k] Dashboard toast notifications, staff module RBAC, & mobile Inventory/Broadcast UI verified');
 
+  // Test 3l: Live Store Notifications, HomePage Dark Mode, Simple Readable CAPTCHA & Lighthouse Fixes
+  const appLayoutCheck = fs.readFileSync(path.join(SRC_DIR, 'components/layout/AppLayout.tsx'), 'utf8');
+  const loginCheck = fs.readFileSync(path.join(SRC_DIR, 'pages/LoginPage.tsx'), 'utf8');
+  const registerCheck = fs.readFileSync(path.join(SRC_DIR, 'pages/RegisterPage.tsx'), 'utf8');
+  const apiClientCheck = fs.readFileSync(path.join(SRC_DIR, 'api/client.ts'), 'utf8');
+  const robotsTxt = fs.readFileSync(path.join(FRONTEND_DIR, 'public/robots.txt'), 'utf8');
+
+  assert.ok(
+    appLayoutCheck.includes('reportsApi.getNotifications()') &&
+      !appLayoutCheck.includes('Kharif Cycle Active'),
+    'AppLayout.tsx must load real /reports/notifications alerts instead of static Kharif stub'
+  );
+  assert.ok(
+    homeTsx.includes('dark:bg-slate-950') &&
+      homeTsx.includes('dark:bg-slate-800/75') &&
+      homeTsx.includes('toggleDarkMode') &&
+      indexCss.includes('.dark :where(.bg-white:not([data-keep-light="true"]))'),
+    'HomePage.tsx and index.css must support crisp dark mode without specificity overrides'
+  );
+  assert.ok(
+    !loginCheck.includes('captcha-noise') &&
+      !loginCheck.includes('stroke="#34d399"') &&
+      registerCheck.includes('object-contain'),
+    'LoginPage and RegisterPage CAPTCHA containers must render clearly without distortion overlays or cropping'
+  );
+  assert.ok(
+    !robotsTxt.includes('Disallow: /settings') &&
+      robotsTxt.includes('Disallow: /api/') &&
+      !apiClientCheck.includes("window.location.href = '/login'") &&
+      apiClientCheck.includes('nockbill:unauthorized') &&
+      appTsx.includes('RouteMetaSync') &&
+      !indexHtml.includes('preconnect" href="https://d2ol7oe51mr4n9.cloudfront.net'),
+    'Lighthouse SEO robots.txt, non-aborting unauthorized event, per-route titles, and preconnect hygiene verified'
+  );
+  totalAssertions += 4;
+  console.log('✓ [Test 3l] Live Store Notifications, HomePage dark mode, readable CAPTCHA, & Lighthouse fixes verified');
+
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;
   console.log(`✓ [Test 3c] Executed frontend TypeScript runtime unit tests (${runtimeAssertions} assertions passed)`);

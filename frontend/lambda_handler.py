@@ -7,6 +7,7 @@ Serves the Vite React single-page application (SPA):
 - Supports gzip compression and binary base64 encoding
 """
 import os
+import hashlib
 import logging
 import mimetypes
 import base64
@@ -177,6 +178,30 @@ def _resolve_bridge_secret() -> str:
     except Exception as exc:
         logger.error("Failed to fetch Google bridge secret from Secrets Manager: %s", exc)
         return ""
+
+
+def _static_cache_control(clean_path: str) -> str:
+    """Apply immutable caching only to hashed /assets/* bundles; revalidate unhashed root assets."""
+    if clean_path.startswith("assets/"):
+        return "public, max-age=31536000, immutable"
+    if clean_path.startswith(("images/", "captions/")):
+        return "public, max-age=86400, stale-while-revalidate=3600"
+    return "public, max-age=3600, must-revalidate"
+
+
+def _compute_etag(raw_bytes: bytes) -> str:
+    digest = hashlib.sha256(raw_bytes).hexdigest()[:16]
+    return f'"{digest}"'
+
+
+def _matches_if_none_match(event: Dict[str, Any], etag: str) -> bool:
+    header_val = _get_header(event, "if-none-match").strip()
+    if not header_val:
+        return False
+    if header_val == "*":
+        return True
+    tags = [part.strip() for part in header_val.split(",")]
+    return etag in tags or f"W/{etag}" in tags
 
 
 def get_content_type(file_path: str) -> str:
@@ -497,16 +522,26 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         content_type = get_content_type(target_file)
         ext = os.path.splitext(target_file)[1].lower()
         is_binary = ext in BINARY_EXTENSIONS
-
-        headers = {
-            "Content-Type": content_type,
-            "Cache-Control": "public, max-age=31536000, immutable",
-            **SECURITY_HEADERS
-        }
+        cache_control = _static_cache_control(clean_path)
 
         try:
             with open(target_file, "rb") as f:
                 content = f.read()
+
+            etag = _compute_etag(content)
+            headers = {
+                "Content-Type": content_type,
+                "Cache-Control": cache_control,
+                "ETag": etag,
+                **SECURITY_HEADERS,
+            }
+            if _matches_if_none_match(event, etag):
+                return {
+                    "statusCode": 304,
+                    "headers": headers,
+                    "body": "",
+                    "isBase64Encoded": False,
+                }
 
             if is_binary:
                 return {
@@ -537,21 +572,30 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         }
 
     try:
-        with open(index_path, "r", encoding="utf-8") as f:
-            html_content = f.read()
+        with open(index_path, "rb") as f:
+            html_bytes = f.read()
 
+        etag = _compute_etag(html_bytes)
         # Note: Avoid 'no-store' on HTML documents so browsers can restore pages from
         # back/forward cache (bfcache) while still revalidating fresh deployments on navigation.
         headers = {
             "Content-Type": "text/html; charset=utf-8",
             "Cache-Control": "no-cache, max-age=0, must-revalidate",
-            **SECURITY_HEADERS
+            "ETag": etag,
+            **SECURITY_HEADERS,
         }
+        if _matches_if_none_match(event, etag):
+            return {
+                "statusCode": 304,
+                "headers": headers,
+                "body": "",
+                "isBase64Encoded": False,
+            }
 
         return {
             "statusCode": 200,
             "headers": headers,
-            "body": html_content,
+            "body": html_bytes.decode("utf-8", errors="replace"),
             "isBase64Encoded": False,
         }
     except Exception:

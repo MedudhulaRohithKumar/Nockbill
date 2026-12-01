@@ -10,7 +10,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -3513,6 +3513,202 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
             403,
         )
         self.assertEqual(self.client.put("/api/settings", json={"shop_name": "Hack"}, headers=self.staff_a_headers).status_code, 403)
+
+    def test_store_notifications_rbac_and_tenant_isolation(self):
+        # Shop A stock & alert scenarios
+        oos_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Notif Zero Stock Urea",
+                "company_name": "IFFCO",
+                "category": "Fertilizer",
+                "unit": "Bags",
+                "purchase_price": "240.00",
+                "selling_price": "266.50",
+                "current_stock": "0",
+                "minimum_stock": "5",
+                "hsn_code": "31021000",
+                "batch_number": "NOTIF-OOS-1",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(oos_res.status_code, (200, 201), oos_res.text)
+
+        low_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Notif Low Stock DAP",
+                "company_name": "IFFCO",
+                "category": "Fertilizer",
+                "unit": "Bags",
+                "purchase_price": "1200.00",
+                "selling_price": "1350.00",
+                "current_stock": "3",
+                "minimum_stock": "10",
+                "hsn_code": "31053000",
+                "batch_number": "NOTIF-LOW-1",
+                "expiry_date": "2020-01",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(low_res.status_code, (200, 201), low_res.text)
+
+        # Near-expiry (next month) product
+        now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+        nm = now_ist.month + 1
+        ny = now_ist.year + (nm - 1) // 12
+        nm = ((nm - 1) % 12) + 1
+        near_exp_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Notif Near Expiry Fungicide",
+                "company_name": "Bayer",
+                "category": "Pesticide",
+                "unit": "Bottles",
+                "purchase_price": "300.00",
+                "selling_price": "420.00",
+                "current_stock": "12",
+                "minimum_stock": "2",
+                "hsn_code": "38089290",
+                "batch_number": "NOTIF-EXP-1",
+                "expiry_date": f"{ny:04d}-{nm:02d}",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(near_exp_res.status_code, (200, 201), near_exp_res.text)
+        near_prod_id = near_exp_res.json()["id"]
+
+        # Shop B product with distinct name must NEVER appear in Shop A notifications
+        b_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "TenantB Secret OutOfStock SKU",
+                "company_name": "UPL",
+                "category": "Fertilizer",
+                "unit": "Bags",
+                "purchase_price": "200.00",
+                "selling_price": "250.00",
+                "current_stock": "0",
+                "hsn_code": "31021000",
+                "batch_number": "TB-OOS-1",
+            },
+            headers=self.owner_b_headers,
+        )
+        self.assertIn(b_res.status_code, (200, 201), b_res.text)
+
+        # Create a Khata credit sale in Shop A and a partial sales return
+        credit_sale = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Ramesh Farmer",
+                "customer_phone": "9876501234",
+                "payment_method": "CREDIT",
+                "items": [
+                    {
+                        "product_id": near_prod_id,
+                        "product_name": "Notif Near Expiry Fungicide",
+                        "quantity": 2,
+                        "price": 420.00,
+                        "gst_rate": 18,
+                    }
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(credit_sale.status_code, (200, 201), credit_sale.text)
+        sale_json = credit_sale.json()
+
+        cash_sale = self.client.post(
+            "/api/sales",
+            json={
+                "payment_method": "CASH",
+                "items": [
+                    {
+                        "product_id": near_prod_id,
+                        "product_name": "Notif Near Expiry Fungicide",
+                        "quantity": 1,
+                        "price": 420.00,
+                        "gst_rate": 18,
+                    }
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(cash_sale.status_code, (200, 201), cash_sale.text)
+        cs_json = cash_sale.json()
+        self.client.post(
+            "/api/returns",
+            json={
+                "sale_id": cs_json["id"],
+                "invoice_number": cs_json["invoice_number"],
+                "reason": "Seal opened",
+                "refund_payment_method": "CASH",
+                "items": [{"sale_item_id": cs_json["items"][0]["id"], "product_id": near_prod_id, "returned_quantity": 1}],
+            },
+            headers=self.owner_a_headers,
+        )
+
+        # Owner receives full store alert suite scoped only to Shop A
+        owner_notifs = self.client.get("/api/reports/notifications", headers=self.owner_a_headers)
+        self.assertEqual(owner_notifs.status_code, 200, owner_notifs.text)
+        owner_body = owner_notifs.json()
+        notif_ids = {n["id"] for n in owner_body["notifications"]}
+        self.assertTrue({"out-of-stock", "expired-stock", "near-expiry-stock", "low-stock-watch", "khata-credit-dues", "recent-sales-returns", "compliance-profile-watch", "today-sales-pulse"}.issubset(notif_ids))
+        all_messages = " ".join(n["message"] for n in owner_body["notifications"])
+        self.assertIn("Notif Zero Stock Urea", all_messages)
+        self.assertNotIn("TenantB Secret OutOfStock SKU", all_messages)
+        self.assertGreater(owner_body["unread_count"], 0)
+        self.assertGreater(Decimal(str(sale_json["grand_total"])), Decimal("0"))
+
+        # Default Staff receives billing & read-only inventory alerts only (no khata, returns, or owner compliance)
+        staff_notifs = self.client.get("/api/reports/notifications", headers=self.staff_a_headers)
+        self.assertEqual(staff_notifs.status_code, 200, staff_notifs.text)
+        staff_ids = {n["id"] for n in staff_notifs.json()["notifications"]}
+        self.assertIn("out-of-stock", staff_ids)
+        self.assertIn("today-sales-pulse", staff_ids)
+        self.assertNotIn("khata-credit-dues", staff_ids)
+        self.assertNotIn("recent-sales-returns", staff_ids)
+        self.assertNotIn("compliance-profile-watch", staff_ids)
+
+    def test_simple_captcha_and_lambda_etag_caching(self):
+        from app.utils.captcha import CAPTCHA_CHARS, _render_captcha_png
+
+        for ambiguous in ("0", "O", "1", "I", "L", "5", "S"):
+            self.assertNotIn(ambiguous, CAPTCHA_CHARS)
+        img_uri = _render_captcha_png("AB23CD")
+        self.assertTrue(img_uri.startswith("data:image/png;base64,"))
+        tok, code = _make_signed_captcha("AB23CD", "abcd1234abcd1234abcd1234abcd9999")
+        db = self.TestingSessionLocal()
+        try:
+            ok, _ = verify_captcha_challenge(tok, code, db=db)
+            self.assertTrue(ok)
+            replay_ok, _ = verify_captcha_challenge(tok, code, db=db)
+            self.assertFalse(replay_ok)
+        finally:
+            db.close()
+
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "frontend_lambda_etag", str(REPO_ROOT / "frontend" / "lambda_handler.py")
+        )
+        mod = importlib.util.module_from_spec(spec)
+        with patch.dict(os.environ, {"ALLOWED_ORIGINS": "https://nockbill.com"}):
+            spec.loader.exec_module(mod)
+            self.assertEqual(mod._static_cache_control("assets/app-123.js"), "public, max-age=31536000, immutable")
+            self.assertEqual(mod._static_cache_control("robots.txt"), "public, max-age=3600, must-revalidate")
+            self.assertEqual(mod._static_cache_control("images/pos_3d.webp"), "public, max-age=86400, stale-while-revalidate=3600")
+
+            if os.path.isfile(os.path.join(mod.DIST_DIR, "index.html")):
+                first_res = mod.handler({"requestContext": {"http": {"method": "GET", "path": "/"}}}, None)
+                self.assertEqual(first_res["statusCode"], 200)
+                etag = first_res["headers"].get("ETag", "")
+                self.assertTrue(etag.startswith('"') and etag.endswith('"'))
+                not_mod = mod.handler(
+                    {"headers": {"If-None-Match": etag}, "requestContext": {"http": {"method": "GET", "path": "/"}}},
+                    None,
+                )
+                self.assertEqual(not_mod["statusCode"], 304)
+                self.assertEqual(not_mod["body"], "")
 
 
 if __name__ == "__main__":

@@ -658,4 +658,24 @@ export interface EWayBillGenerateResponse {
   instructions: string;
 }
 
+export type NotificationSeverity = 'critical' | 'warning' | 'info' | 'success';
+
+export interface StoreNotification {
+  id: string;
+  title: string;
+  message: string;
+  severity: NotificationSeverity;
+  category: string;
+  route: string;
+  count: number;
+  created_at: string;
+}
+
+export interface StoreNotificationsResponse {
+  unread_count: number;
+  total_count: number;
+  generated_at: string;
+  notifications: StoreNotification[];
+}
+
 

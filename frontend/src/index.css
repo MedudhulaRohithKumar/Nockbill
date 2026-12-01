@@ -54,31 +54,28 @@
   color-scheme: only light;
   color: #0f172a;
 }
-.dark .bg-white:not([data-keep-light="true"]) {
+.dark :where(.bg-white:not([data-keep-light="true"])) {
   background-color: #0f172a; /* slate-900 */
 }
-.dark .bg-slate-50:not([data-keep-light="true"]) {
+.dark :where(.bg-slate-50:not([data-keep-light="true"])) {
   background-color: #0b1120; /* slate-950 */
 }
-.dark .bg-slate-100:not([data-keep-light="true"]) {
+.dark :where(.bg-slate-100:not([data-keep-light="true"])) {
   background-color: #1e293b; /* slate-800 */
 }
-.dark .border-slate-100,
-.dark .border-slate-200 {
+.dark :where(.border-slate-100, .border-slate-200) {
   border-color: #1e293b; /* slate-800 */
 }
-.dark .border-slate-300 {
+.dark :where(.border-slate-300) {
   border-color: #334155; /* slate-700 */
 }
-.dark .text-slate-900,
-.dark .text-slate-800 {
+.dark :where(.text-slate-900, .text-slate-800) {
   color: #f8fafc; /* slate-50 */
 }
-.dark .text-slate-700,
-.dark .text-slate-600 {
+.dark :where(.text-slate-700, .text-slate-600) {
   color: #cbd5e1; /* slate-300 */
 }
-.dark .text-slate-500 {
+.dark :where(.text-slate-500) {
   color: #94a3b8; /* slate-400 */
 }
 /* High-Contrast Design Token Adjustments for Dark Mode */

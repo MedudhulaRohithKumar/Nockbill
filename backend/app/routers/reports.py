@@ -13,7 +13,10 @@ from app.database.base import get_db
 from app.models.models import (
     Expense,
     GstTransaction,
+    KhataPayment,
+    PaymentMethod,
     Product,
+    ProductBatch,
     Purchase,
     Sale,
     SaleItem,
@@ -24,7 +27,7 @@ from app.models.models import (
 )
 from app.reports.ledger_pdfs import generate_structured_table_pdf
 from app.schemas.schemas import GstReportRow, GstReportSummary
-from app.utils.auth import get_current_user, get_user_shop_id, require_permission
+from app.utils.auth import get_current_user, get_effective_permissions, get_user_shop_id, is_owner, require_permission
 from app.utils.helpers import sanitize_download_filename
 
 router = APIRouter(prefix="/api/reports", tags=["Reports"])
@@ -33,6 +36,22 @@ _REQUIRE_REPORTS_ACCESS = require_permission("reports")
 _IST = timezone(timedelta(hours=5, minutes=30))
 _DEFAULT_CATEGORY_PRODUCTS_LIMIT = 50
 _COL_TAXABLE_RS = "Taxable (Rs.)"
+_NOTIF_CAT_INVENTORY = "Inventory"
+_NOTIF_CAT_EXPIRY = "Expiry Watch"
+_NOTIF_CAT_KHATA = "Farmer Khata"
+_NOTIF_CAT_RETURNS = "Returns"
+_NOTIF_CAT_COMPLIANCE = "Compliance"
+_NOTIF_CAT_SALES = "Sales Pulse"
+_ROUTE_INVENTORY = "/inventory"
+_ROUTE_KHATA = "/khata"
+_ROUTE_RETURNS = "/returns"
+_ROUTE_SETTINGS = "/settings"
+_ROUTE_DASHBOARD = "/dashboard"
+_ROUTE_POS = "/pos"
+_SEV_CRITICAL = "critical"
+_SEV_WARNING = "warning"
+_SEV_INFO = "info"
+_SEV_SUCCESS = "success"
 
 _STANDARD_GST_SLABS: Tuple[Decimal, ...] = (
     Decimal("0"),
@@ -1364,3 +1383,364 @@ def export_report_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f'{disposition}; filename="{clean_fname}"'},
     )
+
+
+def _format_sample_names(names: List[str]) -> str:
+    cleaned = [n.strip() for n in names if n and n.strip()]
+    if not cleaned:
+        return ""
+    if len(cleaned) <= 3:
+        return ", ".join(cleaned)
+    return f"{', '.join(cleaned[:3])} +{len(cleaned) - 3} more"
+
+
+def _make_notification(
+    notif_id: str,
+    title: str,
+    message: str,
+    severity: str,
+    category: str,
+    route: str,
+    count: int,
+    created_at: str,
+) -> Dict[str, Any]:
+    return {
+        "id": notif_id,
+        "title": title,
+        "message": message,
+        "severity": severity,
+        "category": category,
+        "route": route,
+        "count": count,
+        "created_at": created_at,
+    }
+
+
+def _collect_inventory_notifications(
+    db: Session,
+    shop_id: int,
+    today: date,
+    now_iso: str,
+) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    out_of_stock_prods = (
+        db.query(Product.product_name)
+        .filter(
+            Product.shop_id == shop_id,
+            Product.is_active == True,
+            Product.current_stock <= 0,
+        )
+        .order_by(Product.product_name.asc())
+        .all()
+    )
+    if out_of_stock_prods:
+        sample = _format_sample_names([r[0] for r in out_of_stock_prods])
+        items.append(
+            _make_notification(
+                notif_id="out-of-stock",
+                title=f"{len(out_of_stock_prods)} SKU(s) Out of Stock",
+                message=f"Zero stock remaining for: {sample}. Refill stock before counter rush.",
+                severity=_SEV_CRITICAL,
+                category=_NOTIF_CAT_INVENTORY,
+                route=_ROUTE_INVENTORY,
+                count=len(out_of_stock_prods),
+                created_at=now_iso,
+            )
+        )
+
+    current_ym = f"{today.year:04d}-{today.month:02d}"
+    next_m = today.month + 3
+    next_y = today.year + (next_m - 1) // 12
+    next_m = ((next_m - 1) % 12) + 1
+    limit_ym = f"{next_y:04d}-{next_m:02d}"
+
+    batch_rows = (
+        db.query(ProductBatch.product_id, ProductBatch.expiry_date, Product.product_name)
+        .join(Product, Product.id == ProductBatch.product_id)
+        .filter(
+            Product.shop_id == shop_id,
+            Product.is_active == True,
+            ProductBatch.is_active == True,
+            ProductBatch.current_stock > 0,
+            ProductBatch.expiry_date.isnot(None),
+            ProductBatch.expiry_date != "",
+        )
+        .all()
+    )
+    active_batch_pids = {
+        pid
+        for (pid,) in db.query(ProductBatch.product_id)
+        .join(Product, Product.id == ProductBatch.product_id)
+        .filter(Product.shop_id == shop_id, ProductBatch.is_active == True)
+        .distinct()
+        .all()
+    }
+    product_expiry_rows = (
+        db.query(Product.id, Product.expiry_date, Product.product_name)
+        .filter(
+            Product.shop_id == shop_id,
+            Product.is_active == True,
+            Product.current_stock > 0,
+            Product.expiry_date.isnot(None),
+            Product.expiry_date != "",
+        )
+        .all()
+    )
+
+    expired_names: List[str] = []
+    near_expiry_names: List[str] = []
+    for _pid, exp_val, pname in batch_rows:
+        exp_ym = (exp_val or "")[:7]
+        if not exp_ym:
+            continue
+        if exp_ym <= current_ym:
+            expired_names.append(pname)
+        elif exp_ym <= limit_ym:
+            near_expiry_names.append(pname)
+
+    for pid, exp_val, pname in product_expiry_rows:
+        if pid in active_batch_pids:
+            continue
+        exp_ym = (exp_val or "")[:7]
+        if not exp_ym:
+            continue
+        if exp_ym <= current_ym:
+            expired_names.append(pname)
+        elif exp_ym <= limit_ym:
+            near_expiry_names.append(pname)
+
+    if expired_names:
+        items.append(
+            _make_notification(
+                notif_id="expired-stock",
+                title=f"{len(expired_names)} Expired Batch(es) in Stock",
+                message=f"Segregate and remove expired batches from sale per FCO & Insecticides Act: {_format_sample_names(expired_names)}.",
+                severity=_SEV_CRITICAL,
+                category=_NOTIF_CAT_EXPIRY,
+                route=_ROUTE_INVENTORY,
+                count=len(expired_names),
+                created_at=now_iso,
+            )
+        )
+
+    if near_expiry_names:
+        items.append(
+            _make_notification(
+                notif_id="near-expiry-stock",
+                title=f"{len(near_expiry_names)} Batch(es) Expiring Within 90 Days",
+                message=f"Prioritize FEFO clearance or distributor return for: {_format_sample_names(near_expiry_names)}.",
+                severity=_SEV_WARNING,
+                category=_NOTIF_CAT_EXPIRY,
+                route=_ROUTE_INVENTORY,
+                count=len(near_expiry_names),
+                created_at=now_iso,
+            )
+        )
+
+    low_stock_prods = (
+        db.query(Product.product_name)
+        .filter(
+            Product.shop_id == shop_id,
+            Product.is_active == True,
+            Product.current_stock > 0,
+            Product.current_stock <= Product.minimum_stock,
+        )
+        .order_by(Product.current_stock.asc())
+        .all()
+    )
+    if low_stock_prods:
+        items.append(
+            _make_notification(
+                notif_id="low-stock-watch",
+                title=f"{len(low_stock_prods)} SKU(s) Below Reorder Buffer",
+                message=f"Low stock alert for: {_format_sample_names([r[0] for r in low_stock_prods])}.",
+                severity=_SEV_WARNING,
+                category=_NOTIF_CAT_INVENTORY,
+                route=_ROUTE_INVENTORY,
+                count=len(low_stock_prods),
+                created_at=now_iso,
+            )
+        )
+    return items
+
+
+def _collect_khata_notification(db: Session, shop_id: int, now_iso: str) -> Optional[Dict[str, Any]]:
+    credit_billed = db.query(func.coalesce(func.sum(Sale.grand_total), Decimal("0"))).filter(
+        Sale.shop_id == shop_id,
+        Sale.payment_method == PaymentMethod.CREDIT,
+    ).scalar() or Decimal("0")
+    credit_repaid = db.query(func.coalesce(func.sum(KhataPayment.amount), Decimal("0"))).filter(
+        KhataPayment.shop_id == shop_id,
+        KhataPayment.ledger_type == "CUSTOMER",
+    ).scalar() or Decimal("0")
+    credit_returned = db.query(func.coalesce(func.sum(SalesReturn.refund_grand_total), Decimal("0"))).filter(
+        SalesReturn.shop_id == shop_id,
+        SalesReturn.refund_payment_method == PaymentMethod.CREDIT,
+    ).scalar() or Decimal("0")
+    net_due = Decimal(str(credit_billed)) - Decimal(str(credit_repaid)) - Decimal(str(credit_returned))
+    if net_due <= Decimal("0.50"):
+        return None
+    credit_customers = (
+        db.query(func.count(func.distinct(Sale.customer_phone)))
+        .filter(
+            Sale.shop_id == shop_id,
+            Sale.payment_method == PaymentMethod.CREDIT,
+            Sale.customer_phone.isnot(None),
+            Sale.customer_phone != "",
+        )
+        .scalar()
+        or 0
+    )
+    account_note = f" across {credit_customers} credit account(s)" if credit_customers else ""
+    return _make_notification(
+        notif_id="khata-credit-dues",
+        title="Farmer Khata Credit Dues Pending",
+        message=f"Rs. {net_due:,.2f} outstanding{account_note}. Send WhatsApp UPI payment reminders from Khata.",
+        severity=_SEV_WARNING,
+        category=_NOTIF_CAT_KHATA,
+        route=_ROUTE_KHATA,
+        count=max(int(credit_customers), 1),
+        created_at=now_iso,
+    )
+
+
+def _collect_returns_notification(db: Session, shop_id: int, today: date, now_iso: str) -> Optional[Dict[str, Any]]:
+    seven_days_ago_utc = _ist_start_to_utc_naive(today - timedelta(days=7))
+    ret_count, ret_total = (
+        db.query(
+            func.count(SalesReturn.id),
+            func.coalesce(func.sum(SalesReturn.refund_grand_total), Decimal("0")),
+        )
+        .filter(
+            SalesReturn.shop_id == shop_id,
+            SalesReturn.return_date >= seven_days_ago_utc,
+        )
+        .first()
+        or (0, Decimal("0"))
+    )
+    if not ret_count:
+        return None
+    ret_amt = Decimal(str(ret_total or 0))
+    return _make_notification(
+        notif_id="recent-sales-returns",
+        title=f"{ret_count} Sales Return(s) in Last 7 Days",
+        message=f"Rs. {ret_amt:,.2f} credited/refunded across recent counter returns. Review credit adjustments.",
+        severity=_SEV_INFO,
+        category=_NOTIF_CAT_RETURNS,
+        route=_ROUTE_RETURNS,
+        count=int(ret_count),
+        created_at=now_iso,
+    )
+
+
+def _collect_compliance_notification(db: Session, shop_id: int, now_iso: str) -> Optional[Dict[str, Any]]:
+    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
+    if not shop:
+        return None
+    missing_fields: List[str] = []
+    if not (shop.gstin or "").strip():
+        missing_fields.append("GSTIN")
+    if not (shop.fertilizer_license_no or "").strip():
+        missing_fields.append("Fertilizer License")
+    if not (shop.pesticide_license_no or "").strip():
+        missing_fields.append("Pesticide License")
+    if not (shop.seed_license_no or "").strip():
+        missing_fields.append("Seed License")
+    if not (shop.upi_id or "").strip():
+        missing_fields.append("UPI VPA")
+    if not missing_fields:
+        return None
+    return _make_notification(
+        notif_id="compliance-profile-watch",
+        title="Complete Store Statutory & UPI Setup",
+        message=f"Missing {', '.join(missing_fields)} for invoices and Form O compliance.",
+        severity=_SEV_WARNING,
+        category=_NOTIF_CAT_COMPLIANCE,
+        route=_ROUTE_SETTINGS,
+        count=len(missing_fields),
+        created_at=now_iso,
+    )
+
+
+def _collect_sales_pulse_notification(db: Session, shop_id: int, today: date, now_iso: str) -> Dict[str, Any]:
+    today_start = _ist_start_to_utc_naive(today)
+    today_end = _ist_end_to_utc_naive(today)
+    bills_count, gross_total = (
+        db.query(
+            func.count(Sale.id),
+            func.coalesce(func.sum(Sale.grand_total), Decimal("0")),
+        )
+        .filter(
+            Sale.shop_id == shop_id,
+            Sale.sale_date >= today_start,
+            Sale.sale_date <= today_end,
+        )
+        .first()
+        or (0, Decimal("0"))
+    )
+    ret_today = db.query(func.coalesce(func.sum(SalesReturn.refund_grand_total), Decimal("0"))).filter(
+        SalesReturn.shop_id == shop_id,
+        SalesReturn.return_date >= today_start,
+        SalesReturn.return_date <= today_end,
+    ).scalar() or Decimal("0")
+    net_today = Decimal(str(gross_total or 0)) - Decimal(str(ret_today or 0))
+    if bills_count > 0:
+        return _make_notification(
+            notif_id="today-sales-pulse",
+            title=f"Today's Counter Pulse: {bills_count} Bill(s)",
+            message=f"Net counter revenue today is Rs. {net_today:,.2f}.",
+            severity=_SEV_SUCCESS,
+            category=_NOTIF_CAT_SALES,
+            route=_ROUTE_DASHBOARD,
+            count=int(bills_count),
+            created_at=now_iso,
+        )
+    return _make_notification(
+        notif_id="today-sales-pulse",
+        title="Counter Ready for Today's Billing",
+        message="No invoices billed yet today. Press F1 to start fast counter checkout.",
+        severity=_SEV_INFO,
+        category=_NOTIF_CAT_SALES,
+        route=_ROUTE_POS,
+        count=0,
+        created_at=now_iso,
+    )
+
+
+@router.get("/notifications")
+def store_notifications(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return actionable, tenant-scoped and RBAC-filtered notifications for the top-bar bell."""
+    shop_id = get_user_shop_id(current_user)
+    today_ist = datetime.now(_IST).date()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    perms = get_effective_permissions(current_user)
+    owner_flag = is_owner(current_user)
+
+    notifications: List[Dict[str, Any]] = []
+    if owner_flag or perms.get("inventory_view"):
+        notifications.extend(_collect_inventory_notifications(db, shop_id, today_ist, now_iso))
+    if owner_flag or perms.get("khata"):
+        khata_notif = _collect_khata_notification(db, shop_id, now_iso)
+        if khata_notif:
+            notifications.append(khata_notif)
+    if owner_flag or perms.get("returns"):
+        ret_notif = _collect_returns_notification(db, shop_id, today_ist, now_iso)
+        if ret_notif:
+            notifications.append(ret_notif)
+    if owner_flag:
+        comp_notif = _collect_compliance_notification(db, shop_id, now_iso)
+        if comp_notif:
+            notifications.append(comp_notif)
+    if owner_flag or perms.get("billing"):
+        notifications.append(_collect_sales_pulse_notification(db, shop_id, today_ist, now_iso))
+
+    unread_count = sum(1 for item in notifications if item["severity"] in (_SEV_CRITICAL, _SEV_WARNING))
+    return {
+        "unread_count": unread_count,
+        "total_count": len(notifications),
+        "generated_at": now_iso,
+        "notifications": notifications,
+    }
