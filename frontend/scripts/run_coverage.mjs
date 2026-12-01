@@ -398,6 +398,26 @@ async function runFrontendSuite() {
   totalAssertions += 3;
   console.log('✓ [Test 3m] POS Split Payments, Hold/Park Multi-Cart, & Farmer History Sidebar verified');
 
+  // Test 3n: Tally Prime XML & Busy Accounting Excel Export UI and API wiring
+  const reportsPageTsx = fs.readFileSync(path.join(FRONTEND_DIR, 'src/pages/ReportsPage.tsx'), 'utf8');
+  const apiIndexTs = fs.readFileSync(path.join(FRONTEND_DIR, 'src/api/index.ts'), 'utf8');
+  assert.ok(
+    apiIndexTs.includes('/reports/export/accounting/summary') &&
+      apiIndexTs.includes('/reports/export/accounting') &&
+      apiIndexTs.includes("tally_xml") &&
+      apiIndexTs.includes("busy_excel"),
+    'reportsApi must expose accounting summary and Tally/Busy export download helpers'
+  );
+  assert.ok(
+    reportsPageTsx.includes('Tally / Busy Export') &&
+      reportsPageTsx.includes('Export Tally Prime (.xml)') &&
+      reportsPageTsx.includes('Export Busy / CA Excel (.xlsx)') &&
+      reportsPageTsx.includes('htmlFor="acc-flag-sales"'),
+    'ReportsPage must render Tally Prime XML and Busy Excel one-click CA exports with accessible controls'
+  );
+  totalAssertions += 2;
+  console.log('✓ [Test 3n] Tally Prime XML & Busy Accounting Excel Export UI verified');
+
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;
   console.log(`✓ [Test 3c] Executed frontend TypeScript runtime unit tests (${runtimeAssertions} assertions passed)`);

@@ -1,13 +1,13 @@
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import io
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import extract, func, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.database.base import get_db
 from app.models.models import (
@@ -24,6 +24,10 @@ from app.models.models import (
     SalesReturnItem,
     ShopSettings,
     User,
+)
+from app.reports.accounting_export import (
+    generate_busy_accounting_excel,
+    generate_tally_prime_xml,
 )
 from app.reports.ledger_pdfs import generate_structured_table_pdf
 from app.schemas.schemas import GstReportRow, GstReportSummary
@@ -1382,6 +1386,229 @@ def export_report_pdf(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
         headers={"Content-Disposition": f'{disposition}; filename="{clean_fname}"'},
+    )
+
+
+def _resolve_accounting_date_range(
+    from_date: Optional[date],
+    to_date: Optional[date],
+) -> Tuple[date, date, datetime, datetime]:
+    """Normalize optional IST date bounds, defaulting to current IST month-to-date."""
+    today_ist = datetime.now(_IST).date()
+    start_d = from_date or today_ist.replace(day=1)
+    end_d = to_date or today_ist
+    if start_d > end_d:
+        start_d, end_d = end_d, start_d
+    return start_d, end_d, _ist_start_to_utc_naive(start_d), _ist_end_to_utc_naive(end_d)
+
+
+def _query_accounting_records(
+    db: Session,
+    shop_id: int,
+    dt_start: datetime,
+    dt_end: datetime,
+    include_sales: bool,
+    include_purchases: bool,
+    include_returns: bool,
+    include_khata: bool,
+) -> Tuple[List[Sale], List[Purchase], List[SalesReturn], List[KhataPayment]]:
+    """Fetch tenant-scoped chronological vouchers within [dt_start, dt_end] for export."""
+    sales_rows: List[Sale] = []
+    purchase_rows: List[Purchase] = []
+    return_rows: List[SalesReturn] = []
+    khata_rows: List[KhataPayment] = []
+
+    if include_sales:
+        sales_rows = (
+            db.query(Sale)
+            .options(selectinload(Sale.items))
+            .filter(Sale.shop_id == shop_id, Sale.sale_date >= dt_start, Sale.sale_date <= dt_end)
+            .order_by(Sale.sale_date.asc(), Sale.id.asc())
+            .all()
+        )
+    if include_purchases:
+        purchase_rows = (
+            db.query(Purchase)
+            .options(selectinload(Purchase.items))
+            .filter(
+                Purchase.shop_id == shop_id,
+                Purchase.purchase_date >= dt_start,
+                Purchase.purchase_date <= dt_end,
+            )
+            .order_by(Purchase.purchase_date.asc(), Purchase.id.asc())
+            .all()
+        )
+    if include_returns:
+        return_rows = (
+            db.query(SalesReturn)
+            .options(selectinload(SalesReturn.items))
+            .filter(
+                SalesReturn.shop_id == shop_id,
+                SalesReturn.return_date >= dt_start,
+                SalesReturn.return_date <= dt_end,
+            )
+            .order_by(SalesReturn.return_date.asc(), SalesReturn.id.asc())
+            .all()
+        )
+    if include_khata:
+        khata_rows = (
+            db.query(KhataPayment)
+            .filter(
+                KhataPayment.shop_id == shop_id,
+                KhataPayment.created_at >= dt_start,
+                KhataPayment.created_at <= dt_end,
+            )
+            .order_by(KhataPayment.created_at.asc(), KhataPayment.id.asc())
+            .all()
+        )
+    return sales_rows, purchase_rows, return_rows, khata_rows
+
+
+@router.get("/export/accounting/summary")
+def get_accounting_export_summary(
+    from_date: Optional[date] = Query(None, description="Start date (YYYY-MM-DD, IST)"),
+    to_date: Optional[date] = Query(None, description="End date (YYYY-MM-DD, IST)"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_REQUIRE_REPORTS_ACCESS),
+):
+    """Return voucher counts and Rs. totals per ledger category before CA export."""
+    shop_id = get_user_shop_id(current_user)
+    start_d, end_d, dt_start, dt_end = _resolve_accounting_date_range(from_date, to_date)
+    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
+
+    sales_cnt, sales_tot = (
+        db.query(func.count(Sale.id), func.coalesce(func.sum(Sale.grand_total), Decimal("0")))
+        .filter(Sale.shop_id == shop_id, Sale.sale_date >= dt_start, Sale.sale_date <= dt_end)
+        .first()
+        or (0, Decimal("0"))
+    )
+    pur_cnt, pur_tot = (
+        db.query(func.count(Purchase.id), func.coalesce(func.sum(Purchase.grand_total), Decimal("0")))
+        .filter(Purchase.shop_id == shop_id, Purchase.purchase_date >= dt_start, Purchase.purchase_date <= dt_end)
+        .first()
+        or (0, Decimal("0"))
+    )
+    ret_cnt, ret_tot = (
+        db.query(func.count(SalesReturn.id), func.coalesce(func.sum(SalesReturn.refund_grand_total), Decimal("0")))
+        .filter(
+            SalesReturn.shop_id == shop_id,
+            SalesReturn.return_date >= dt_start,
+            SalesReturn.return_date <= dt_end,
+        )
+        .first()
+        or (0, Decimal("0"))
+    )
+    khata_rcpt_cnt, khata_rcpt_tot = (
+        db.query(func.count(KhataPayment.id), func.coalesce(func.sum(KhataPayment.amount), Decimal("0")))
+        .filter(
+            KhataPayment.shop_id == shop_id,
+            KhataPayment.ledger_type != "SUPPLIER",
+            KhataPayment.created_at >= dt_start,
+            KhataPayment.created_at <= dt_end,
+        )
+        .first()
+        or (0, Decimal("0"))
+    )
+    sup_pay_cnt, sup_pay_tot = (
+        db.query(func.count(KhataPayment.id), func.coalesce(func.sum(KhataPayment.amount), Decimal("0")))
+        .filter(
+            KhataPayment.shop_id == shop_id,
+            KhataPayment.ledger_type == "SUPPLIER",
+            KhataPayment.created_at >= dt_start,
+            KhataPayment.created_at <= dt_end,
+        )
+        .first()
+        or (0, Decimal("0"))
+    )
+
+    s_count = int(sales_cnt or 0)
+    p_count = int(pur_cnt or 0)
+    r_count = int(ret_cnt or 0)
+    kr_count = int(khata_rcpt_cnt or 0)
+    sp_count = int(sup_pay_cnt or 0)
+
+    return {
+        "from_date": start_d.isoformat(),
+        "to_date": end_d.isoformat(),
+        "shop_name": shop.shop_name if shop else "My Store",
+        "gstin": (shop.gstin or "") if shop else "",
+        "sales_count": s_count,
+        "sales_total": float(Decimal(str(sales_tot or 0))),
+        "purchases_count": p_count,
+        "purchases_total": float(Decimal(str(pur_tot or 0))),
+        "returns_count": r_count,
+        "returns_total": float(Decimal(str(ret_tot or 0))),
+        "khata_receipts_count": kr_count,
+        "khata_receipts_total": float(Decimal(str(khata_rcpt_tot or 0))),
+        "supplier_payouts_count": sp_count,
+        "supplier_payouts_total": float(Decimal(str(sup_pay_tot or 0))),
+        "total_vouchers": s_count + p_count + r_count + kr_count + sp_count,
+    }
+
+
+@router.get("/export/accounting")
+def export_accounting_vouchers(
+    export_format: Literal["tally_xml", "busy_excel"] = Query("tally_xml", alias="format"),
+    from_date: Optional[date] = Query(None, description="Start date (YYYY-MM-DD, IST)"),
+    to_date: Optional[date] = Query(None, description="End date (YYYY-MM-DD, IST)"),
+    include_sales: bool = Query(True),
+    include_purchases: bool = Query(True),
+    include_returns: bool = Query(True),
+    include_khata: bool = Query(True),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_REQUIRE_REPORTS_ACCESS),
+):
+    """Export double-entry Tally Prime (.xml) or Busy Accounting (.xlsx) vouchers."""
+    shop_id = get_user_shop_id(current_user)
+    start_d, end_d, dt_start, dt_end = _resolve_accounting_date_range(from_date, to_date)
+    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
+
+    sales_rows, purchase_rows, return_rows, khata_rows = _query_accounting_records(
+        db=db,
+        shop_id=shop_id,
+        dt_start=dt_start,
+        dt_end=dt_end,
+        include_sales=include_sales,
+        include_purchases=include_purchases,
+        include_returns=include_returns,
+        include_khata=include_khata,
+    )
+
+    if export_format == "busy_excel":
+        payload = generate_busy_accounting_excel(
+            shop=shop,
+            sales=sales_rows,
+            purchases=purchase_rows,
+            returns=return_rows,
+            khata_payments=khata_rows,
+            from_date=start_d,
+            to_date=end_d,
+        )
+        fname = sanitize_download_filename(
+            f"Busy_Accounting_Export_{start_d}_to_{end_d}.xlsx",
+            fallback="Busy_Accounting_Export.xlsx",
+        )
+        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    else:
+        payload = generate_tally_prime_xml(
+            shop=shop,
+            sales=sales_rows,
+            purchases=purchase_rows,
+            returns=return_rows,
+            khata_payments=khata_rows,
+            from_date=start_d,
+            to_date=end_d,
+        )
+        fname = sanitize_download_filename(
+            f"TallyPrime_Vouchers_{start_d}_to_{end_d}.xml",
+            fallback="TallyPrime_Vouchers.xml",
+        )
+        media_type = "application/xml; charset=utf-8"
+
+    return StreamingResponse(
+        io.BytesIO(payload),
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
 
 

@@ -1,7 +1,7 @@
 import api from './client';
 import { buildRegisterPayload, GeneratedCredentials } from '../utils/registerPayload';
 import { INVENTORY_PAGE_SIZE, MAX_PRODUCTS_LIMIT, parseTotalCount } from '../utils/pagination';
-import { Product, Sale, Purchase, Expense, ShopSettings, OCRCandidate, DashboardSummary, RefillRecommendation, AnalyticsData, InvoiceReturnLookup, SalesReturn, SalesReturnCreatePayload, PriceList, IamUser, AgriDoctorCrop, AgriDoctorAdvisory, PublicAgriQuestionResponse, AgriDoctorDiagnosisResponse, SegmentSummaryResponse, CampaignTemplate, MarketingCampaign, EWayBillGeneratePayload, EWayBillGenerateResponse, StoreNotificationsResponse, FarmerLookupResponse } from '../types';
+import { Product, Sale, Purchase, Expense, ShopSettings, OCRCandidate, DashboardSummary, RefillRecommendation, AnalyticsData, InvoiceReturnLookup, SalesReturn, SalesReturnCreatePayload, PriceList, IamUser, AgriDoctorCrop, AgriDoctorAdvisory, PublicAgriQuestionResponse, AgriDoctorDiagnosisResponse, SegmentSummaryResponse, CampaignTemplate, MarketingCampaign, EWayBillGeneratePayload, EWayBillGenerateResponse, StoreNotificationsResponse, FarmerLookupResponse, AccountingExportSummary } from '../types';
 
 export type RegisterPayload = ReturnType<typeof buildRegisterPayload>;
 
@@ -527,7 +527,43 @@ export const reportsApi = {
   getAnalytics: async (params?: { start_date?: string; end_date?: string; preset?: string }): Promise<AnalyticsData> => {
     const res = await api.get<AnalyticsData>('/reports/analytics', { params });
     return res.data;
-  }
+  },
+  getAccountingExportSummary: async (from_date?: string, to_date?: string): Promise<AccountingExportSummary> => {
+    const res = await api.get<AccountingExportSummary>('/reports/export/accounting/summary', {
+      params: { from_date, to_date },
+    });
+    return res.data;
+  },
+  downloadAccountingExport: async (params: {
+    format: 'tally_xml' | 'busy_excel';
+    from_date?: string;
+    to_date?: string;
+    include_sales?: boolean;
+    include_purchases?: boolean;
+    include_returns?: boolean;
+    include_khata?: boolean;
+  }): Promise<{ blob: Blob; filename: string }> => {
+    const res = await api.get('/reports/export/accounting', {
+      params,
+      responseType: 'blob',
+    });
+    const disposition = (res.headers as Record<string, string | undefined>)?.['content-disposition'];
+    const match = disposition ? /filename="?([^";\r\n]+)"?/i.exec(disposition) : null;
+    const ext = params.format === 'busy_excel' ? 'xlsx' : 'xml';
+    const fallback =
+      params.format === 'busy_excel'
+        ? `Busy_Accounting_Export_${params.from_date || 'period'}.${ext}`
+        : `TallyPrime_Vouchers_${params.from_date || 'period'}.${ext}`;
+    const mimeType =
+      params.format === 'busy_excel'
+        ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        : 'application/xml; charset=utf-8';
+    const blob = res.data instanceof Blob ? res.data : new Blob([res.data], { type: mimeType });
+    return {
+      blob,
+      filename: match?.[1]?.trim() || fallback,
+    };
+  },
 };
 
 

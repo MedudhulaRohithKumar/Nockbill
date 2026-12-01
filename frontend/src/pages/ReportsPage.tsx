@@ -19,12 +19,15 @@ import {
   Layers,
   Percent,
   Check,
+  FileCode2,
+  Building2,
 } from 'lucide-react';
 import { reportsApi, salesApi, purchasesApi } from '../api';
-import { Sale, Purchase } from '../types';
+import { Sale, Purchase, AccountingExportSummary } from '../types';
 import { safeNumber, safeString, formatCurrency } from '../utils/formatters';
 import { MetricInfoTooltip } from '../components/common/MetricInfoTooltip';
 import { downloadPdfFromApi } from '../utils/pdfExport';
+import { useToast } from '../context/ToastContext';
 
 const toLocalDateStr = (d: Date = new Date()) => {
   const year = d.getFullYear();
@@ -35,7 +38,8 @@ const toLocalDateStr = (d: Date = new Date()) => {
 
 export const ReportsPage: React.FC = () => {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<'sales' | 'purchases' | 'gst' | 'stock' | 'pnl'>('sales');
+  const { showToast } = useToast();
+  const [activeTab, setActiveTab] = useState<'sales' | 'purchases' | 'gst' | 'stock' | 'pnl' | 'accounting'>('sales');
 
   const [fromDate, setFromDate] = useState(() => {
     const d = new Date();
@@ -50,6 +54,14 @@ export const ReportsPage: React.FC = () => {
   const [gstData, setGstData] = useState<any>(null);
   const [stockData, setStockData] = useState<any>(null);
   const [pnlData, setPnlData] = useState<any>(null);
+  const [accountingSummary, setAccountingSummary] = useState<AccountingExportSummary | null>(null);
+  const [exportFlags, setExportFlags] = useState({
+    sales: true,
+    purchases: true,
+    returns: true,
+    khata: true,
+  });
+  const [isExportingAccounting, setIsExportingAccounting] = useState<'tally_xml' | 'busy_excel' | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -75,6 +87,9 @@ export const ReportsPage: React.FC = () => {
       } else if (activeTab === 'pnl') {
         const pnl = await reportsApi.getProfitLoss(fromDate, toDate);
         setPnlData(pnl);
+      } else if (activeTab === 'accounting') {
+        const summary = await reportsApi.getAccountingExportSummary(fromDate, toDate);
+        setAccountingSummary(summary);
       }
     } catch {
       // Fallback clean zeros on offline/mock
@@ -113,9 +128,54 @@ export const ReportsPage: React.FC = () => {
           net_profit_percent: 0,
           expenses_by_category: {},
         });
+      } else if (activeTab === 'accounting') {
+        setAccountingSummary(null);
       }
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleAccountingDownload = async (format: 'tally_xml' | 'busy_excel') => {
+    if (!exportFlags.sales && !exportFlags.purchases && !exportFlags.returns && !exportFlags.khata) {
+      showToast('Select at least one voucher category (Sales, Purchases, Credit Notes, or Khata) to export.', 'warning');
+      return;
+    }
+    setIsExportingAccounting(format);
+    const label = format === 'tally_xml' ? 'Tally Prime XML' : 'Busy / CA Excel';
+    setStatusMsg(`Generating ${label} vouchers for ${fromDate} to ${toDate}...`);
+    try {
+      const { blob, filename } = await reportsApi.downloadAccountingExport({
+        format,
+        from_date: fromDate,
+        to_date: toDate,
+        include_sales: exportFlags.sales,
+        include_purchases: exportFlags.purchases,
+        include_returns: exportFlags.returns,
+        include_khata: exportFlags.khata,
+      });
+      const blobUrl = window.URL.createObjectURL(blob);
+      try {
+        const anchor = document.createElement('a');
+        anchor.href = blobUrl;
+        anchor.download = filename;
+        anchor.rel = 'noopener';
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+      } finally {
+        window.setTimeout(() => window.URL.revokeObjectURL(blobUrl), 60_000);
+      }
+      const okMsg = `${label} exported (${filename}). Ready for CA import.`;
+      setStatusMsg(okMsg);
+      showToast(okMsg, 'success');
+    } catch {
+      const errMsg = `Could not generate ${label} export. Please retry.`;
+      setStatusMsg(errMsg);
+      showToast(errMsg, 'error');
+    } finally {
+      setIsExportingAccounting(null);
+      window.setTimeout(() => setStatusMsg(null), 4000);
     }
   };
 
@@ -289,6 +349,15 @@ export const ReportsPage: React.FC = () => {
             <Printer className="w-4 h-4 text-slate-600 dark:text-slate-400" />
             <span>Download PDF Report</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('accounting')}
+            className="h-10 px-3.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800 font-bold text-xs inline-flex items-center gap-1.5 shadow-sm transition-all"
+            title="One-click Tally Prime XML &amp; Busy Accounting Excel export"
+          >
+            <FileCode2 className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+            <span>Tally / Busy Export</span>
+          </button>
         </div>
       </div>
 
@@ -362,6 +431,18 @@ export const ReportsPage: React.FC = () => {
               }`}
             >
               Profit &amp; Loss
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('accounting')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
+                activeTab === 'accounting'
+                  ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <FileCode2 className="w-3.5 h-3.5" />
+              <span>Tally / Busy Export</span>
             </button>
           </nav>
 
@@ -858,6 +939,203 @@ export const ReportsPage: React.FC = () => {
                 <span className="text-lg font-black font-mono text-emerald-600 dark:text-emerald-400">
                   ₹{formatCurrency(pnlData?.net_profit || 0, 2)}
                 </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 6: TALLY PRIME & BUSY ACCOUNTING EXPORT */}
+        {activeTab === 'accounting' && (
+          <div className="p-5 sm:p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Building2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                  <h3 className="font-black text-slate-900 dark:text-white text-sm sm:text-base">
+                    Tally Prime &amp; Busy Accounting Export (CA Ready)
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Double-entry balanced vouchers from <span className="font-mono font-bold">{fromDate}</span> to{' '}
+                  <span className="font-mono font-bold">{toDate}</span> — Sales (including Split Cash/UPI/Khata),
+                  Purchases, Credit Notes, and Khata Receipts.
+                </p>
+              </div>
+              {accountingSummary?.gstin && (
+                <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-mono font-bold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 self-start sm:self-center">
+                  GSTIN: {accountingSummary.gstin}
+                </span>
+              )}
+            </div>
+
+            {/* Live Voucher Preview Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900">
+                <span className="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-400 block">
+                  Sales Vouchers
+                </span>
+                <div className="mt-1 flex items-baseline justify-between">
+                  <span className="text-lg font-black font-mono text-slate-900 dark:text-white">
+                    {accountingSummary?.sales_count ?? 0}
+                  </span>
+                  <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                    ₹{formatCurrency(accountingSummary?.sales_total || 0, 2)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900">
+                <span className="text-[10px] uppercase font-bold text-sky-700 dark:text-sky-400 block">
+                  Purchase Vouchers
+                </span>
+                <div className="mt-1 flex items-baseline justify-between">
+                  <span className="text-lg font-black font-mono text-slate-900 dark:text-white">
+                    {accountingSummary?.purchases_count ?? 0}
+                  </span>
+                  <span className="text-xs font-mono font-bold text-sky-700 dark:text-sky-300">
+                    ₹{formatCurrency(accountingSummary?.purchases_total || 0, 2)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900">
+                <span className="text-[10px] uppercase font-bold text-rose-700 dark:text-rose-400 block">
+                  Credit Notes (Returns)
+                </span>
+                <div className="mt-1 flex items-baseline justify-between">
+                  <span className="text-lg font-black font-mono text-slate-900 dark:text-white">
+                    {accountingSummary?.returns_count ?? 0}
+                  </span>
+                  <span className="text-xs font-mono font-bold text-rose-700 dark:text-rose-300">
+                    ₹{formatCurrency(accountingSummary?.returns_total || 0, 2)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900">
+                <span className="text-[10px] uppercase font-bold text-amber-700 dark:text-amber-400 block">
+                  Khata Receipts &amp; Payouts
+                </span>
+                <div className="mt-1 flex items-baseline justify-between">
+                  <span className="text-lg font-black font-mono text-slate-900 dark:text-white">
+                    {(accountingSummary?.khata_receipts_count ?? 0) + (accountingSummary?.supplier_payouts_count ?? 0)}
+                  </span>
+                  <span className="text-xs font-mono font-bold text-amber-700 dark:text-amber-300">
+                    ₹{formatCurrency(
+                      (accountingSummary?.khata_receipts_total || 0) + (accountingSummary?.supplier_payouts_total || 0),
+                      2
+                    )}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Voucher Scope Checkboxes + One-Click Download Buttons */}
+            <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-4">
+              <div className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider">
+                Select Books / Vouchers to Include
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="flex items-center gap-2 bg-white dark:bg-slate-900 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <input
+                    id="acc-flag-sales"
+                    type="checkbox"
+                    checked={exportFlags.sales}
+                    onChange={(e) => setExportFlags((prev) => ({ ...prev, sales: e.target.checked }))}
+                    className="h-4 w-4 accent-emerald-600 rounded"
+                  />
+                  <label htmlFor="acc-flag-sales" className="font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                    Sales Vouchers
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-2 bg-white dark:bg-slate-900 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <input
+                    id="acc-flag-purchases"
+                    type="checkbox"
+                    checked={exportFlags.purchases}
+                    onChange={(e) => setExportFlags((prev) => ({ ...prev, purchases: e.target.checked }))}
+                    className="h-4 w-4 accent-emerald-600 rounded"
+                  />
+                  <label htmlFor="acc-flag-purchases" className="font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                    Purchases
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-2 bg-white dark:bg-slate-900 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <input
+                    id="acc-flag-returns"
+                    type="checkbox"
+                    checked={exportFlags.returns}
+                    onChange={(e) => setExportFlags((prev) => ({ ...prev, returns: e.target.checked }))}
+                    className="h-4 w-4 accent-emerald-600 rounded"
+                  />
+                  <label htmlFor="acc-flag-returns" className="font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                    Credit Notes
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-2 bg-white dark:bg-slate-900 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <input
+                    id="acc-flag-khata"
+                    type="checkbox"
+                    checked={exportFlags.khata}
+                    onChange={(e) => setExportFlags((prev) => ({ ...prev, khata: e.target.checked }))}
+                    className="h-4 w-4 accent-emerald-600 rounded"
+                  />
+                  <label htmlFor="acc-flag-khata" className="font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                    Khata Receipts
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3 pt-2">
+                <button
+                  type="button"
+                  disabled={isExportingAccounting !== null}
+                  onClick={() => void handleAccountingDownload('tally_xml')}
+                  className="flex-1 h-11 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-md transition-all"
+                >
+                  {isExportingAccounting === 'tally_xml' ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <FileCode2 className="w-4 h-4" />
+                  )}
+                  <span>Export Tally Prime (.xml)</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isExportingAccounting !== null}
+                  onClick={() => void handleAccountingDownload('busy_excel')}
+                  className="flex-1 h-11 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-md transition-all"
+                >
+                  {isExportingAccounting === 'busy_excel' ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                  )}
+                  <span>Export Busy / CA Excel (.xlsx)</span>
+                </button>
+              </div>
+            </div>
+
+            {/* CA Import Instructions */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-slate-600 dark:text-slate-400">
+              <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <div className="font-bold text-slate-900 dark:text-white mb-1">Tally Prime Import Steps</div>
+                <p>
+                  Open your company in Tally Prime → press <span className="font-mono font-bold">Alt + O</span>{' '}
+                  (Import) → select <span className="font-semibold">Vouchers</span> → choose the downloaded{' '}
+                  <span className="font-mono">.xml</span> file. Ledgers are created automatically.
+                </p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <div className="font-bold text-slate-900 dark:text-white mb-1">Busy Accounting / CA Excel Steps</div>
+                <p>
+                  Open Busy Accounting → <span className="font-semibold">Administration → Data Export/Import → Import Vouchers from Excel</span>{' '}
+                  or share the 5-sheet workbook directly with your CA for GSTR-1 &amp; GSTR-3B filing.
+                </p>
               </div>
             </div>
           </div>

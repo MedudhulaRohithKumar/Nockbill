@@ -10,10 +10,13 @@ import os
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+import openpyxl
 
 os.environ["DATABASE_URL"] = "sqlite:////tmp/nockbill_security_test.sqlite3"
 os.environ["ENVIRONMENT"] = "development"
@@ -40,12 +43,15 @@ from app.models.models import (
     AuditLog,
     Expense,
     ExpenseCategory,
+    KhataPayment,
     Product,
     ProductBatch,
     ProductVariant,
+    Purchase,
     RateLimitEvent,
     Sale,
     SaleItem,
+    SalesReturn,
     ShopSettings,
     UsedCaptchaNonce,
     User,
@@ -3849,6 +3855,262 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         pdf_res = self.client.get(f"/api/invoices/{s_data['id']}/pdf", headers=self.owner_a_headers)
         self.assertEqual(pdf_res.status_code, 200)
         self.assertTrue(pdf_res.content.startswith(b"%PDF"))
+
+    # ── Tally Prime XML & Busy Accounting Excel Export ────────────────────────
+    def test_tally_xml_and_busy_excel_accounting_export(self):
+        # 1. Default staff lacks 'reports' module access -> 403 on summary & export
+        self.assertEqual(
+            self.client.get("/api/reports/export/accounting/summary", headers=self.staff_a_headers).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get("/api/reports/export/accounting", params={"format": "tally_xml"}, headers=self.staff_a_headers).status_code,
+            403,
+        )
+
+        # 2. Seed Shop A SKU + Purchase + SPLIT Sale + Credit Note + Customer Receipt + Supplier Payout
+        prod_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Tally Urea 45kg",
+                "company_name": "IFFCO",
+                "category": "Fertilizer",
+                "unit": "Bags",
+                "purchase_price": "240.00",
+                "selling_price": "300.00",
+                "gst_rate": "5",
+                "current_stock": "30",
+                "hsn_code": "31021000",
+                "batch_number": "TALLY-U-01",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(prod_res.status_code, (200, 201), prod_res.text)
+        prod_id = prod_res.json()["id"]
+
+        pur_res = self.client.post(
+            "/api/purchases",
+            json={
+                "supplier_name": "Coromandel & Co Dealers",
+                "supplier_gstin": "29ABCDE1234F1Z5",
+                "invoice_number": "SUP-INV-901",
+                "items": [
+                    {
+                        "product_id": prod_id,
+                        "product_name": "Tally Urea 45kg",
+                        "batch_number": "TALLY-U-01",
+                        "quantity": 10,
+                        "purchase_price": 240.00,
+                        "gst_rate": 5,
+                    }
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(pur_res.status_code, 201, pur_res.text)
+
+        sale_res = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "R&D Agro Farms",
+                "customer_phone": "9876543211",
+                "payment_method": "SPLIT",
+                "cash_paid": 1000,
+                "upi_paid": 500,
+                "credit_amount": 300,
+                "notes": "=SUM(A1:A10) split voucher test",
+                "items": [
+                    {
+                        "product_id": prod_id,
+                        "product_name": "Tally Urea 45kg",
+                        "quantity": 6,
+                        "price": 300.00,
+                        "gst_rate": 5,
+                    }
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(sale_res.status_code, (200, 201), sale_res.text)
+        sale_json = sale_res.json()
+        sale_id = sale_json["id"]
+        sale_item_id = sale_json["items"][0]["id"]
+
+        ret_res = self.client.post(
+            "/api/returns",
+            json={
+                "sale_id": sale_id,
+                "invoice_number": sale_json["invoice_number"],
+                "refund_payment_method": "CREDIT",
+                "reason": "=HYPERLINK(\"http://bad.example\",\"click\") bag torn",
+                "items": [{"sale_item_id": sale_item_id, "returned_quantity": 1}],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(ret_res.status_code, 201, ret_res.text)
+
+        rcpt_res = self.client.post(
+            "/api/khata/payments",
+            json={
+                "ledger_type": "CUSTOMER",
+                "party_name": "R&D Agro Farms",
+                "party_phone": "9876543211",
+                "reference_number": "RCPT-TALLY-01",
+                "amount": 150.00,
+                "payment_mode": "UPI",
+                "notes": "+cmd|' /C calc'!A0 harvest installment",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(rcpt_res.status_code, 201, rcpt_res.text)
+
+        payout_res = self.client.post(
+            "/api/khata/payments",
+            json={
+                "ledger_type": "SUPPLIER",
+                "party_name": "Coromandel & Co Dealers",
+                "party_gstin": "29ABCDE1234F1Z5",
+                "reference_number": "PAY-TALLY-01",
+                "amount": 500.00,
+                "payment_mode": "CASH",
+                "notes": "Part settlement to distributor",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(payout_res.status_code, 201, payout_res.text)
+
+        # 3. Seed Shop B decoy records to verify multi-tenant isolation
+        b_prod = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Beta Potash",
+                "company_name": "IPL",
+                "category": "Fertilizer",
+                "unit": "Bags",
+                "purchase_price": "900",
+                "selling_price": "1200",
+                "gst_rate": "5",
+                "current_stock": "10",
+                "batch_number": "BETA-POT-1",
+            },
+            headers=self.owner_b_headers,
+        )
+        self.assertEqual(b_prod.status_code, 201, b_prod.text)
+        b_sale = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "SHOP_B_SECRET_PARTY",
+                "customer_phone": "9123456780",
+                "payment_method": "CASH",
+                "items": [
+                    {
+                        "product_id": b_prod.json()["id"],
+                        "product_name": "Beta Potash",
+                        "quantity": 1,
+                        "price": 1200.00,
+                        "gst_rate": 5,
+                    }
+                ],
+            },
+            headers=self.owner_b_headers,
+        )
+        self.assertIn(b_sale.status_code, (200, 201), b_sale.text)
+
+        today_str = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+        date_params = {"from_date": today_str, "to_date": today_str}
+
+        # 4. Summary endpoint returns accurate Shop A counts only
+        sum_res = self.client.get(
+            "/api/reports/export/accounting/summary",
+            params=date_params,
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(sum_res.status_code, 200, sum_res.text)
+        s_body = sum_res.json()
+        self.assertGreaterEqual(s_body["sales_count"], 1)
+        self.assertGreaterEqual(s_body["purchases_count"], 1)
+        self.assertGreaterEqual(s_body["returns_count"], 1)
+        self.assertGreaterEqual(s_body["khata_receipts_count"], 1)
+        self.assertGreaterEqual(s_body["supplier_payouts_count"], 1)
+
+        # 5. Tally Prime XML export: valid XML, escaped &, double-entry balanced, tenant-isolated
+        xml_res = self.client.get(
+            "/api/reports/export/accounting",
+            params={**date_params, "format": "tally_xml"},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(xml_res.status_code, 200, xml_res.text)
+        self.assertIn("xml", xml_res.headers.get("content-type", "").lower())
+        self.assertIn(".xml", xml_res.headers.get("content-disposition", ""))
+        self.assertNotIn(b"SHOP_B_SECRET_PARTY", xml_res.content)
+        self.assertIn(b"R&amp;D Agro Farms", xml_res.content)
+
+        root = ET.fromstring(xml_res.content)
+        vouchers = root.findall(".//VOUCHER")
+        vch_types = {v.attrib.get("VCHTYPE") for v in vouchers}
+        self.assertEqual(vch_types, {"Sales", "Purchase", "Credit Note", "Receipt", "Payment"})
+
+        # Every emitted Tally voucher MUST balance strictly to Decimal("0.00")
+        for v in vouchers:
+            amounts = [Decimal(el.text or "0") for el in v.findall(".//ALLLEDGERENTRIES.LIST/AMOUNT")]
+            self.assertTrue(len(amounts) >= 2, f"Voucher {v.attrib} missing ledger legs")
+            self.assertEqual(sum(amounts), Decimal("0.00"), f"Imbalanced voucher {ET.tostring(v, encoding='unicode')}")
+
+        # Verify SPLIT sale produced Cash + UPI / Bank + Farmer Khata debit legs
+        split_vch = next(
+            v for v in vouchers
+            if v.attrib.get("VCHTYPE") == "Sales" and v.findtext("VOUCHERNUMBER") == sale_json["invoice_number"]
+        )
+        debit_ledgers = {
+            e.findtext("LEDGERNAME"): Decimal(e.findtext("AMOUNT") or "0")
+            for e in split_vch.findall("ALLLEDGERENTRIES.LIST")
+            if Decimal(e.findtext("AMOUNT") or "0") < Decimal("0")
+        }
+        self.assertEqual(debit_ledgers.get("Cash"), Decimal("-1000.00"))
+        self.assertEqual(debit_ledgers.get("UPI / Bank"), Decimal("-500.00"))
+        self.assertEqual(debit_ledgers.get("R&D Agro Farms (9876543211)"), Decimal("-300.00"))
+
+        # Selective filter: khata-only XML emits only Receipt and Payment vouchers
+        khata_only_xml = self.client.get(
+            "/api/reports/export/accounting",
+            params={
+                **date_params,
+                "format": "tally_xml",
+                "include_sales": False,
+                "include_purchases": False,
+                "include_returns": False,
+                "include_khata": True,
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(khata_only_xml.status_code, 200)
+        k_root = ET.fromstring(khata_only_xml.content)
+        self.assertEqual({v.attrib.get("VCHTYPE") for v in k_root.findall(".//VOUCHER")}, {"Receipt", "Payment"})
+
+        # 6. Busy Accounting / CA Excel export: 5 sheets, no Shop B, formula injection neutralized
+        xlsx_res = self.client.get(
+            "/api/reports/export/accounting",
+            params={**date_params, "format": "busy_excel"},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(xlsx_res.status_code, 200, xlsx_res.text)
+        self.assertIn(".xlsx", xlsx_res.headers.get("content-disposition", ""))
+        wb = openpyxl.load_workbook(io.BytesIO(xlsx_res.content))
+        self.assertEqual(
+            wb.sheetnames,
+            ["Summary", "Sales_Vouchers", "Purchase_Vouchers", "Credit_Notes", "Khata_Receipts_Payouts"],
+        )
+        all_cells_text = "\n".join(
+            str(cell.value)
+            for ws in wb.worksheets
+            for row in ws.iter_rows()
+            for cell in row
+            if cell.value is not None
+        )
+        self.assertNotIn("SHOP_B_SECRET_PARTY", all_cells_text)
+        self.assertIn("'=SUM(A1:A10) split voucher test", all_cells_text)
+        self.assertIn("'+cmd|", all_cells_text)
+        self.assertIn("'=HYPERLINK(", all_cells_text)
 
 
 if __name__ == "__main__":

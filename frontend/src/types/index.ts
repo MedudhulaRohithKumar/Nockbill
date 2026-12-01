@@ -735,4 +735,22 @@ export interface FarmerLookupResponse {
   recent_sales: FarmerLookupSale[];
 }
 
+export interface AccountingExportSummary {
+  from_date: string;
+  to_date: string;
+  shop_name: string;
+  gstin: string;
+  sales_count: number;
+  sales_total: number;
+  purchases_count: number;
+  purchases_total: number;
+  returns_count: number;
+  returns_total: number;
+  khata_receipts_count: number;
+  khata_receipts_total: number;
+  supplier_payouts_count: number;
+  supplier_payouts_total: number;
+  total_vouchers: number;
+}
+
 
