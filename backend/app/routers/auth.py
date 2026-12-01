@@ -6,10 +6,24 @@ import hashlib
 from typing import Optional
 from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Header, status, Response, Request
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, func
 from app.database.base import get_db
-from app.models.models import User, UserRole, AuditAction, AuditLog, ShopSettings, PasswordResetCode
+from app.models.models import (
+    AuditAction,
+    AuditLog,
+    Expense,
+    KhataPayment,
+    PasswordResetCode,
+    Purchase,
+    Sale,
+    SalesReturn,
+    ShopSettings,
+    UsedWebhookEvent,
+    User,
+    UserRole,
+)
 from app.schemas.schemas import (
     LoginRequest, TokenResponse, UserCreate, UserUpdate, UserResponse,
     ShopRegistrationRequest, RegistrationResponse,
@@ -54,6 +68,9 @@ ERR_ACCOUNT_DEACTIVATED = "Your account has been deactivated. Please contact sup
 ERR_EMAIL_ALREADY_EXISTS = (
     "An account with this email already exists. Please sign in with your Google account or password."
 )
+_ERR_ACCOUNT_EMAIL_TAKEN = "An account with this email already exists."
+# Precomputed dummy bcrypt hash used for constant-time comparison when an account does not exist (SEC-06).
+_DUMMY_PASSWORD_HASH = hash_password("nb-constant-time-dummy-verification-key")
 
 
 def _format_shop_account_id(shop_id: Optional[int]) -> Optional[str]:
@@ -91,14 +108,21 @@ def _resolve_shop_account_id(db: Session, raw_account_id: str) -> Optional[int]:
         shop = db.query(ShopSettings).filter(ShopSettings.id == candidate_id).first()
         if shop:
             return shop.id
-    shop_by_alias = db.query(ShopSettings).filter(
-        or_(
-            func.upper(ShopSettings.gstin) == upper,
-            func.lower(ShopSettings.shop_name) == cleaned.lower(),
+    shop_matches = (
+        db.query(ShopSettings)
+        .filter(
+            or_(
+                func.upper(ShopSettings.gstin) == upper,
+                func.lower(ShopSettings.shop_name) == cleaned.lower(),
+            )
         )
-    ).first()
-    if shop_by_alias:
-        return shop_by_alias.id
+        .limit(2)
+        .all()
+    )
+    if len(shop_matches) == 1:
+        return shop_matches[0].id
+    if len(shop_matches) > 1:
+        return None
     owner_by_alias = db.query(User).filter(
         func.lower(User.username) == cleaned.lower(),
         User.role == UserRole.OWNER,
@@ -191,11 +215,19 @@ def clear_auth_cookie(response: Response) -> None:
 
 
 @router.get("/captcha")
-def get_login_captcha():
+def get_login_captcha(request: Request = None, db: Session = Depends(get_db)):
     """
     Generate a server-side distorted raster CAPTCHA image and a cryptographically
     signed HMAC-SHA256 challenge token. Plaintext answer never leaves the server.
     """
+    if request is not None and isinstance(db, Session):
+        enforce_rate_limit(
+            db,
+            "captcha_ip",
+            get_client_ip(request),
+            getattr(settings, "rate_limit_captcha_per_15min", 60),
+            900,
+        )
     token, image_data_uri = generate_captcha_challenge()
     return {
         "captcha_token": token,
@@ -241,9 +273,29 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
     )
     if resolved_shop_id is not None:
         user_query = user_query.filter(User.shop_id == resolved_shop_id)
-    user = user_query.first()
+    matched_users = user_query.limit(2).all()
+    if len(matched_users) > 1 and resolved_shop_id is None:
+        # Disambiguate shared mobile numbers across shops instead of authenticating an arbitrary row (SEC-06)
+        exact_unique = next(
+            (
+                u for u in matched_users
+                if u.username.lower() == identifier_lower
+                or (u.email and u.email.lower() == identifier_lower)
+            ),
+            None,
+        )
+        if exact_unique is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Multiple accounts share this mobile number. Please sign in with your username or enter your Shop Account ID (e.g. SHOP-00001).",
+            )
+        user = exact_unique
+    else:
+        user = matched_users[0] if matched_users else None
 
     if not user:
+        # Equalize bcrypt response latency to prevent timing-based account enumeration (SEC-06)
+        verify_password(payload.password, _DUMMY_PASSWORD_HASH)
         if resolved_shop_id is not None:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -317,7 +369,7 @@ def register_shop(payload: ShopRegistrationRequest, request: Request, response: 
     if clean_email:
         existing_email = db.query(User).filter(func.lower(User.email) == clean_email.lower()).first()
         if existing_email:
-            raise HTTPException(status_code=400, detail="An account with this email already exists.")
+            raise HTTPException(status_code=400, detail=_ERR_ACCOUNT_EMAIL_TAKEN)
 
     # 2. Create ShopSettings FIRST so foreign key users.shop_id -> shop_settings.id
     #    always points to a valid row even on a fresh, unseeded RDS database.
@@ -348,12 +400,13 @@ def register_shop(payload: ShopRegistrationRequest, request: Request, response: 
     db.add(shop_record)
     db.flush()
 
-    # 3. Create Owner User linked to shop_record.id
+    # 3. Create Owner User linked to shop_record.id (email_verified=False until verified - SEC-03)
     new_user = User(
         name=clean_owner,
         username=clean_username,
         email=clean_email,
         phone=clean_phone,
+        email_verified=False,
         password_hash=hash_password(payload.password),
         role=UserRole.OWNER,
         shop_id=shop_record.id,
@@ -366,6 +419,7 @@ def register_shop(payload: ShopRegistrationRequest, request: Request, response: 
     # Audit log
     audit = AuditLog(
         user_id=new_user.id,
+        shop_id=shop_record.id,
         action=AuditAction.LOGIN,
         description=f"New shop registered: {shop_record.shop_name} by {new_user.name} (Shop ID: {shop_record.id})"
     )
@@ -377,29 +431,10 @@ def register_shop(payload: ShopRegistrationRequest, request: Request, response: 
     token = create_user_access_token(new_user)
     set_auth_cookie(response, token)
 
-    # 5. Business credential export payload
+    # 5. Business credential export payload (snapshot primitives before releasing DB session - DOS-01)
     base_login_url = _get_login_url()
-
-    # 6. Dispatch Welcome Email
-    if clean_email:
-        try:
-            send_welcome_account_email(
-                to_email=clean_email,
-                recipient_name=clean_owner,
-                username=clean_username,
-                shop_name=shop_record.shop_name,
-                login_url=base_login_url,
-                gstin=shop_record.gstin,
-                license_no=shop_record.fertilizer_license_no,
-                role_name="Store Owner / Administrator"
-            )
-        except Exception as exc:
-            logger.warning("Could not dispatch welcome email to %s: %s", clean_email, exc)
-
-    # Never echo raw plaintext passwords back in HTTP response bodies (H5).
     credentials = _build_owner_credentials_payload(shop_record, new_user, base_login_url)
-
-    return RegistrationResponse(
+    reg_response = RegistrationResponse(
         access_token=token,
         token_type="bearer",
         user_id=new_user.id,
@@ -412,6 +447,28 @@ def register_shop(payload: ShopRegistrationRequest, request: Request, response: 
         subscription_status="PENDING",
         credentials=credentials,
     )
+    shop_name_snapshot = shop_record.shop_name
+    gstin_snapshot = shop_record.gstin
+    fert_lic_snapshot = shop_record.fertilizer_license_no
+    db.close()
+
+    # 6. Dispatch Welcome Email outside DB transaction/connection checkout (DOS-01)
+    if clean_email:
+        try:
+            send_welcome_account_email(
+                to_email=clean_email,
+                recipient_name=clean_owner,
+                username=clean_username,
+                shop_name=shop_name_snapshot,
+                login_url=base_login_url,
+                gstin=gstin_snapshot,
+                license_no=fert_lic_snapshot,
+                role_name="Store Owner / Administrator"
+            )
+        except Exception as exc:
+            logger.warning("Could not dispatch welcome email to %s: %s", clean_email, exc)
+
+    return reg_response
 
 
 @router.post("/activate-subscription")
@@ -432,7 +489,7 @@ def activate_subscription(
             detail="User account is not linked to a valid shop.",
         )
 
-    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
+    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).with_for_update().first()
     if not shop:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -449,14 +506,27 @@ def activate_subscription(
         or "free" in clean_plan_name.lower()
     )
 
-    clean_ref = (payload.payment_ref or f"TRIAL-1M-SHOP{shop_id}").strip()
+    clean_ref = (payload.payment_ref or f"TRIAL-1M-SHOP{shop_id}").strip()[:120]
+    now = datetime.now(timezone.utc)
 
     if is_free_trial:
-        current_user.subscription_status = "ACTIVE"
+        if bool(getattr(shop, "trial_used", False)):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="1-Month Free Trial has already been used for this shop. Please select a paid subscription plan.",
+            )
+        expires_at = now + timedelta(days=30)
+        shop.trial_used = True
         shop.subscription_status = "ACTIVE"
+        shop.subscription_expires_at = expires_at
+        current_user.subscription_status = "ACTIVE"
+        db.query(User).filter(User.shop_id == shop_id).update(
+            {User.subscription_status: "ACTIVE"}, synchronize_session=False
+        )
 
         audit = AuditLog(
             user_id=current_user.id,
+            shop_id=shop_id,
             action=AuditAction.SETTINGS_UPDATE,
             description=f"1-Month Free Trial (All Features) activated for shop {shop.shop_name}. Ref: {clean_ref}",
         )
@@ -469,10 +539,11 @@ def activate_subscription(
             "subscription_status": "ACTIVE",
             "plan_name": "1-Month Free Trial (All Features Included)",
             "trial_days": 30,
+            "expires_at": expires_at.isoformat(),
             "demo": False,
             "payment_verified": True,
             "payment_ref": clean_ref,
-            "activated_at": datetime.now(timezone.utc).isoformat(),
+            "activated_at": now.isoformat(),
         }
 
     # For paid plans in self-service mode:
@@ -482,11 +553,17 @@ def activate_subscription(
             detail="Paid self-service subscription activation is disabled. Please select the 1-Month Free Trial (All Features) option or complete payment verification through the payment gateway.",
         )
 
+    expires_at = now + timedelta(days=365)
     current_user.subscription_status = "ACTIVE"
     shop.subscription_status = "ACTIVE"
+    shop.subscription_expires_at = expires_at
+    db.query(User).filter(User.shop_id == shop_id).update(
+        {User.subscription_status: "ACTIVE"}, synchronize_session=False
+    )
 
     audit = AuditLog(
         user_id=current_user.id,
+        shop_id=shop_id,
         action=AuditAction.SETTINGS_UPDATE,
         description=f"Subscription activated in demo mode: {clean_plan_name} (demo mode, no payment processed) Ref: {clean_ref}",
     )
@@ -497,10 +574,11 @@ def activate_subscription(
         "success": True,
         "message": "Demo activation—no payment processed.",
         "subscription_status": "ACTIVE",
+        "expires_at": expires_at.isoformat(),
         "demo": True,
         "payment_verified": False,
         "payment_ref": clean_ref,
-        "activated_at": datetime.now(timezone.utc).isoformat(),
+        "activated_at": now.isoformat(),
     }
 
 
@@ -540,30 +618,56 @@ async def subscription_payment_webhook(
     if parsed.event != "payment.captured":
         return {"success": True, "ignored": True, "event": parsed.event}
 
-    shop = db.query(ShopSettings).filter(ShopSettings.id == parsed.shop_id).first()
+    clean_payment_ref = (parsed.payment_ref or "").strip()[:120]
+    if not clean_payment_ref:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing payment reference.")
+
+    if db.query(UsedWebhookEvent).filter(UsedWebhookEvent.payment_ref == clean_payment_ref).first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Webhook payment reference already processed.")
+
+    shop = db.query(ShopSettings).filter(ShopSettings.id == parsed.shop_id).with_for_update().first()
     if not shop:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shop not found.")
 
-    shop.subscription_status = "ACTIVE"
-    db.query(User).filter(User.shop_id == parsed.shop_id).update(
-        {User.subscription_status: "ACTIVE"}, synchronize_session=False
-    )
-    db.add(AuditLog(
-        user_id=None,
-        action=AuditAction.SETTINGS_UPDATE,
-        reference_id=parsed.shop_id,
-        reference_type="ShopSettings",
-        description=f"Verified subscription payment webhook: plan={parsed.plan_name}, ref={parsed.payment_ref}",
-    ))
-    db.commit()
+    now = datetime.now(timezone.utc)
+    plan_lower = (parsed.plan_name or "").lower()
+    duration_days = 30 if ("month" in plan_lower and "year" not in plan_lower and "annual" not in plan_lower) else 365
+    current_exp = getattr(shop, "subscription_expires_at", None)
+    if current_exp is not None and current_exp.tzinfo is None:
+        current_exp = current_exp.replace(tzinfo=timezone.utc)
+    base_time = current_exp if (current_exp and current_exp > now) else now
+
+    try:
+        db.add(UsedWebhookEvent(
+            payment_ref=clean_payment_ref,
+            shop_id=parsed.shop_id,
+            event_type=parsed.event,
+        ))
+        shop.subscription_status = "ACTIVE"
+        shop.subscription_expires_at = base_time + timedelta(days=duration_days)
+        db.query(User).filter(User.shop_id == parsed.shop_id).update(
+            {User.subscription_status: "ACTIVE"}, synchronize_session=False
+        )
+        db.add(AuditLog(
+            user_id=None,
+            shop_id=parsed.shop_id,
+            action=AuditAction.SETTINGS_UPDATE,
+            reference_id=parsed.shop_id,
+            reference_type="ShopSettings",
+            description=f"Verified subscription payment webhook: plan={parsed.plan_name}, ref={clean_payment_ref}",
+        ))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Webhook payment reference already processed.")
 
     return {
         "success": True,
         "subscription_status": "ACTIVE",
         "payment_verified": True,
         "shop_id": parsed.shop_id,
-        "payment_ref": parsed.payment_ref,
-        "activated_at": datetime.now(timezone.utc).isoformat(),
+        "payment_ref": clean_payment_ref,
+        "activated_at": now.isoformat(),
     }
 
 
@@ -585,18 +689,25 @@ def forgot_password_request(payload: ForgotPasswordRequest, request: Request, db
         )
     ).first()
 
-    # Generic response if user is not found to prevent user enumeration
+    generic_response = {
+        "success": True,
+        "message": "If an account matches that identifier, a 6-digit verification code has been dispatched.",
+        "email_sent": True,
+        "masked_target": "your registered email",
+    }
+
+    # Identical response shape whether user exists or not to prevent account enumeration (SEC-06)
     if not user:
-        return {
-            "success": True,
-            "message": "If an account matches that identifier, a 6-digit verification code has been dispatched.",
-            "email_sent": False,
-            "masked_target": "your registered account",
-        }
+        return generic_response
 
     # Generate cryptographically secure 6-digit numeric verification code
     otp = f"{secrets.randbelow(900000) + 100000}"
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=RESET_CODE_TTL_MINUTES)
+
+    # Snapshot recipient fields before releasing DB session prior to SES HTTP call (DOS-01)
+    username_snapshot = user.username
+    recipient_name_snapshot = user.name or user.username
+    target_email = user.email or (user.shop.email if user.shop else None)
 
     # The database is the ONLY authority for reset state (no per-worker memory).
     # Issuing a new code invalidates every earlier code/session for this user.
@@ -606,7 +717,7 @@ def forgot_password_request(payload: ForgotPasswordRequest, request: Request, db
         ).delete(synchronize_session=False)
         db.add(PasswordResetCode(
             user_id=user.id,
-            username=user.username,
+            username=username_snapshot,
             code_hash=_sha256(otp),
             reset_secret=None,
             verified=False,
@@ -626,45 +737,27 @@ def forgot_password_request(payload: ForgotPasswordRequest, request: Request, db
             detail="Password reset is temporarily unavailable. Please try again shortly.",
         )
 
+    db.close()
+
     # The link only opens the reset dialog for this account; the code itself is
     # delivered in the email body and never placed in a URL.
     base_url = settings.app_base_url.rstrip("/")
-    reset_link = f"{base_url}/login?action=reset&user={quote(user.username)}"
-
-    # Target email: prefer user's direct email, or fallback to shop email
-    target_email = user.email
-    if not target_email and user.shop:
-        target_email = user.shop.email
+    reset_link = f"{base_url}/login?action=reset&user={quote(username_snapshot)}"
 
     email_dispatched = False
     if target_email:
         email_dispatched = send_password_reset_email(
             to_email=target_email,
-            recipient_name=user.name or user.username,
+            recipient_name=recipient_name_snapshot,
             otp_code=otp,
             reset_link=reset_link,
         )
 
-    # Masked recipient identifier for frontend confirmation
-    if target_email and "@" in target_email:
-        parts = target_email.split("@")
-        name_part = parts[0]
-        masked = (name_part[:2] + "•••@" + parts[1]) if len(name_part) > 2 else f"•••@{parts[1]}"
-    elif user.phone and len(user.phone) >= 7:
-        masked = user.phone[:3] + "•••" + user.phone[-3:]
-    else:
-        masked = "your registered account"
-
     # In local debug mode, log to server logger ONLY; NEVER return OTP in API response
     if not email_dispatched and settings.debug:
-        logger.info("[LOCAL DEV] Password reset OTP for %s: %s", user.username, otp)
+        logger.info("[LOCAL DEV] Password reset OTP for %s: %s", username_snapshot, otp)
 
-    return {
-        "success": True,
-        "message": f"If an account matches that identifier, a 6-digit verification code has been dispatched to {masked}.",
-        "email_sent": email_dispatched,
-        "masked_target": masked,
-    }
+    return generic_response
 
 
 @router.post("/forgot-password/verify")
@@ -755,6 +848,8 @@ def verify_reset_otp(payload: VerifyOtpRequest, request: Request, db: Session = 
         },
         synchronize_session=False,
     )
+    if consumed == 1 and user.email:
+        user.email_verified = True
     db.commit()
     if consumed != 1:
         raise HTTPException(status_code=400, detail=expired_msg)
@@ -867,20 +962,21 @@ def reset_password(payload: ResetPasswordRequest, request: Request, db: Session 
         action=AuditAction.SETTINGS_UPDATE,
         description=f"Password reset completed and active sessions revoked for user {user.username}"
     ))
+    target_email = user.email or (user.shop.email if (user.shop and user.shop.email) else None)
+    recipient_name_snapshot = user.name or user.username
+    username_snapshot = user.username
+    shop_title_snapshot = user.shop.shop_name if user.shop else "Your Shop"
     db.commit()
+    db.close()
 
-    # Dispatch password reset confirmation email
-    target_email = user.email
-    if not target_email and user.shop and user.shop.email:
-        target_email = user.shop.email
+    # Dispatch password reset confirmation email outside DB connection checkout (DOS-01)
     if target_email:
         try:
-            shop_title = user.shop.shop_name if user.shop else "Your Shop"
             send_password_reset_confirmation_email(
                 to_email=target_email,
-                recipient_name=user.name or user.username,
-                username=user.username,
-                shop_name=shop_title,
+                recipient_name=recipient_name_snapshot,
+                username=username_snapshot,
+                shop_name=shop_title_snapshot,
             )
         except Exception as exc:
             logger.warning("Could not dispatch password reset confirmation email to %s: %s", target_email, exc)
@@ -973,6 +1069,7 @@ def _create_google_shop_and_user(
         email=clean_email[:150],
         phone=clean_phone,
         google_sub=google_sub,
+        email_verified=True,
         password_hash=hash_password(chosen_password),
         role=UserRole.OWNER,
         shop_id=new_shop.id,
@@ -981,21 +1078,6 @@ def _create_google_shop_and_user(
     )
     db.add(user)
     db.flush()
-
-    if clean_email:
-        try:
-            send_welcome_account_email(
-                to_email=clean_email,
-                recipient_name=clean_owner,
-                username=candidate_username,
-                shop_name=new_shop.shop_name,
-                login_url=_get_login_url(),
-                gstin=new_shop.gstin,
-                license_no=new_shop.fertilizer_license_no,
-                role_name="Store Owner",
-            )
-        except Exception as exc:
-            logger.warning("Could not dispatch welcome email to new Google user %s: %s", clean_email, exc)
 
     return new_shop, user
 
@@ -1013,6 +1095,9 @@ def google_auth(payload: GoogleAuthRequest, request: Request, response: Response
     token_str = (payload.credential or "").strip()
     if not token_str:
         raise HTTPException(status_code=400, detail="Google credential token is missing.")
+
+    # Release pooled DB connection before outbound Google OAuth verification HTTP call (DOS-01)
+    db.close()
 
     try:
         google_data = verify_google_token(token_str, settings.google_client_id)
@@ -1078,9 +1163,10 @@ def google_auth(payload: GoogleAuthRequest, request: Request, response: Response
                 status_code=status.HTTP_409_CONFLICT,
                 detail="This email is already linked to a different Google account.",
             )
-        if auth_mode == "login" and not (payload.password or "").strip():
-            # Existing account created before google_sub existed (or registered with this
-            # verified Gmail): link google_sub cleanly without modifying password_hash.
+        supplied_pwd = (payload.password or "").strip()
+        is_existing_verified = bool(getattr(existing_by_email, "email_verified", True))
+        if auth_mode == "login" and is_existing_verified and not supplied_pwd:
+            # Legacy verified account created before google_sub existed: link google_sub cleanly.
             existing_by_email.google_sub = google_sub
             db.add(AuditLog(
                 user_id=existing_by_email.id,
@@ -1090,13 +1176,32 @@ def google_auth(payload: GoogleAuthRequest, request: Request, response: Response
             ))
             db.flush()
             user = existing_by_email
+        elif auth_mode == "login" and supplied_pwd and verify_password(supplied_pwd, existing_by_email.password_hash):
+            # Unverified pre-registered email may ONLY be linked after proving password knowledge (SEC-03)
+            existing_by_email.google_sub = google_sub
+            existing_by_email.email_verified = True
+            existing_by_email.token_version = int(getattr(existing_by_email, "token_version", 1) or 1) + 1
+            db.add(AuditLog(
+                user_id=existing_by_email.id,
+                shop_id=existing_by_email.shop_id,
+                action=AuditAction.SETTINGS_UPDATE,
+                description=f"Password-verified Google account link ({clean_email}) for user {existing_by_email.username}",
+            ))
+            db.flush()
+            user = existing_by_email
         else:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=ERR_EMAIL_ALREADY_EXISTS,
+                detail=(
+                    "An unverified password account already exists with this email. "
+                    "Sign in with your password first to verify ownership."
+                    if not is_existing_verified
+                    else ERR_EMAIL_ALREADY_EXISTS
+                ),
             )
 
     created_credentials: Optional[dict] = None
+    welcome_email_args: Optional[dict] = None
     if not user:
         if auth_mode == "login":
             raise HTTPException(
@@ -1111,6 +1216,17 @@ def google_auth(payload: GoogleAuthRequest, request: Request, response: Response
 
         new_shop, user = _create_google_shop_and_user(db, payload, clean_email, full_name, google_sub)
         created_credentials = _build_owner_credentials_payload(new_shop, user, _get_login_url())
+        if clean_email:
+            welcome_email_args = {
+                "to_email": clean_email,
+                "recipient_name": user.name,
+                "username": user.username,
+                "shop_name": new_shop.shop_name,
+                "login_url": _get_login_url(),
+                "gstin": new_shop.gstin,
+                "license_no": new_shop.fertilizer_license_no,
+                "role_name": "Store Owner",
+            }
     else:
         # Never overwrite an existing user's password_hash during Google Sign-In
         if payload.phone and payload.phone.strip() and not user.phone:
@@ -1134,9 +1250,7 @@ def google_auth(payload: GoogleAuthRequest, request: Request, response: Response
         description=f"Successful Sign-in with Google ({clean_email})"
     )
     db.add(audit)
-    db.commit()
-
-    return TokenResponse(
+    token_resp = TokenResponse(
         access_token=jwt_token,
         user_id=user.id,
         username=user.username,
@@ -1148,6 +1262,16 @@ def google_auth(payload: GoogleAuthRequest, request: Request, response: Response
         subscription_status=user.subscription_status or "ACTIVE",
         credentials=created_credentials,
     )
+    db.commit()
+    db.close()
+
+    if welcome_email_args:
+        try:
+            send_welcome_account_email(**welcome_email_args)
+        except Exception as exc:
+            logger.warning("Could not dispatch welcome email to new Google user %s: %s", clean_email, exc)
+
+    return token_resp
 
 
 @router.post("/logout")
@@ -1167,6 +1291,7 @@ def logout(
         ))
         db.commit()
     clear_auth_cookie(response)
+    response.headers["Clear-Site-Data"] = '"cookies", "storage", "cache"'
     return {"success": True, "message": "Successfully logged out"}
 
 
@@ -1220,12 +1345,13 @@ def create_user(
     if payload.email:
         existing_email = db.query(User).filter(func.lower(User.email) == payload.email.lower()).first()
         if existing_email:
-            raise HTTPException(status_code=400, detail="An account with this email already exists.")
+            raise HTTPException(status_code=400, detail=_ERR_ACCOUNT_EMAIL_TAKEN)
     user = User(
         name=payload.name,
         username=payload.username,
         email=payload.email,
         phone=payload.phone,
+        email_verified=False,
         password_hash=hash_password(payload.password),
         role=payload.role,
         shop_id=current_user.shop_id,
@@ -1240,28 +1366,33 @@ def create_user(
         action=AuditAction.SETTINGS_UPDATE,
         description=f"Created IAM user {user.username} ({user.role.value})",
     ))
+    shop_title = current_user.shop.shop_name if current_user.shop else "NockBill Solutions"
+    account_id = _format_shop_account_id(current_user.shop_id) or ""
     db.commit()
     db.refresh(user)
+    serialized = _serialize_user(user)
+    email_to_send = user.email.strip() if (user.email and user.email.strip()) else None
+    recipient_name = user.name
+    username_val = user.username
+    role_label = "Store Owner" if user.role == UserRole.OWNER else "Staff / Cashier (IAM)"
+    db.close()
 
-    # Dispatch Welcome Email to newly created sub-user
-    if user.email and user.email.strip():
+    # Dispatch Welcome Email outside DB connection checkout (DOS-01)
+    if email_to_send:
         try:
-            account_id = _format_shop_account_id(current_user.shop_id) or ""
             login_url = f"{_get_login_url()}?account={account_id}" if account_id else _get_login_url()
-            shop_title = current_user.shop.shop_name if current_user.shop else "NockBill Solutions"
-            role_label = "Store Owner" if user.role == UserRole.OWNER else "Staff / Cashier (IAM)"
             send_welcome_account_email(
-                to_email=user.email.strip(),
-                recipient_name=user.name,
-                username=user.username,
+                to_email=email_to_send,
+                recipient_name=recipient_name,
+                username=username_val,
                 shop_name=shop_title,
                 login_url=login_url,
                 role_name=role_label
             )
         except Exception as exc:
-            logger.warning("Could not dispatch welcome email to user %s: %s", user.email, exc)
+            logger.warning("Could not dispatch welcome email to user %s: %s", email_to_send, exc)
 
-    return _serialize_user(user)
+    return serialized
 
 
 @router.put("/users/{user_id}", response_model=UserResponse)
@@ -1302,7 +1433,8 @@ def update_shop_user(
                 User.id != target.id,
             ).first()
             if dup_email:
-                raise HTTPException(status_code=400, detail="An account with this email already exists.")
+                raise HTTPException(status_code=400, detail=_ERR_ACCOUNT_EMAIL_TAKEN)
+            target.email_verified = False
         target.email = payload.email
 
     if payload.name is not None:
@@ -1357,6 +1489,22 @@ def delete_shop_user(
     db.query(PasswordResetCode).filter(PasswordResetCode.user_id == target.id).delete(synchronize_session=False)
     db.query(AuditLog).filter(AuditLog.user_id == target.id).update(
         {AuditLog.user_id: None}, synchronize_session=False
+    )
+    # Nullify historical ledger creator foreign keys so historical financial records survive user deletion (BUG-01)
+    db.query(Sale).filter(Sale.created_by == target.id).update(
+        {Sale.created_by: None}, synchronize_session=False
+    )
+    db.query(Purchase).filter(Purchase.created_by == target.id).update(
+        {Purchase.created_by: None}, synchronize_session=False
+    )
+    db.query(Expense).filter(Expense.created_by == target.id).update(
+        {Expense.created_by: None}, synchronize_session=False
+    )
+    db.query(SalesReturn).filter(SalesReturn.created_by == target.id).update(
+        {SalesReturn.created_by: None}, synchronize_session=False
+    )
+    db.query(KhataPayment).filter(KhataPayment.recorded_by == target.id).update(
+        {KhataPayment.recorded_by: None}, synchronize_session=False
     )
     db.delete(target)
     db.add(AuditLog(

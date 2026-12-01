@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import or_, func, desc
@@ -15,20 +15,24 @@ from app.models.models import (
     Sale, SaleItem, ShopSettings
 )
 from app.schemas.schemas import ProductCreate, ProductUpdate, ProductResponse, ProductSearchResult, ProductRefillRequest
-from app.utils.auth import get_current_user, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, require_owner
 from app.utils.errors import internal_server_error
 from app.utils.helpers import resolve_trade_name, sanitize_download_filename, AGRO_TRADE_NAME_CATALOG
+from app.utils.idempotency import get_idempotent_replay, resolve_idempotency_key, save_idempotent_response
 from app.utils.stock_sync import (
     batch_rotation_sort_key,
     get_ordered_active_batches,
     normalize_category_name,
     resolve_category_gst_rate,
+    sync_batch_stock_delta,
     sync_product_priority_batch,
     sync_variant_stock,
 )
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/products", tags=["Products"])
+
+_ERR_PRODUCT_NOT_FOUND = "Product not found"
 
 _UNIT_CANONICAL_MAP: Dict[str, str] = {
     "ml": "ml",
@@ -344,7 +348,7 @@ def resolve_product_trade_name(
     In Company A, Product B has Trade Name C; in Company D, Product B has Trade Name E.
     Checks shop's existing products first, then standard agro-chemical catalog.
     """
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     p_clean = (product_name or "").strip()
     c_clean = (company_name or "").strip()
 
@@ -403,7 +407,7 @@ def check_duplicate(
     current_user: User = Depends(get_current_user),
 ):
     """Check if a product already exists before adding."""
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     clean_name = name.strip()
     query = db.query(Product).options(
         selectinload(Product.variants),
@@ -434,7 +438,7 @@ def get_by_barcode(
     current_user: User = Depends(get_current_user),
 ):
     """Search product and specific packaging variant by barcode."""
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     barcode_clean = barcode.strip()
     
     # 1. Match exact product barcode or code
@@ -535,14 +539,15 @@ def get_barcode_label_pdf(
     current_user: User = Depends(get_current_user),
 ):
     """Generate exact label-sized barcode PDF or A4 multi-label sheet."""
-    product = db.query(Product).filter(
+    shop_id = get_user_shop_id(current_user)
+    product = db.query(Product).options(selectinload(Product.batches)).filter(
         Product.id == product_id,
-        Product.shop_id == current_user.shop_id
+        Product.shop_id == shop_id
     ).first()
     if not product:
-        raise HTTPException(status_code=404, detail="Product not found")
+        raise HTTPException(status_code=404, detail=_ERR_PRODUCT_NOT_FOUND)
 
-    shop = db.query(ShopSettings).filter(ShopSettings.id == current_user.shop_id).first()
+    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
     shop_name = shop.shop_name if shop else "NockBill Solutions"
 
     batch_number = None
@@ -611,7 +616,7 @@ def get_refill_recommendations(
     3. Days of stock remaining < 7 days
     Uses lightweight product projections without eager-loading nested variant/batch trees.
     """
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     thirty_days_ago = datetime.now(timezone.utc) - timedelta(days=30)
 
     sales_stats = db.query(
@@ -740,8 +745,9 @@ def get_refill_recommendations(
 @router.post("/refill")
 def refill_stock(
     payload: ProductRefillRequest,
+    request: Request = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
 ):
     """
     Refill stock for an existing product:
@@ -750,13 +756,18 @@ def refill_stock(
     - Updates batch and expiry if supplied
     - Creates InventoryTransaction and Purchase record
     """
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
+    idem_key = resolve_idempotency_key(request, payload.idempotency_key)
+    replay = get_idempotent_replay(db, shop_id, "products.refill", idem_key)
+    if replay is not None:
+        return replay
+
     product = db.query(Product).filter(
         Product.id == payload.product_id,
         Product.shop_id == shop_id
     ).with_for_update().first()
     if not product:
-        raise HTTPException(status_code=404, detail="Product not found")
+        raise HTTPException(status_code=404, detail=_ERR_PRODUCT_NOT_FOUND)
 
     qty = Decimal(str(payload.additional_quantity if payload.additional_quantity is not None else payload.quantity))
     prev_stock = product.current_stock or Decimal("0")
@@ -919,19 +930,26 @@ def refill_stock(
     ))
 
     try:
+        db.flush()
+        resp_body = {
+            "success": True,
+            "message": f"Successfully refilled {qty} {unit_str} of {product.product_name}!",
+            "product": serialize_product(product),
+            "purchase_id": purchase.id,
+        }
+        concurrent_replay = save_idempotent_response(
+            db, shop_id, "products.refill", idem_key, resp_body, status_code=200
+        )
+        if concurrent_replay is not None:
+            return concurrent_replay
         db.commit()
     except Exception:
         db.rollback()
         raise internal_server_error(logger, "Failed to save stock refill")
 
     db.refresh(product)
-
-    return {
-        "success": True,
-        "message": f"Successfully refilled {qty} {unit_str} of {product.product_name}!",
-        "product": serialize_product(product),
-        "purchase_id": purchase.id
-    }
+    resp_body["product"] = serialize_product(product)
+    return resp_body
 
 
 @router.get("/search")
@@ -940,7 +958,7 @@ def search_products(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     query = db.query(Product).options(
         selectinload(Product.variants),
         selectinload(Product.batches),
@@ -978,7 +996,7 @@ def list_products(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     base_query = db.query(Product).filter(Product.shop_id == shop_id)
     if active_only:
         base_query = base_query.filter(Product.is_active == True)
@@ -1021,7 +1039,7 @@ def get_product(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     product = db.query(Product).options(
         selectinload(Product.variants),
         selectinload(Product.batches),
@@ -1031,7 +1049,7 @@ def get_product(
         Product.shop_id == shop_id
     ).first()
     if not product:
-        raise HTTPException(404, "Product not found")
+        raise HTTPException(404, _ERR_PRODUCT_NOT_FOUND)
     return serialize_product(product)
 
 
@@ -1039,9 +1057,9 @@ def get_product(
 def create_product(
     payload: ProductCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     clean_name = payload.product_name.strip()
     clean_company = (payload.company_name or "").strip()
 
@@ -1200,16 +1218,17 @@ def update_product(
     product_id: int,
     payload: ProductUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     product = db.query(Product).filter(
         Product.id == product_id,
         Product.shop_id == shop_id
-    ).first()
+    ).with_for_update().first()
     if not product:
-        raise HTTPException(404, "Product not found")
+        raise HTTPException(404, _ERR_PRODUCT_NOT_FOUND)
 
+    prev_stock = product.current_stock or Decimal("0")
     valid_cols = {c.name for c in Product.__table__.columns}
     update_data = {
         k: v for k, v in payload.model_dump(exclude_unset=True).items()
@@ -1237,6 +1256,25 @@ def update_product(
             if other:
                 raise HTTPException(400, "This barcode is already assigned to another product in your shop")
         setattr(product, field, value)
+
+    if "current_stock" in update_data and update_data["current_stock"] is not None:
+        new_stock_val = max(Decimal("0"), Decimal(str(update_data["current_stock"])))
+        product.current_stock = new_stock_val
+        stock_delta = new_stock_val - prev_stock
+        if stock_delta != Decimal("0"):
+            sync_batch_stock_delta(db, product, stock_delta)
+            if payload.variants is None:
+                sync_variant_stock(db, product, stock_delta)
+            db.add(InventoryTransaction(
+                shop_id=shop_id,
+                product_id=product.id,
+                transaction_type=InventoryTxType.ADJUSTMENT,
+                quantity=stock_delta,
+                previous_stock=prev_stock,
+                new_stock=new_stock_val,
+                reference_type="MANUAL",
+                notes="Stock updated via product catalog edit",
+            ))
 
     if "selling_price" in update_data and update_data["selling_price"] is not None:
         product.base_selling_price = Decimal(str(update_data["selling_price"]))
@@ -1271,15 +1309,13 @@ def update_product(
             ))
 
     product.updated_at = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(product)
-
     db.add(AuditLog(
         user_id=current_user.id, shop_id=shop_id, action=AuditAction.PRODUCT_UPDATE,
         reference_id=product.id, reference_type="Product",
         description=f"Updated product: {product.product_name}",
     ))
     db.commit()
+    db.refresh(product)
     return serialize_product(product)
 
 
@@ -1289,16 +1325,14 @@ def delete_product(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_owner),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     product = db.query(Product).filter(
         Product.id == product_id,
         Product.shop_id == shop_id
-    ).first()
+    ).with_for_update().first()
     if not product:
-        raise HTTPException(404, "Product not found")
+        raise HTTPException(404, _ERR_PRODUCT_NOT_FOUND)
     product.is_active = False
-    db.commit()
-
     db.add(AuditLog(
         user_id=current_user.id, shop_id=shop_id, action=AuditAction.PRODUCT_DELETE,
         reference_id=product.id, reference_type="Product",

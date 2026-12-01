@@ -592,10 +592,16 @@ def _is_expiry_date_past(expiry_raw: Optional[str], today_str: str) -> bool:
     return exp_norm < today_str
 
 
-def _select_unexpired_priority_batch(db: Session, prod: Product, today_str: str) -> Tuple[bool, Any]:
-    """Return (is_sellable_unexpired, priority_batch_or_None)."""
-    ordered_batches = get_ordered_active_batches(db, prod, lock=False)
-    for batch in ordered_batches:
+def _select_unexpired_priority_batch(prod: Product, today_str: str) -> Tuple[bool, Any]:
+    """Return (is_sellable_unexpired, priority_batch_or_None) from preloaded batches without N+1 SQL (DOS-02)."""
+    from app.utils.stock_sync import batch_rotation_sort_key
+
+    active_batches = [
+        b for b in (prod.batches or [])
+        if getattr(b, "is_active", True) and (b.current_stock or Decimal("0")) > Decimal("0")
+    ]
+    active_batches.sort(key=lambda b: batch_rotation_sort_key(b, prod.category, today_str))
+    for batch in active_batches:
         if not _is_expiry_date_past(batch.expiry_date, today_str):
             return True, batch
     if prod.batches:
@@ -649,6 +655,7 @@ def match_crop_safe_inventory(
     target_crop: str,
     treatment_category: str,
     approved_molecules: List[Dict[str, Any]],
+    preloaded_products: Optional[List[Product]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Match ONLY unexpired, in-stock products from `shop_id` whose active ingredient or
@@ -664,15 +671,19 @@ def match_crop_safe_inventory(
 
     today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     shop_products = (
-        db.query(Product)
-        .options(selectinload(Product.batches))
-        .filter(
-            Product.shop_id == shop_id,
-            Product.is_active.is_(True),
-            Product.current_stock > 0,
+        preloaded_products
+        if preloaded_products is not None
+        else (
+            db.query(Product)
+            .options(selectinload(Product.batches))
+            .filter(
+                Product.shop_id == shop_id,
+                Product.is_active.is_(True),
+                Product.current_stock > 0,
+            )
+            .order_by(Product.current_stock.desc(), Product.product_name.asc())
+            .all()
         )
-        .order_by(Product.current_stock.desc(), Product.product_name.asc())
-        .all()
     )
 
     matched_items: List[Dict[str, Any]] = []
@@ -688,7 +699,7 @@ def match_crop_safe_inventory(
         if not matched_active and not matched_brand:
             continue
 
-        is_sellable, valid_batch = _select_unexpired_priority_batch(db, prod, today_str)
+        is_sellable, valid_batch = _select_unexpired_priority_batch(prod, today_str)
         if not is_sellable:
             continue
 
@@ -882,6 +893,8 @@ def diagnose_crop_problem_and_match_inventory(
         f"Selected Crop: {clean_crop or 'Auto-detect from description'}\n"
         f"Farmer Problem Description: {clean_desc}"
     )
+    # Release pooled DB connection before external Gemini/Groq HTTP call (DOS-01)
+    db.close()
     llm_data, provider = call_dual_free_llm(_DIAGNOSE_SYSTEM_PROMPT, user_prompt)
 
     q_low = combined_input.lower()

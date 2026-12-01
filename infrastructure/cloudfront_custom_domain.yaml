@@ -29,6 +29,15 @@ Parameters:
     Type: String
     Description: ARN of validated ACM Certificate in us-east-1 for CloudFront
 
+  OriginVerifySecret:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Optional shared X-Origin-Verify secret forwarded by CloudFront to Lambda origins (INF-01)
+
+Conditions:
+  HasOriginVerifySecret: !Not [!Equals [!Ref OriginVerifySecret, ""]]
+
 Resources:
   # ============================================================================
   # 1. CLOUDFRONT SECURITY HEADERS POLICY
@@ -161,6 +170,11 @@ Resources:
           # Origin 1: Frontend SPA Lambda Function URL
           - Id: FrontendSpaOrigin
             DomainName: !Ref FrontendFunctionUrlDomain
+            OriginCustomHeaders: !If
+              - HasOriginVerifySecret
+              - - HeaderName: X-Origin-Verify
+                  HeaderValue: !Ref OriginVerifySecret
+              - !Ref AWS::NoValue
             CustomOriginConfig:
               HTTPSPort: 443
               OriginProtocolPolicy: https-only
@@ -170,6 +184,11 @@ Resources:
           # Origin 2: Backend FastAPI Lambda Function URL
           - Id: BackendApiOrigin
             DomainName: !Ref BackendFunctionUrlDomain
+            OriginCustomHeaders: !If
+              - HasOriginVerifySecret
+              - - HeaderName: X-Origin-Verify
+                  HeaderValue: !Ref OriginVerifySecret
+              - !Ref AWS::NoValue
             CustomOriginConfig:
               HTTPSPort: 443
               OriginProtocolPolicy: https-only

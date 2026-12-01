@@ -5,6 +5,7 @@ Security and Caching Middleware for AWS Lambda Function URL and API Gateway / Cl
 - Sets HSTS, X-Content-Type-Options, X-Frame-Options, Permissions-Policy
 - Implements appropriate Cache-Control headers for APIs and assets
 """
+import hmac
 from urllib.parse import urlparse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
@@ -15,7 +16,6 @@ from app.config.settings import settings
 
 
 _DOC_PATHS = {"/docs", "/redoc", "/docs/oauth2-redirect"}
-_DOCS_ENABLED = bool(settings.debug or settings.enable_api_docs)
 _MUTATION_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
@@ -27,7 +27,7 @@ def _extract_origin(raw_url: str) -> str:
 
 
 def _is_csrf_origin_allowed(request: Request) -> bool:
-    """Defense-in-depth CSRF check for cookie-authenticated state-changing requests."""
+    """Defense-in-depth CSRF check for cookie-authenticated state-changing requests (SEC-05)."""
     if request.method.upper() not in _MUTATION_METHODS:
         return True
     if not request.cookies.get("access_token"):
@@ -36,8 +36,16 @@ def _is_csrf_origin_allowed(request: Request) -> bool:
     if request.headers.get("authorization", "").lower().startswith("bearer "):
         return True
 
+    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if sec_fetch_site == "cross-site":
+        return False
+
     raw_source = request.headers.get("origin") or request.headers.get("referer") or ""
     if not raw_source:
+        if settings.is_production:
+            return sec_fetch_site in ("same-origin", "same-site") or bool(
+                request.headers.get("x-requested-with")
+            )
         return True
 
     req_origin = _extract_origin(raw_source)
@@ -51,7 +59,8 @@ def _is_csrf_origin_allowed(request: Request) -> bool:
     host_hdr = (request.headers.get("host") or "").strip().lower()
     if host_hdr:
         allowed.add(f"https://{host_hdr}")
-        allowed.add(f"http://{host_hdr}")
+        if not settings.is_production:
+            allowed.add(f"http://{host_hdr}")
     return req_origin in allowed
 
 
@@ -60,6 +69,15 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
 
     async def dispatch(self, request: Request, call_next) -> Response:
+        origin_secret = (getattr(settings, "origin_verify_secret", "") or "").strip()
+        if origin_secret and request.url.path != "/health":
+            provided = (request.headers.get("x-origin-verify") or "").strip()
+            if not provided or not hmac.compare_digest(provided, origin_secret):
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Direct origin access is forbidden."},
+                )
+
         if not _is_csrf_origin_allowed(request):
             return JSONResponse(
                 status_code=403,
@@ -71,7 +89,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # This service returns JSON/PDF/images only, so the default policy is deny-all.
         # Interactive API docs (only exposed when explicitly enabled) need a relaxed policy.
         path_for_csp = request.url.path
-        if _DOCS_ENABLED and path_for_csp in _DOC_PATHS:
+        docs_enabled = bool((settings.debug and not settings.is_production) or settings.enable_api_docs)
+        if docs_enabled and path_for_csp in _DOC_PATHS:
             csp_directives = [
                 "default-src 'self'",
                 "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",

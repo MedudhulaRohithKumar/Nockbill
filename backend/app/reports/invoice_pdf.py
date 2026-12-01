@@ -249,16 +249,25 @@ def generate_invoice_pdf(sale, shop) -> bytes:
     effective_gst = computed_gst if computed_gst > Decimal("0") else (sale.gst_amount or Decimal("0"))
     effective_grand_total = computed_grand_total if computed_grand_total > Decimal("0") else (sale.grand_total or Decimal("0"))
 
-    cgst = (effective_gst / Decimal("2")).quantize(Decimal("0.01"))
-    sgst = effective_gst - cgst
-
-    totals = [
-        ["", "", "", "", "", "", "Taxable Amount:", f"Rs. {effective_subtotal:,.2f}"],
-        ["", "", "", "", "", "", "CGST (50%):", f"Rs. {cgst:,.2f}"],
-        ["", "", "", "", "", "", "SGST (50%):", f"Rs. {sgst:,.2f}"],
-        ["", "", "", "", "", "", "Total GST:", f"Rs. {effective_gst:,.2f}"],
-        ["", "", "", "", "", "", "GRAND TOTAL:", f"Rs. {effective_grand_total:,.2f}"],
-    ]
+    is_interstate = bool(getattr(sale, "is_interstate", False))
+    if is_interstate:
+        totals = [
+            ["", "", "", "", "", "", "Taxable Amount:", f"Rs. {effective_subtotal:,.2f}"],
+            ["", "", "", "", "", "", "IGST (100%):", f"Rs. {effective_gst:,.2f}"],
+            ["", "", "", "", "", "", "CGST / SGST:", "Rs. 0.00"],
+            ["", "", "", "", "", "", "Total GST:", f"Rs. {effective_gst:,.2f}"],
+            ["", "", "", "", "", "", "GRAND TOTAL:", f"Rs. {effective_grand_total:,.2f}"],
+        ]
+    else:
+        cgst = (effective_gst / Decimal("2")).quantize(Decimal("0.01"))
+        sgst = effective_gst - cgst
+        totals = [
+            ["", "", "", "", "", "", "Taxable Amount:", f"Rs. {effective_subtotal:,.2f}"],
+            ["", "", "", "", "", "", "CGST (50%):", f"Rs. {cgst:,.2f}"],
+            ["", "", "", "", "", "", "SGST (50%):", f"Rs. {sgst:,.2f}"],
+            ["", "", "", "", "", "", "Total GST:", f"Rs. {effective_gst:,.2f}"],
+            ["", "", "", "", "", "", "GRAND TOTAL:", f"Rs. {effective_grand_total:,.2f}"],
+        ]
     totals_table = Table(
         totals,
         colWidths=[8 * mm, 55 * mm, 25 * mm, 12 * mm, 22 * mm, 15 * mm, 35 * mm, 22 * mm],

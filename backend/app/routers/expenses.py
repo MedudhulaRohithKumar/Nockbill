@@ -1,5 +1,5 @@
 import logging
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 from typing import List, Optional, Any
 from pydantic import BaseModel, Field, model_validator
@@ -7,9 +7,10 @@ from decimal import Decimal
 from datetime import date, datetime
 from app.database.base import get_db
 from app.models.models import Expense, AuditLog, AuditAction, User, ExpenseCategory
-from app.utils.auth import get_current_user, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, require_owner
 from app.utils.errors import internal_server_error
 from app.utils.helpers import sanitize_text
+from app.utils.idempotency import get_idempotent_replay, resolve_idempotency_key, save_idempotent_response
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/expenses", tags=["Expenses"])
@@ -51,6 +52,7 @@ class FlexibleExpenseCreate(BaseModel):
     expense_date: Any = None      # accept str or date
     payment_mode: Optional[str] = None
     notes: Optional[str] = None
+    idempotency_key: Optional[str] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -128,12 +130,12 @@ def _serialize_expense(e: Expense) -> dict:
 
 @router.get("")
 def list_expenses(
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     expenses = db.query(Expense).filter(
         Expense.shop_id == shop_id
     ).order_by(Expense.expense_date.desc()).offset(skip).limit(limit).all()
@@ -143,10 +145,15 @@ def list_expenses(
 @router.post("", status_code=201)
 def create_expense(
     payload: FlexibleExpenseCreate,
+    request: Request = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
+    idem_key = resolve_idempotency_key(request, payload.idempotency_key)
+    replay = get_idempotent_replay(db, shop_id, "expenses.create", idem_key)
+    if replay is not None:
+        return replay
     try:
         clean_mode = sanitize_text(payload.payment_mode, 30) if payload.payment_mode else "Cash"
         expense = Expense(
@@ -166,6 +173,13 @@ def create_expense(
             action=AuditAction.EXPENSE_CREATE,
             description=f"Expense: {expense.expense_name} ₹{expense.amount}",
         ))
+        db.flush()
+        serialized = _serialize_expense(expense)
+        concurrent_replay = save_idempotent_response(
+            db, shop_id, "expenses.create", idem_key, serialized, status_code=201
+        )
+        if concurrent_replay is not None:
+            return concurrent_replay
         db.commit()
         db.refresh(expense)
         return _serialize_expense(expense)
@@ -179,13 +193,13 @@ def update_expense(
     expense_id: int,
     payload: FlexibleExpenseCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     expense = db.query(Expense).filter(
         Expense.id == expense_id,
         Expense.shop_id == shop_id
-    ).first()
+    ).with_for_update().first()
     if not expense:
         raise HTTPException(404, "Expense not found")
     expense.expense_name = sanitize_text(payload.expense_name or payload.description or expense.expense_name, 200) or expense.expense_name
@@ -207,11 +221,11 @@ def delete_expense(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_owner),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     expense = db.query(Expense).filter(
         Expense.id == expense_id,
         Expense.shop_id == shop_id
-    ).first()
+    ).with_for_update().first()
     if not expense:
         raise HTTPException(404, "Expense not found")
     db.delete(expense)

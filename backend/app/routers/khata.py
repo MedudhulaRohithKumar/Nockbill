@@ -10,7 +10,7 @@ import io
 import re
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func
@@ -20,18 +20,23 @@ from app.database.base import get_db
 from app.models.models import (
     AuditAction,
     AuditLog,
+    InventoryTransaction,
+    InventoryTxType,
     KhataPayment,
     PaymentMethod,
     Product,
     ProductBatch,
+    ProductVariant,
     Purchase,
     Sale,
+    SalesReturn,
     ShopSettings,
     User,
 )
 from app.reports.ledger_pdfs import generate_structured_table_pdf
-from app.utils.auth import get_current_user, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, is_owner, require_owner
 from app.utils.helpers import sanitize_code, sanitize_download_filename, sanitize_text, validate_phone
+from app.utils.idempotency import get_idempotent_replay, resolve_idempotency_key, save_idempotent_response
 
 router = APIRouter(prefix="/api/khata", tags=["Khata, Onboarding & Compliance"])
 
@@ -232,6 +237,7 @@ class KhataPaymentCreateRequest(BaseModel):
     amount: Decimal = Field(..., gt=Decimal("0"))
     payment_mode: str = Field(default="CASH", max_length=30)
     notes: Optional[str] = Field(default=None, max_length=300)
+    idempotency_key: Optional[str] = Field(default=None, max_length=120)
 
     @model_validator(mode="after")
     def clean_khata_payment(self) -> "KhataPaymentCreateRequest":
@@ -276,6 +282,20 @@ def _extract_credit_component(sale: Sale) -> Decimal:
     return _DEC_ZERO
 
 
+def _extract_credit_return_component(ret: SalesReturn) -> Decimal:
+    """Return the Udhar reduction from a SalesReturn credit note (FIN-05)."""
+    refund = Decimal(str(ret.refund_grand_total or 0)).quantize(Decimal("0.01"))
+    rpm = ret.refund_payment_method.value if hasattr(ret.refund_payment_method, "value") else str(ret.refund_payment_method or "")
+    if rpm.upper() == "CREDIT":
+        return refund
+    orig_sale = getattr(ret, "sale", None)
+    if orig_sale is not None:
+        orig_pm = orig_sale.payment_method.value if hasattr(orig_sale.payment_method, "value") else str(orig_sale.payment_method or "")
+        if orig_pm.upper() == "CREDIT":
+            return refund
+    return _DEC_ZERO
+
+
 def _customer_key(name: Optional[str], phone: Optional[str]) -> str:
     clean_phone = (phone or "").strip()
     if clean_phone:
@@ -288,15 +308,23 @@ def _customer_key(name: Optional[str], phone: Optional[str]) -> str:
 def list_customer_khata(
     search: Optional[str] = Query(default=None, max_length=100),
     only_due: bool = Query(default=False),
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=500, ge=1, le=2000),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Aggregate Farmer Khata (Udhar / Credit Ledger) across all sales and repayments for the current shop."""
-    shop_id = current_user.shop_id
+    """Aggregate Farmer Khata (Udhar / Credit Ledger) across sales, credit returns, and repayments."""
+    shop_id = get_user_shop_id(current_user)
     sales = (
         db.query(Sale)
         .filter(Sale.shop_id == shop_id)
         .order_by(Sale.sale_date.desc())
+        .all()
+    )
+    returns = (
+        db.query(SalesReturn)
+        .options(selectinload(SalesReturn.sale))
+        .filter(SalesReturn.shop_id == shop_id)
         .all()
     )
     repayments = (
@@ -343,6 +371,21 @@ def list_customer_khata(
         if not entry["customer_gstin"] and getattr(s, "customer_gstin", None):
             entry["customer_gstin"] = s.customer_gstin
 
+    for ret in returns:
+        rname = (ret.customer_name or (ret.sale.customer_name if ret.sale else "") or "").strip()
+        rphone = (ret.customer_phone or (ret.sale.customer_phone if ret.sale else "") or "").strip()
+        if not rname and not rphone:
+            continue
+        key = _customer_key(rname, rphone)
+        entry = buckets.get(key)
+        if entry:
+            ref_total = Decimal(str(ret.refund_grand_total or 0)).quantize(Decimal("0.01"))
+            entry["total_billed"] = max(_DEC_ZERO, entry["total_billed"] - ref_total)
+            entry["total_credit_billed"] = max(
+                _DEC_ZERO,
+                entry["total_credit_billed"] - _extract_credit_return_component(ret),
+            )
+
     for rp in repayments:
         key = _customer_key(rp.party_name, rp.party_phone)
         entry = buckets.get(key)
@@ -384,10 +427,12 @@ def list_customer_khata(
         })
 
     results.sort(key=lambda r: (-r["outstanding_balance"], -r["total_billed"]))
+    safe_skip = skip if isinstance(skip, int) else 0
+    safe_limit = limit if isinstance(limit, int) else 500
     return {
         "total_customers": len(results),
         "total_outstanding_udhar": float(total_outstanding),
-        "customers": results,
+        "customers": results[safe_skip : safe_skip + safe_limit],
     }
 
 
@@ -409,7 +454,7 @@ def lookup_customer_for_pos(
     Fast POS returning-customer lookup by 10-digit mobile number.
     Returns profile fields, current pending Udhar balance, and recent bills for 1-Click Repeat Order.
     """
-    shop_id = current_user.shop_id
+    shop_id = get_user_shop_id(current_user)
     clean_phone = "".join(ch for ch in phone if ch.isdigit())[-10:]
     if not clean_phone:
         raise HTTPException(status_code=400, detail="Valid phone digits required.")
@@ -427,6 +472,12 @@ def lookup_customer_for_pos(
         .options(selectinload(Sale.items))
         .filter(Sale.shop_id == shop_id, Sale.customer_phone == clean_phone)
         .order_by(Sale.sale_date.desc())
+        .all()
+    )
+    returns = (
+        db.query(SalesReturn)
+        .options(selectinload(SalesReturn.sale))
+        .filter(SalesReturn.shop_id == shop_id, SalesReturn.customer_phone == clean_phone)
         .all()
     )
     repayments = (
@@ -492,6 +543,9 @@ def lookup_customer_for_pos(
     for s in sales:
         total_billed += Decimal(str(s.grand_total or 0)).quantize(Decimal("0.01"))
         total_credit += _extract_credit_component(s)
+    for ret in returns:
+        total_billed = max(_DEC_ZERO, total_billed - Decimal(str(ret.refund_grand_total or 0)).quantize(Decimal("0.01")))
+        total_credit = max(_DEC_ZERO, total_credit - _extract_credit_return_component(ret))
 
     outstanding = max(_DEC_ZERO, total_credit - total_repaid)
     recent_sales = []
@@ -536,10 +590,10 @@ def lookup_customer_for_pos(
 @router.get("/suppliers")
 def list_supplier_khata(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
 ):
     """Aggregate Supplier Khata (Accounts Payable) across all inward purchase bills and payouts."""
-    shop_id = current_user.shop_id
+    shop_id = get_user_shop_id(current_user)
     purchases = (
         db.query(Purchase)
         .filter(Purchase.shop_id == shop_id)
@@ -647,12 +701,24 @@ def list_khata_payments(
 @router.post("/payments", status_code=201)
 def record_khata_payment(
     payload: KhataPaymentCreateRequest,
+    request: Request = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Record a Customer Udhar repayment or Supplier Payable settlement."""
+    shop_id = get_user_shop_id(current_user)
+    if payload.ledger_type == "SUPPLIER" and not is_owner(current_user):
+        raise HTTPException(
+            status_code=403,
+            detail="Only shop owners can record supplier payable settlements.",
+        )
+    idem_key = resolve_idempotency_key(request, payload.idempotency_key)
+    replay = get_idempotent_replay(db, shop_id, "khata.payment", idem_key)
+    if replay is not None:
+        return replay
+
     record = KhataPayment(
-        shop_id=current_user.shop_id,
+        shop_id=shop_id,
         ledger_type=payload.ledger_type,
         party_name=payload.party_name,
         party_phone=payload.party_phone,
@@ -668,15 +734,13 @@ def record_khata_payment(
     db.flush()
     db.add(AuditLog(
         user_id=current_user.id,
-        shop_id=current_user.shop_id,
+        shop_id=shop_id,
         action=AuditAction.SALE_CREATE if payload.ledger_type == "CUSTOMER" else AuditAction.PURCHASE_CREATE,
         reference_type="KhataPayment",
         reference_id=record.id,
         description=f"Recorded {payload.ledger_type} Khata payment of ₹{payload.amount} for {payload.party_name} ({payload.payment_mode})",
     ))
-    db.commit()
-    db.refresh(record)
-    return {
+    resp_body = {
         "id": record.id,
         "ledger_type": record.ledger_type,
         "party_name": record.party_name,
@@ -686,6 +750,13 @@ def record_khata_payment(
         "notes": record.notes,
         "created_at": record.created_at.isoformat() if record.created_at else None,
     }
+    concurrent_replay = save_idempotent_response(
+        db, shop_id, "khata.payment", idem_key, resp_body, status_code=201
+    )
+    if concurrent_replay is not None:
+        return concurrent_replay
+    db.commit()
+    return resp_body
 
 
 @router.get("/catalog-templates")
@@ -720,7 +791,7 @@ def import_master_agri_catalog(
 
     imported = []
     skipped = 0
-    default_expiry = date.today() + timedelta(days=540)
+    default_expiry = (date.today() + timedelta(days=540)).isoformat()
 
     for tpl in candidates:
         code_upper = tpl["code"].upper()
@@ -734,6 +805,8 @@ def import_master_agri_catalog(
         p_price = Decimal(tpl["purchase_price"])
         s_price = Decimal(tpl["selling_price"])
         m_price = Decimal(tpl["mrp"])
+        net_size = Decimal(tpl["net_content"])
+        barcode_str = f"SH{shop_id}-{code_upper}"
 
         prod = Product(
             shop_id=shop_id,
@@ -743,7 +816,7 @@ def import_master_agri_catalog(
             company_name=tpl["company_name"],
             category=tpl["category"],
             batch_number=batch_no,
-            net_content=Decimal(tpl["net_content"]),
+            net_content=net_size,
             unit=tpl["unit"],
             purchase_price=p_price,
             base_selling_price=s_price,
@@ -753,13 +826,25 @@ def import_master_agri_catalog(
             current_stock=init_qty,
             minimum_stock=Decimal("10"),
             expiry_date=default_expiry,
-            barcode=f"SH{shop_id}-{code_upper}",
+            barcode=barcode_str,
             is_active=True,
         )
         db.add(prod)
         db.flush()
 
-        batch = ProductBatch(
+        db.add(ProductVariant(
+            product_id=prod.id,
+            variant_name=f"{net_size:g} {tpl['unit']}",
+            unit_size=net_size,
+            unit=tpl["unit"],
+            purchase_price=p_price,
+            selling_price=s_price,
+            mrp=m_price,
+            stock=init_qty,
+            barcode=barcode_str,
+            is_active=True,
+        ))
+        db.add(ProductBatch(
             product_id=prod.id,
             batch_number=batch_no,
             trade_name=tpl["trade_name"],
@@ -770,8 +855,18 @@ def import_master_agri_catalog(
             mrp=m_price,
             expiry_date=default_expiry,
             is_active=True,
-        )
-        db.add(batch)
+        ))
+        if init_qty > _DEC_ZERO:
+            db.add(InventoryTransaction(
+                shop_id=shop_id,
+                product_id=prod.id,
+                transaction_type=InventoryTxType.PURCHASE,
+                quantity=init_qty,
+                previous_stock=Decimal("0"),
+                new_stock=init_qty,
+                reference_type="INITIAL",
+                notes="Imported from Master Agri Catalog",
+            ))
         existing_codes.add(code_upper)
         existing_names.add(name_lower)
         imported.append({"id": prod.id, "product_code": prod.product_code, "product_name": prod.product_name})
@@ -798,10 +893,12 @@ def apply_expiry_clearance_discount(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_owner),
 ):
-    """Apply a 1-Click Clearance Discount (%) to a near-expiry product and its active batches."""
+    """Apply a 1-Click Clearance Discount (%) to a near-expiry product, its batches, and variants."""
+    shop_id = get_user_shop_id(current_user)
     prod = (
         db.query(Product)
-        .filter(Product.id == payload.product_id, Product.shop_id == current_user.shop_id)
+        .filter(Product.id == payload.product_id, Product.shop_id == shop_id)
+        .with_for_update()
         .first()
     )
     if not prod:
@@ -818,13 +915,32 @@ def apply_expiry_clearance_discount(
     new_price = max(Decimal("1.00"), (base_price * multiplier).quantize(Decimal("0.01")))
     prod.selling_price = new_price
 
-    batches = db.query(ProductBatch).filter(ProductBatch.product_id == prod.id, ProductBatch.is_active == True).all()
+    batches = (
+        db.query(ProductBatch)
+        .filter(ProductBatch.product_id == prod.id, ProductBatch.is_active == True)
+        .with_for_update()
+        .all()
+    )
     for b in batches:
         b.selling_price = new_price
 
+    variants = (
+        db.query(ProductVariant)
+        .filter(ProductVariant.product_id == prod.id, ProductVariant.is_active == True)
+        .with_for_update()
+        .all()
+    )
+    for v in variants:
+        if len(variants) == 1:
+            v.selling_price = new_price
+        else:
+            v_base = Decimal(str(v.mrp or v.selling_price or 0))
+            if v_base > _DEC_ZERO:
+                v.selling_price = max(Decimal("1.00"), (v_base * multiplier).quantize(Decimal("0.01")))
+
     db.add(AuditLog(
         user_id=current_user.id,
-        shop_id=current_user.shop_id,
+        shop_id=shop_id,
         action=AuditAction.PRODUCT_UPDATE,
         reference_type="Product",
         reference_id=prod.id,
@@ -862,6 +978,7 @@ def get_cashier_shift_handover(
             "credit_sales_issued": _DEC_ZERO,
             "khata_cash_collected": _DEC_ZERO,
             "khata_upi_collected": _DEC_ZERO,
+            "cash_refunds": _DEC_ZERO,
         }
         for u in users
     }
@@ -871,11 +988,13 @@ def get_cashier_shift_handover(
         KhataPayment.shop_id == shop_id,
         KhataPayment.ledger_type == "CUSTOMER",
     )
+    returns_q = db.query(SalesReturn).filter(SalesReturn.shop_id == shop_id)
     if target_date:
         start_dt = datetime.combine(target_date, datetime.min.time())
         end_dt = start_dt + timedelta(days=1)
         sales_q = sales_q.filter(Sale.sale_date >= start_dt, Sale.sale_date < end_dt)
         khata_q = khata_q.filter(KhataPayment.created_at >= start_dt, KhataPayment.created_at < end_dt)
+        returns_q = returns_q.filter(SalesReturn.return_date >= start_dt, SalesReturn.return_date < end_dt)
 
     for s in sales_q.all():
         uid = getattr(s, "created_by", None) or getattr(s, "sold_by", None) or current_user.id
@@ -905,10 +1024,18 @@ def get_cashier_shift_handover(
         else:
             bucket["khata_cash_collected"] += amt
 
+    for sr in returns_q.all():
+        rpm = (sr.refund_payment_method.value if hasattr(sr.refund_payment_method, "value") else str(sr.refund_payment_method or "CASH")).upper()
+        if rpm == "CASH":
+            uid = sr.created_by or current_user.id
+            bucket = user_map.get(uid) or next(iter(user_map.values()), None)
+            if bucket:
+                bucket["cash_refunds"] += Decimal(str(sr.refund_grand_total or 0)).quantize(Decimal("0.01"))
+
     cashiers = []
     total_drawer_cash = _DEC_ZERO
     for b in user_map.values():
-        net_cash = b["cash_sales"] + b["khata_cash_collected"]
+        net_cash = max(_DEC_ZERO, b["cash_sales"] + b["khata_cash_collected"] - b["cash_refunds"])
         total_drawer_cash += net_cash
         cashiers.append({
             **b,
@@ -918,6 +1045,7 @@ def get_cashier_shift_handover(
             "credit_sales_issued": float(b["credit_sales_issued"]),
             "khata_cash_collected": float(b["khata_cash_collected"]),
             "khata_upi_collected": float(b["khata_upi_collected"]),
+            "cash_refunds": float(b["cash_refunds"]),
             "net_cash_in_drawer": float(net_cash),
         })
 
@@ -1025,7 +1153,7 @@ def export_khata_or_compliance_pdf(
     doc_tab = (tab or "compliance").strip().lower()
 
     if doc_tab == "farmers":
-        data = list_customer_khata(search=None, only_due=False, db=db, current_user=current_user)
+        data = list_customer_khata(search=None, only_due=False, skip=0, limit=500, db=db, current_user=current_user)
         custs = data.get("customers") or []
         due_count = sum(1 for c in custs if Decimal(str(c.get("outstanding_balance", 0))) > Decimal("0"))
         pdf_bytes = generate_structured_table_pdf(
@@ -1090,6 +1218,8 @@ def export_khata_or_compliance_pdf(
         )
         fname = f"Farmer_Statement_{clean_ph or clean_nm}.pdf"
     elif doc_tab == "suppliers":
+        if not is_owner(current_user):
+            raise HTTPException(status_code=403, detail="Owner access required")
         s_data = list_supplier_khata(db=db, current_user=current_user)
         supps = s_data.get("suppliers") or []
         pdf_bytes = generate_structured_table_pdf(

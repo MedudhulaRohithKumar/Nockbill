@@ -24,13 +24,14 @@ from app.models.models import (
 )
 from app.reports.ledger_pdfs import generate_structured_table_pdf
 from app.schemas.schemas import GstReportRow, GstReportSummary
-from app.utils.auth import get_current_user
+from app.utils.auth import get_current_user, get_user_shop_id, require_owner
 from app.utils.helpers import sanitize_download_filename
 
 router = APIRouter(prefix="/api/reports", tags=["Reports"])
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 _DEFAULT_CATEGORY_PRODUCTS_LIMIT = 50
+_COL_TAXABLE_RS = "Taxable (Rs.)"
 
 _STANDARD_GST_SLABS: Tuple[Decimal, ...] = (
     Decimal("0"),
@@ -165,9 +166,9 @@ def gst_report(
     skip: int = Query(0, ge=0),
     limit: int = Query(500, ge=1, le=5000),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     base_query = db.query(GstTransaction).filter(GstTransaction.shop_id == shop_id)
     if month and year:
         m_start, m_end = _ist_month_bounds_utc_naive(year, month)
@@ -181,51 +182,60 @@ def gst_report(
             GstTransaction.transaction_date <= _ist_end_to_utc_naive(to_date),
         )
 
-    # SQL GROUP BY across ALL GST slabs (0%, 5%, 12%, 18%, 28% + any custom slab — B5 & B6)
+    # SQL GROUP BY across ALL GST slabs AND interstate vs intrastate supply (B5, B6, FIN-05)
+    interstate_expr = func.coalesce(Sale.is_interstate, False)
     slab_rows = (
-        base_query.with_entities(
+        base_query.outerjoin(Sale, Sale.id == GstTransaction.sale_id)
+        .with_entities(
             GstTransaction.gst_rate,
+            interstate_expr.label("is_interstate"),
             func.coalesce(func.sum(GstTransaction.taxable_amount), Decimal("0")).label("taxable"),
             func.coalesce(func.sum(GstTransaction.gst_amount), Decimal("0")).label("gst"),
         )
-        .group_by(GstTransaction.gst_rate)
+        .group_by(GstTransaction.gst_rate, interstate_expr)
         .all()
     )
 
     slab_map: Dict[Decimal, Dict[str, Decimal]] = {
-        slab: {"taxable": Decimal("0"), "gst": Decimal("0")}
+        slab: {"taxable": Decimal("0"), "intra_gst": Decimal("0"), "inter_gst": Decimal("0")}
         for slab in _STANDARD_GST_SLABS
     }
     total_taxable = Decimal("0")
-    total_gst = Decimal("0")
+    total_intra_gst = Decimal("0")
+    total_inter_gst = Decimal("0")
 
     for row in slab_rows:
         rate_key = Decimal(str(row.gst_rate or 0)).normalize()
-        # Normalize 0.00 -> 0, 5.00 -> 5, 12.00 -> 12, etc.
         if rate_key == rate_key.to_integral_value():
             rate_key = rate_key.quantize(Decimal("1"))
         taxable_val = Decimal(str(row.taxable or 0))
         gst_val = Decimal(str(row.gst or 0))
+        is_inter = bool(row.is_interstate)
         total_taxable += taxable_val
-        total_gst += gst_val
         if rate_key not in slab_map:
-            slab_map[rate_key] = {"taxable": Decimal("0"), "gst": Decimal("0")}
+            slab_map[rate_key] = {"taxable": Decimal("0"), "intra_gst": Decimal("0"), "inter_gst": Decimal("0")}
         slab_map[rate_key]["taxable"] += taxable_val
-        slab_map[rate_key]["gst"] += gst_val
+        if is_inter:
+            slab_map[rate_key]["inter_gst"] += gst_val
+            total_inter_gst += gst_val
+        else:
+            slab_map[rate_key]["intra_gst"] += gst_val
+            total_intra_gst += gst_val
 
+    total_gst = total_intra_gst + total_inter_gst
     gst5_sales = slab_map[Decimal("5")]["taxable"]
-    gst5_amount = slab_map[Decimal("5")]["gst"]
+    gst5_amount = slab_map[Decimal("5")]["intra_gst"] + slab_map[Decimal("5")]["inter_gst"]
     gst18_sales = slab_map[Decimal("18")]["taxable"]
-    gst18_amount = slab_map[Decimal("18")]["gst"]
+    gst18_amount = slab_map[Decimal("18")]["intra_gst"] + slab_map[Decimal("18")]["inter_gst"]
 
     gst_breakdown = [
         {
             "gst_rate": float(rate),
             "taxable_value": float(vals["taxable"]),
-            "cgst": float(vals["gst"] / Decimal("2")),
-            "sgst": float(vals["gst"] / Decimal("2")),
-            "igst": 0.0,
-            "total_tax": float(vals["gst"]),
+            "cgst": float(vals["intra_gst"] / Decimal("2")),
+            "sgst": float(vals["intra_gst"] / Decimal("2")),
+            "igst": float(vals["inter_gst"]),
+            "total_tax": float(vals["intra_gst"] + vals["inter_gst"]),
         }
         for rate, vals in sorted(slab_map.items(), key=lambda kv: kv[0])
     ]
@@ -260,9 +270,9 @@ def gst_report(
         "total_sales": float(total_taxable + total_gst),
         "taxable_amount": float(total_taxable),
         "total_taxable": float(total_taxable),
-        "total_cgst": float(total_gst / Decimal("2")),
-        "total_sgst": float(total_gst / Decimal("2")),
-        "total_igst": 0.0,
+        "total_cgst": float(total_intra_gst / Decimal("2")),
+        "total_sgst": float(total_intra_gst / Decimal("2")),
+        "total_igst": float(total_inter_gst),
         "total_gst": float(total_gst),
         "total_tax": float(total_gst),
         "gst_5_sales": float(gst5_sales),
@@ -295,7 +305,7 @@ def stock_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     base_query = db.query(Product).filter(
         Product.shop_id == shop_id,
         Product.is_active == True,
@@ -322,8 +332,10 @@ def stock_report(
             "product_id": p.id,
             "name": p.product_name,
             "product_name": p.product_name,
-            "batch": p.product_code or f"BAT-{p.id}",
-            "batch_number": p.product_code or f"BAT-{p.id}",
+            "company_name": p.company_name or "",
+            "category": getattr(p, "category", None) or "Fertilizer",
+            "batch": getattr(p, "batch_number", None) or p.product_code or f"BAT-{p.id}",
+            "batch_number": getattr(p, "batch_number", None) or p.product_code or f"BAT-{p.id}",
             "stock": float(p.current_stock or 0),
             "current_stock": float(p.current_stock or 0),
             "unit": p.unit.value if hasattr(p.unit, "value") else str(p.unit),
@@ -339,7 +351,9 @@ def stock_report(
 
     return {
         "total_items_count": total_count,
+        "total_products": total_count,
         "total_units": tot_units,
+        "total_stock_units": tot_units,
         "total_cost_value": tot_cost,
         "total_retail_value": tot_retail,
         "estimated_margin": tot_retail - tot_cost,
@@ -356,9 +370,9 @@ def profit_loss(
     from_date: Optional[date] = None,
     to_date: Optional[date] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     sale_filters = [Sale.shop_id == shop_id]
     return_filters = [SalesReturn.shop_id == shop_id]
     exp_filters = [Expense.shop_id == shop_id]
@@ -377,10 +391,24 @@ def profit_loss(
         return_filters.extend([SalesReturn.return_date >= d_start, SalesReturn.return_date <= d_end])
         exp_filters.extend([Expense.expense_date >= from_date, Expense.expense_date <= to_date])
 
-    # Pure SQL aggregations netting out SalesReturn refunds & returned COGS (B5, B6, SD2)
-    gross_sales = db.query(func.coalesce(func.sum(Sale.grand_total), Decimal("0"))).filter(*sale_filters).scalar() or Decimal("0")
-    total_returns = db.query(func.coalesce(func.sum(SalesReturn.refund_grand_total), Decimal("0"))).filter(*return_filters).scalar() or Decimal("0")
+    # Pure SQL aggregations netting out SalesReturn refunds, output GST liability, & returned COGS (B5, B6, SD2, FIN-05)
+    sale_sums = db.query(
+        func.coalesce(func.sum(Sale.grand_total), Decimal("0")).label("grand"),
+        func.coalesce(func.sum(Sale.subtotal), Decimal("0")).label("taxable"),
+    ).filter(*sale_filters).first()
+    ret_sums = db.query(
+        func.coalesce(func.sum(SalesReturn.refund_grand_total), Decimal("0")).label("grand"),
+        func.coalesce(func.sum(SalesReturn.refund_subtotal), Decimal("0")).label("taxable"),
+    ).filter(*return_filters).first()
+
+    gross_sales = Decimal(str(sale_sums.grand or 0)) if sale_sums else Decimal("0")
+    total_returns = Decimal(str(ret_sums.grand or 0)) if ret_sums else Decimal("0")
     total_sales = gross_sales - total_returns
+    net_taxable_sales = (
+        (Decimal(str(sale_sums.taxable or 0)) if sale_sums else Decimal("0"))
+        - (Decimal(str(ret_sums.taxable or 0)) if ret_sums else Decimal("0"))
+    )
+    net_gst_collected = total_sales - net_taxable_sales
 
     gross_cogs = (
         db.query(func.coalesce(func.sum(SaleItem.quantity * _effective_cost_expr()), Decimal("0")))
@@ -417,12 +445,14 @@ def profit_loss(
     )
 
     t_sales = float(total_sales)
+    net_taxable_f = float(net_taxable_sales)
     cogs_f = float(cogs)
-    g_profit = t_sales - cogs_f
+    # Output GST is a statutory pass-through liability and is excluded from merchant Gross/Net Profit (FIN-05).
+    g_profit = round(net_taxable_f - cogs_f, 2)
     tot_exp = float(total_expenses)
-    n_profit = g_profit - tot_exp
-    g_margin_pct = round((g_profit / t_sales * 100), 2) if t_sales > 0 else 0.0
-    n_profit_pct = round((n_profit / t_sales * 100), 2) if t_sales > 0 else 0.0
+    n_profit = round(g_profit - tot_exp, 2)
+    g_margin_pct = round((g_profit / net_taxable_f * 100), 2) if net_taxable_f > 0 else 0.0
+    n_profit_pct = round((n_profit / net_taxable_f * 100), 2) if net_taxable_f > 0 else 0.0
 
     return {
         "period": period,
@@ -430,6 +460,8 @@ def profit_loss(
         "total_returns": float(total_returns),
         "total_sales": t_sales,
         "sales_revenue": t_sales,
+        "net_taxable_sales": net_taxable_f,
+        "net_gst_collected": round(float(net_gst_collected), 2),
         "cost_of_goods": cogs_f,
         "cogs": cogs_f,
         "gross_profit": g_profit,
@@ -449,7 +481,7 @@ def dashboard_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     today = datetime.now(_IST).date()
     today_start = _ist_start_to_utc_naive(today)
     today_end = _ist_end_to_utc_naive(today)
@@ -479,15 +511,28 @@ def dashboard_summary(
         Sale.sale_date <= today_end,
     ).scalar() or 0
 
-    monthly_gross_sales = db.query(func.sum(Sale.grand_total)).filter(
+    monthly_sale_sums = db.query(
+        func.coalesce(func.sum(Sale.grand_total), Decimal("0")).label("grand"),
+        func.coalesce(func.sum(Sale.subtotal), Decimal("0")).label("taxable"),
+    ).filter(
         Sale.shop_id == shop_id,
         Sale.sale_date >= month_start,
-    ).scalar() or Decimal("0")
-    monthly_returns = db.query(func.sum(SalesReturn.refund_grand_total)).filter(
+    ).first()
+    monthly_ret_sums = db.query(
+        func.coalesce(func.sum(SalesReturn.refund_grand_total), Decimal("0")).label("grand"),
+        func.coalesce(func.sum(SalesReturn.refund_subtotal), Decimal("0")).label("taxable"),
+    ).filter(
         SalesReturn.shop_id == shop_id,
         SalesReturn.return_date >= month_start,
-    ).scalar() or Decimal("0")
-    monthly_sales = monthly_gross_sales - monthly_returns
+    ).first()
+    monthly_sales = (
+        (Decimal(str(monthly_sale_sums.grand or 0)) if monthly_sale_sums else Decimal("0"))
+        - (Decimal(str(monthly_ret_sums.grand or 0)) if monthly_ret_sums else Decimal("0"))
+    )
+    monthly_taxable_sales = (
+        (Decimal(str(monthly_sale_sums.taxable or 0)) if monthly_sale_sums else Decimal("0"))
+        - (Decimal(str(monthly_ret_sums.taxable or 0)) if monthly_ret_sums else Decimal("0"))
+    )
 
     monthly_expenses = db.query(func.sum(Expense.amount)).filter(
         Expense.shop_id == shop_id,
@@ -516,7 +561,7 @@ def dashboard_summary(
     ) or Decimal("0")
     month_cogs = month_gross_cogs - month_returned_cogs
 
-    month_net_profit = monthly_sales - month_cogs - monthly_expenses
+    month_net_profit = monthly_taxable_sales - month_cogs - monthly_expenses
 
     total_products = db.query(func.count(Product.id)).filter(
         Product.shop_id == shop_id,
@@ -719,9 +764,9 @@ def get_analytics(
     preset: Optional[str] = Query("this_month", description="today | yesterday | last_7_days | this_month | last_month | all"),
     include_all_products: bool = Query(False, description="Return all products per category instead of top 50"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     dt_start, dt_end = _resolve_date_window(preset, start_date, end_date)
     sale_filters = [
         Sale.shop_id == shop_id,
@@ -1106,10 +1151,10 @@ def export_report_pdf(
     to_date: Optional[date] = None,
     inline: bool = Query(default=False),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
 ):
     """Generate a standalone statutory/financial PDF report (never screen-printing web UI)."""
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first() or ShopSettings(
         shop_name="NockBill Agro Kendra"
     )
@@ -1137,7 +1182,7 @@ def export_report_pdf(
                 ("Eligible ITC (GST)", f"Rs.{tot_gst:,.2f}"),
                 ("Total Inward Value", f"Rs.{tot_grand:,.2f}"),
             ],
-            headers=["#", "Bill / Inv No", "Date", "Supplier", "Taxable (Rs.)", "GST (Rs.)", "Total (Rs.)"],
+            headers=["#", "Bill / Inv No", "Date", "Supplier", _COL_TAXABLE_RS, "GST (Rs.)", "Total (Rs.)"],
             rows=[
                 [
                     str(idx),
@@ -1172,21 +1217,20 @@ def export_report_pdf(
                 f"Slab {s['gst_rate']:g}%",
                 "-",
                 f"{Decimal(str(s['taxable_value'])):,.2f}",
-                f"{Decimal(str(s['cgst'])):,.2f}",
-                f"{Decimal(str(s['sgst'])):,.2f}",
+                f"{Decimal(str(s['cgst'] + s['sgst'])):,.2f}",
+                f"{Decimal(str(s.get('igst', 0))):,.2f}",
                 f"{Decimal(str(s['total_tax'])):,.2f}",
             ]
             for s in slab_rows
         ]
         for tx in tx_rows[:250]:
-            half_gst = Decimal(str(tx["gst_amount"])) / Decimal("2")
             combined_rows.append(
                 [
                     f"Inv ({tx['gst_rate']:g}%)",
                     str(tx["invoice_number"]),
                     f"{Decimal(str(tx['taxable_amount'])):,.2f}",
-                    f"{half_gst:,.2f}",
-                    f"{half_gst:,.2f}",
+                    "-",
+                    "-",
                     f"{Decimal(str(tx['gst_amount'])):,.2f}",
                 ]
             )
@@ -1197,12 +1241,12 @@ def export_report_pdf(
             summary_metrics=[
                 ("Gross Sales", f"Rs.{Decimal(str(gst_data['total_sales'])):,.2f}"),
                 ("Taxable Value", f"Rs.{Decimal(str(gst_data['total_taxable'])):,.2f}"),
-                ("CGST + SGST", f"Rs.{Decimal(str(gst_data['total_gst'])):,.2f}"),
-                ("Invoices Logged", str(len(tx_rows))),
+                ("CGST + SGST", f"Rs.{Decimal(str(gst_data['total_cgst'] + gst_data['total_sgst'])):,.2f}"),
+                ("IGST", f"Rs.{Decimal(str(gst_data.get('total_igst', 0))):,.2f}"),
             ],
-            headers=["Slab / Entry", "Invoice Ref", "Taxable (Rs.)", "CGST (Rs.)", "SGST (Rs.)", "Total Tax (Rs.)"],
+            headers=["Slab / Entry", "Invoice Ref", _COL_TAXABLE_RS, "CGST+SGST (Rs.)", "IGST (Rs.)", "Total Tax (Rs.)"],
             rows=combined_rows,
-            col_widths_mm=[32, 42, 34, 26, 26, 30],
+            col_widths_mm=[32, 42, 32, 28, 26, 30],
             right_align_cols=[2, 3, 4, 5],
         )
         fname = f"GST_GSTR1_Report_{from_date or 'All'}.pdf"
@@ -1214,8 +1258,8 @@ def export_report_pdf(
             document_title="GODOWN STOCK BALANCE & VALUATION REGISTER",
             subtitle=period_label,
             summary_metrics=[
-                ("Active SKUs", str(stk.get("total_products", len(items)))),
-                ("Total Units", f"{Decimal(str(stk.get('total_stock_units', 0))):,.2f}"),
+                ("Active SKUs", str(stk.get("total_items_count", len(items)))),
+                ("Total Units", f"{Decimal(str(stk.get('total_units', 0))):,.2f}"),
                 ("Cost Valuation", f"Rs.{Decimal(str(stk.get('total_cost_value', 0))):,.2f}"),
                 ("Retail Valuation", f"Rs.{Decimal(str(stk.get('total_retail_value', 0))):,.2f}"),
             ],
@@ -1237,41 +1281,36 @@ def export_report_pdf(
         )
         fname = f"Stock_Valuation_Report_{from_date or 'All'}.pdf"
     elif rtype == "pnl":
-        q_sales = db.query(Sale).filter(Sale.shop_id == shop_id)
-        q_exp = db.query(Expense).filter(Expense.shop_id == shop_id)
-        if from_date and to_date:
-            q_sales = q_sales.filter(
-                Sale.sale_date >= _ist_start_to_utc_naive(from_date),
-                Sale.sale_date <= _ist_end_to_utc_naive(to_date),
-            )
-            q_exp = q_exp.filter(Expense.expense_date >= from_date, Expense.expense_date <= to_date)
-        sales_rows = q_sales.all()
-        exp_rows = q_exp.all()
-        rev = sum(Decimal(str(s.subtotal or 0)) for s in sales_rows)
-        gross_sales = sum(Decimal(str(s.grand_total or 0)) for s in sales_rows)
-        tot_exp = sum(Decimal(str(e.amount or 0)) for e in exp_rows)
-        cogs = Decimal("0.00")
-        for s in sales_rows:
-            for it in s.items:
-                cogs += Decimal(str(it.quantity or 0)) * Decimal(str(it.cost_price or 0))
-        gross_prof = rev - cogs
-        net_prof = gross_prof - tot_exp
+        pnl_data = profit_loss(
+            month=None,
+            year=None,
+            from_date=from_date,
+            to_date=to_date,
+            db=db,
+            current_user=current_user,
+        )
+        gross_sales = Decimal(str(pnl_data.get("total_sales", 0)))
+        rev = Decimal(str(pnl_data.get("net_taxable_sales", 0)))
+        cogs = Decimal(str(pnl_data.get("cost_of_goods", 0)))
+        gross_prof = Decimal(str(pnl_data.get("gross_profit", 0)))
+        tot_exp = Decimal(str(pnl_data.get("total_expenses", 0)))
+        net_prof = Decimal(str(pnl_data.get("net_profit", 0)))
         pdf_bytes = generate_structured_table_pdf(
             shop=shop,
             document_title="PROFIT & LOSS (P&L) FINANCIAL STATEMENT",
             subtitle=period_label,
             summary_metrics=[
-                ("Gross Revenue", f"Rs.{gross_sales:,.2f}"),
+                ("Net Billed Sales", f"Rs.{gross_sales:,.2f}"),
                 ("Net Taxable Sales", f"Rs.{rev:,.2f}"),
                 ("Gross Profit", f"Rs.{gross_prof:,.2f}"),
                 ("Net Profit", f"Rs.{net_prof:,.2f}"),
             ],
             headers=["Account Head", "Category", "Description", "Amount (Rs.)"],
             rows=[
-                ["Operating Revenue", "Income", "Net Taxable Retail Sales", f"{rev:,.2f}"],
-                ["Cost of Goods Sold (COGS)", "Direct Cost", "Batch-snapshot purchase cost of sold items", f"{cogs:,.2f}"],
-                ["Gross Margin", "Subtotal", "Revenue minus COGS", f"{gross_prof:,.2f}"],
-                ["Operating Expenses", "Indirect Cost", f"{len(exp_rows)} recorded store expense entries", f"{tot_exp:,.2f}"],
+                ["Operating Revenue", "Income", "Net Taxable Retail Sales (ex-GST, net of returns)", f"{rev:,.2f}"],
+                ["Cost of Goods Sold (COGS)", "Direct Cost", "Batch-snapshot purchase cost (net of returned stock)", f"{cogs:,.2f}"],
+                ["Gross Margin", "Subtotal", "Net Taxable Revenue minus COGS", f"{gross_prof:,.2f}"],
+                ["Operating Expenses", "Indirect Cost", "Recorded store operating expense entries", f"{tot_exp:,.2f}"],
                 ["Net Operating Profit", "Bottom Line", "Gross Profit minus Operating Expenses", f"{net_prof:,.2f}"],
             ],
             col_widths_mm=[48, 32, 74, 36],
@@ -1299,7 +1338,7 @@ def export_report_pdf(
                 ("Included GST", f"Rs.{tot_gst:,.2f}"),
                 ("Net Sales Total", f"Rs.{tot_grand:,.2f}"),
             ],
-            headers=["#", "Invoice No", "Date", "Farmer / Customer", "Mode", "Taxable (Rs.)", "Total (Rs.)"],
+            headers=["#", "Invoice No", "Date", "Farmer / Customer", "Mode", _COL_TAXABLE_RS, "Total (Rs.)"],
             rows=[
                 [
                     str(idx),

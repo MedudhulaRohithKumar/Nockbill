@@ -13,7 +13,7 @@ from app.schemas.schemas import (
     PriceListCreate, PriceListUpdate,
     PriceListAssignRequest, PriceListUnassignRequest
 )
-from app.utils.auth import get_current_user, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, require_owner
 
 router = APIRouter(prefix="/api/price-lists", tags=["Price Lists"])
 
@@ -125,7 +125,7 @@ def list_price_lists(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     price_lists = db.query(PriceList).filter(
         PriceList.shop_id == shop_id
     ).order_by(PriceList.created_at.desc()).all()
@@ -144,7 +144,7 @@ def create_price_list(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_owner_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
 
     # Prevent duplicate price list names in the same shop
     existing_name = db.query(PriceList).filter(
@@ -157,7 +157,7 @@ def create_price_list(
             detail=f"A Price List named '{payload.name.strip()}' already exists."
         )
 
-    # Fetch shop products with other price lists mapped to validate BEFORE committing if products were requested
+    # Fetch and lock shop products in deterministic ID order before mutating prices (FIN-03)
     all_shop_products = db.query(Product).options(
         selectinload(Product.batches),
         selectinload(Product.variants),
@@ -165,7 +165,7 @@ def create_price_list(
     ).filter(
         Product.shop_id == shop_id,
         Product.is_active == True
-    ).all()
+    ).order_by(Product.id.asc()).with_for_update().all()
 
     target_products: List[Product] = []
     if payload.apply_to_all:
@@ -218,6 +218,7 @@ def create_price_list(
 
     db.add(AuditLog(
         user_id=current_user.id,
+        shop_id=shop_id,
         action=AuditAction.SETTINGS_UPDATE,
         reference_id=new_pl.id,
         reference_type="PriceList",
@@ -236,11 +237,11 @@ def update_price_list(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_owner_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     pl = db.query(PriceList).filter(
         PriceList.id == price_list_id,
         PriceList.shop_id == shop_id
-    ).first()
+    ).with_for_update().first()
     if not pl:
         raise HTTPException(status_code=404, detail="Price List not found")
 
@@ -277,7 +278,7 @@ def update_price_list(
     ).filter(
         Product.shop_id == shop_id,
         Product.is_active == True
-    ).all()
+    ).order_by(Product.id.asc()).with_for_update().all()
 
     for p in all_shop_products:
         if p.price_list_id == pl.id:
@@ -299,11 +300,11 @@ def assign_products_to_price_list(
     Assign all products or specified products to this Price List.
     Strictly enforces that NO TWO PRICE LISTS can be added to the same product.
     """
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     pl = db.query(PriceList).filter(
         PriceList.id == price_list_id,
         PriceList.shop_id == shop_id
-    ).first()
+    ).with_for_update().first()
     if not pl:
         raise HTTPException(status_code=404, detail="Price List not found")
 
@@ -314,7 +315,7 @@ def assign_products_to_price_list(
     ).filter(
         Product.shop_id == shop_id,
         Product.is_active == True
-    ).all()
+    ).order_by(Product.id.asc()).with_for_update().all()
 
     target_products: List[Product] = []
 
@@ -373,11 +374,11 @@ def unassign_products_from_price_list(
     current_user: User = Depends(require_owner_user),
 ):
     """Remove specified products (or all products) from this Price List and restore their base selling prices."""
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     pl = db.query(PriceList).filter(
         PriceList.id == price_list_id,
         PriceList.shop_id == shop_id
-    ).first()
+    ).with_for_update().first()
     if not pl:
         raise HTTPException(status_code=404, detail="Price List not found")
 
@@ -387,7 +388,7 @@ def unassign_products_from_price_list(
     ).filter(
         Product.shop_id == shop_id,
         Product.is_active == True
-    ).all()
+    ).order_by(Product.id.asc()).with_for_update().all()
 
     unassigned_count = 0
     target_ids = set(payload.product_ids or [])
@@ -411,11 +412,11 @@ def delete_price_list(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_owner_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     pl = db.query(PriceList).filter(
         PriceList.id == price_list_id,
         PriceList.shop_id == shop_id
-    ).first()
+    ).with_for_update().first()
     if not pl:
         raise HTTPException(status_code=404, detail="Price List not found")
 
@@ -426,7 +427,7 @@ def delete_price_list(
     ).filter(
         Product.shop_id == shop_id,
         Product.price_list_id == pl.id
-    ).all()
+    ).order_by(Product.id.asc()).with_for_update().all()
 
     for p in assigned_products:
         apply_price_list_to_product(p, None)

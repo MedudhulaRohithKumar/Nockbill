@@ -25,6 +25,7 @@ COLUMN_MIGRATIONS: List[Tuple[str, str, str]] = [
     ("users", "shop_id", "INTEGER"),
     ("users", "subscription_status", "VARCHAR(20) DEFAULT 'ACTIVE'"),
     ("users", "google_sub", "VARCHAR(64)"),
+    ("users", "email_verified", "BOOLEAN DEFAULT TRUE"),
     ("users", "token_version", "INTEGER DEFAULT 1"),
     ("shop_settings", "proprietor_name", "VARCHAR(200)"),
     ("shop_settings", "address_line1", "VARCHAR(500)"),
@@ -49,6 +50,8 @@ COLUMN_MIGRATIONS: List[Tuple[str, str, str]] = [
     ("shop_settings", "invoice_show_batch_expiry", "BOOLEAN DEFAULT TRUE"),
     ("shop_settings", "invoice_show_hsn", "BOOLEAN DEFAULT TRUE"),
     ("shop_settings", "subscription_status", "VARCHAR(20) DEFAULT 'ACTIVE'"),
+    ("shop_settings", "trial_used", "BOOLEAN DEFAULT FALSE"),
+    ("shop_settings", "subscription_expires_at", "TIMESTAMP"),
     ("products", "trade_name", "VARCHAR(200)"),
     ("products", "category", "VARCHAR(100) DEFAULT 'Fertilizer'"),
     ("products", "batch_number", "VARCHAR(100)"),
@@ -97,6 +100,7 @@ INDEX_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS ix_audit_logs_shop_id ON audit_logs (shop_id)",
     "CREATE INDEX IF NOT EXISTS ix_rate_limit_bucket_created ON rate_limit_events (bucket, created_at)",
     "CREATE INDEX IF NOT EXISTS ix_khata_shop_ledger_phone ON khata_payments (shop_id, ledger_type, party_phone)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_idempotency_shop_ep_key ON idempotency_records (shop_id, endpoint, idempotency_key)",
 ]
 
 _CATEGORY_BACKFILL_SQL = """
@@ -214,6 +218,9 @@ def _backfill_data(conn: Connection, dialect: str) -> None:
     tables = set(inspector.get_table_names())
     if "users" in tables:
         conn.execute(text("UPDATE users SET token_version = 1 WHERE token_version IS NULL"))
+        conn.execute(text("UPDATE users SET email_verified = TRUE WHERE email_verified IS NULL"))
+    if "shop_settings" in tables:
+        conn.execute(text("UPDATE shop_settings SET trial_used = FALSE WHERE trial_used IS NULL"))
     if dialect == "postgresql":
         # Each optional ALTER runs inside a SAVEPOINT so it can never poison the main transaction
         if "purchase_items" in tables:

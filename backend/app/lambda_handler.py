@@ -69,12 +69,46 @@ def _extract_shop_monthly_summary(db, shop_id: int, month: int, year: int) -> Di
 
 
 def _generate_shop_gst_report(db, shop, month: int, year: int, period_str: str) -> Dict[str, Any]:
+    from decimal import Decimal
+    from app.models.models import GstTransaction
+    from app.reports.ledger_pdfs import generate_structured_table_pdf
+
     summary = _extract_shop_monthly_summary(db, shop.id, month, year)
-    buf = io.BytesIO()
-    buf.write(f"{shop.shop_name} (Shop #{shop.id}) - GST Summary Report for Period {period_str}\n".encode("utf-8"))
-    buf.write(f"Total Sales: INR {summary['total_sales']:.2f} | Total GST: INR {summary['total_gst']:.2f}\n".encode("utf-8"))
-    buf.write(f"Generated at: {datetime.now(timezone.utc).isoformat()} UTC\n".encode("utf-8"))
-    pdf_bytes = buf.getvalue()
+    tx_rows = (
+        db.query(GstTransaction)
+        .filter(
+            GstTransaction.shop_id == shop.id,
+            extract("month", GstTransaction.transaction_date) == month,
+            extract("year", GstTransaction.transaction_date) == year,
+        )
+        .order_by(GstTransaction.transaction_date.desc())
+        .limit(250)
+        .all()
+    )
+    pdf_bytes = generate_structured_table_pdf(
+        shop=shop,
+        document_title="MONTHLY STATUTORY GST SUMMARY REPORT",
+        subtitle=f"Tax Period: {period_str}",
+        summary_metrics=[
+            ("Gross Billed Sales", f"Rs.{Decimal(str(summary['total_sales'])):,.2f}"),
+            ("Net GST Liability", f"Rs.{Decimal(str(summary['total_gst'])):,.2f}"),
+            ("Active SKUs", str(summary["active_products"])),
+        ],
+        headers=["#", "Date", "Invoice / Ref", "GST %", "Taxable (Rs.)", "GST (Rs.)"],
+        rows=[
+            [
+                str(idx),
+                tx.transaction_date.strftime("%d/%m/%Y") if tx.transaction_date else "-",
+                tx.invoice_number or "-",
+                f"{Decimal(str(tx.gst_rate or 0)):g}%",
+                f"{Decimal(str(tx.taxable_amount or 0)):,.2f}",
+                f"{Decimal(str(tx.gst_amount or 0)):,.2f}",
+            ]
+            for idx, tx in enumerate(tx_rows, 1)
+        ],
+        col_widths_mm=[12, 28, 48, 22, 40, 40],
+        right_align_cols=[3, 4, 5],
+    )
 
     filename = f"GST_Report_Shop{shop.id}_{year}_{month:02d}.pdf"
     s3_key = upload_report_to_s3(
@@ -190,14 +224,17 @@ def handle_step_function_action(event: Dict[str, Any], context: Any) -> Dict[str
 
     db = SessionLocal()
     try:
-        month = int(event.get("month", datetime.now(timezone.utc).month))
-        year = int(event.get("year", datetime.now(timezone.utc).year))
+        payload_in = event.get("input") if isinstance(event.get("input"), dict) else event
+        effective_event = {**payload_in, **{k: v for k, v in event.items() if k != "input"}}
+        now_utc = datetime.now(timezone.utc)
+        month = int(effective_event.get("month") or now_utc.month)
+        year = int(effective_event.get("year") or now_utc.year)
         period_str = f"{month:02d}/{year}"
 
         if action == "extract_monthly_summary":
-            shops = _resolve_target_shops(db, event)
-            if event.get("shop_id") is not None and not shops:
-                return {"status": "NOT_FOUND", "shop_id": event.get("shop_id")}
+            shops = _resolve_target_shops(db, effective_event)
+            if effective_event.get("shop_id") is not None and not shops:
+                return {"status": "NOT_FOUND", "shop_id": effective_event.get("shop_id")}
             shop_summaries = [
                 _extract_shop_monthly_summary(db, shop.id, month, year)
                 for shop in shops
@@ -209,15 +246,15 @@ def handle_step_function_action(event: Dict[str, Any], context: Any) -> Dict[str
                 "period": period_str,
                 "shops": shop_summaries,
             }
-            if event.get("shop_id") is not None and shop_summaries:
+            if effective_event.get("shop_id") is not None and shop_summaries:
                 result["shop_id"] = shop_summaries[0]["shop_id"]
                 result["summary"] = shop_summaries[0]
             return result
 
         if action == "generate_gst_report_pdf":
-            shops = _resolve_target_shops(db, event)
-            if event.get("shop_id") is not None and not shops:
-                return {"status": "NOT_FOUND", "shop_id": event.get("shop_id")}
+            shops = _resolve_target_shops(db, effective_event)
+            if effective_event.get("shop_id") is not None and not shops:
+                return {"status": "NOT_FOUND", "shop_id": effective_event.get("shop_id")}
             reports = [
                 _generate_shop_gst_report(db, shop, month, year, period_str)
                 for shop in shops
@@ -226,13 +263,14 @@ def handle_step_function_action(event: Dict[str, Any], context: Any) -> Dict[str
                 "status": "COMPLETED",
                 "category": "gst_report",
                 "period": period_str,
+                "reportCount": len(reports),
                 "reports": reports,
             }
 
         if action == "generate_stock_valuation_excel":
-            shops = _resolve_target_shops(db, event)
-            if event.get("shop_id") is not None and not shops:
-                return {"status": "NOT_FOUND", "shop_id": event.get("shop_id")}
+            shops = _resolve_target_shops(db, effective_event)
+            if effective_event.get("shop_id") is not None and not shops:
+                return {"status": "NOT_FOUND", "shop_id": effective_event.get("shop_id")}
             reports = [
                 _generate_shop_stock_valuation(db, shop, month, year, period_str)
                 for shop in shops
@@ -241,6 +279,7 @@ def handle_step_function_action(event: Dict[str, Any], context: Any) -> Dict[str
                 "status": "COMPLETED",
                 "category": "stock_report",
                 "period": period_str,
+                "reportCount": len(reports),
                 "reports": reports,
             }
 

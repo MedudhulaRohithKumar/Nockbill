@@ -11,10 +11,11 @@ from typing import Optional, Tuple
 import io
 
 from app.config.settings import settings
+from app.utils.helpers import sanitize_download_filename
 
 logger = logging.getLogger(__name__)
 
-# Lazy initialized boto3 client
+# Lazy initialized boto3 client cached with explicit timeouts
 _s3_client = None
 
 
@@ -23,7 +24,11 @@ def get_s3_client():
     if _s3_client is None:
         try:
             import boto3
-            client_kwargs = {"region_name": settings.aws_region}
+            from botocore.config import Config
+            client_kwargs = {
+                "region_name": settings.aws_region,
+                "config": Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 2}),
+            }
             access_key = (settings.aws_access_key_id or "").strip()
             secret_key = (settings.aws_secret_access_key or "").strip()
             session_token = (
@@ -153,7 +158,8 @@ def generate_presigned_download_url(
 
     params = {"Bucket": bucket, "Key": key}
     if filename_override:
-        params["ResponseContentDisposition"] = f'attachment; filename="{filename_override}"'
+        safe_disp_name = sanitize_download_filename(filename_override, fallback="NockBill_Document.pdf")
+        params["ResponseContentDisposition"] = f'attachment; filename="{safe_disp_name}"'
 
     try:
         url = s3.generate_presigned_url(

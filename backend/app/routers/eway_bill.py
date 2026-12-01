@@ -23,7 +23,7 @@ from app.models.models import (
     ShopSettings,
     User,
 )
-from app.utils.auth import get_current_user
+from app.utils.auth import get_current_user, get_user_shop_id
 from app.utils.helpers import sanitize_code, sanitize_text
 
 router = APIRouter(prefix="/api/eway-bill", tags=["GST E-Way Bill Exporter"])
@@ -322,13 +322,21 @@ def save_eway_bill_number(
     Attach the official 12-digit E-Way Bill Number returned by the government portal
     to the sale record for printing and permanent audit trail.
     """
-    shop_id = current_user.shop_id
+    shop_id = get_user_shop_id(current_user)
     sale = db.query(Sale).filter(Sale.id == sale_id, Sale.shop_id == shop_id).first()
     if not sale:
         raise HTTPException(status_code=404, detail="Sale invoice not found.")
 
     sale.eway_bill_no = payload.eway_bill_no
     sale.eway_bill_date = datetime.now(timezone.utc)
+    db.add(AuditLog(
+        user_id=current_user.id,
+        shop_id=shop_id,
+        action=AuditAction.SETTINGS_UPDATE,
+        reference_id=sale.id,
+        reference_type="Sale",
+        description=f"Attached E-Way Bill #{sale.eway_bill_no} to Invoice {sale.invoice_number}",
+    ))
     db.commit()
 
     return {

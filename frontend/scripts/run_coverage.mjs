@@ -194,6 +194,23 @@ async function runFrontendSuite() {
   totalAssertions += 4;
   console.log('✓ [Test 3g] Agri Doctor public Q&A, dashboard crop-safe recommender & IME-safe Enter verified');
 
+  // Test 3h: Trusted Types sink hardening (FE-01) & Subscription guard parity (SEC-01)
+  const appTsx = fs.readFileSync(path.join(SRC_DIR, 'App.tsx'), 'utf8');
+  assert.ok(
+    !themeInit.includes('return input;') &&
+      themeInit.includes('&lt;') &&
+      themeInit.includes("throw new TypeError('Dynamic script evaluation is blocked by Trusted Types')"),
+    'public/theme-init.js must never pass through unsanitized HTML or dynamic scripts in Trusted Types policy'
+  );
+  assert.ok(
+    !appTsx.includes("username !== 'admin'") &&
+      appTsx.includes("'EXPIRED'") &&
+      appTsx.includes("'SUSPENDED'"),
+    'App.tsx must enforce subscription guard across all accounts and blocked statuses without username bypass'
+  );
+  totalAssertions += 2;
+  console.log('✓ [Test 3h] Trusted Types default policy hardening & subscription route guard verified');
+
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;
   console.log(`✓ [Test 3c] Executed frontend TypeScript runtime unit tests (${runtimeAssertions} assertions passed)`);

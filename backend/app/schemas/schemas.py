@@ -454,6 +454,41 @@ def _sanitize_category_attributes(attrs: Optional[Dict[str, Any]]) -> Optional[D
     return cleaned
 
 
+def _sanitize_variants_list(variants: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
+    """Validate and sanitize packaging variants so negative prices/stock or oversized strings cannot be injected."""
+    if variants is None:
+        return None
+    cleaned_list: List[Dict[str, Any]] = []
+    for raw_v in variants[:50]:
+        if not isinstance(raw_v, dict):
+            continue
+        unit_size = Decimal(str(raw_v.get("unit_size", 1) or 1))
+        if unit_size <= Decimal("0"):
+            raise ValueError("Variant unit_size must be greater than 0")
+        p_price = Decimal(str(raw_v.get("purchase_price", raw_v.get("cost_price", 0)) or 0))
+        s_price = Decimal(str(raw_v.get("selling_price", 0) or 0))
+        mrp_val = Decimal(str(raw_v.get("mrp", s_price) or 0))
+        stock_val = Decimal(str(raw_v.get("stock", 0) or 0))
+        if p_price < Decimal("0") or s_price < Decimal("0") or mrp_val < Decimal("0") or stock_val < Decimal("0"):
+            raise ValueError("Variant prices and stock cannot be negative")
+        item: Dict[str, Any] = {
+            "unit_size": unit_size,
+            "unit": sanitize_text(str(raw_v.get("unit") or "Bags"), 30) or "Bags",
+            "purchase_price": p_price,
+            "selling_price": s_price,
+            "mrp": mrp_val,
+            "stock": stock_val,
+        }
+        v_name = sanitize_text(str(raw_v.get("variant_name") or ""), 100)
+        if v_name:
+            item["variant_name"] = v_name
+        v_bc = sanitize_code(str(raw_v.get("barcode") or ""), 100)
+        if v_bc:
+            item["barcode"] = v_bc
+        cleaned_list.append(item)
+    return cleaned_list
+
+
 def _coerce_numeric_net_content(raw: Any) -> Any:
     """Allow numeric or string values like '50 Kg' / '500 ml' for Product.net_content (SC8)."""
     if raw is None or isinstance(raw, (int, float, Decimal)):
@@ -527,6 +562,7 @@ class ProductCreate(BaseModel):
         self.manufacture_date = sanitize_code(self.manufacture_date, 10) if self.manufacture_date else None
         self.expiry_date = sanitize_code(self.expiry_date, 10) if self.expiry_date else None
         self.category_attributes = _sanitize_category_attributes(self.category_attributes)
+        self.variants = _sanitize_variants_list(self.variants)
         if self.selling_price < Decimal("0"):
             raise ValueError(_ERR_SELLING_PRICE_NEGATIVE)
         if self.purchase_price < Decimal("0"):
@@ -611,6 +647,8 @@ class ProductUpdate(BaseModel):
             self.expiry_date = sanitize_code(self.expiry_date, 10) or None
         if self.category_attributes is not None:
             self.category_attributes = _sanitize_category_attributes(self.category_attributes)
+        if self.variants is not None:
+            self.variants = _sanitize_variants_list(self.variants)
         if self.selling_price is not None and self.selling_price < Decimal("0"):
             raise ValueError(_ERR_SELLING_PRICE_NEGATIVE)
         if self.purchase_price is not None and self.purchase_price < Decimal("0"):
@@ -761,6 +799,7 @@ class ProductRefillRequest(BaseModel):
     supplier_name: Optional[str] = None
     invoice_number: Optional[str] = None
     notes: Optional[str] = None
+    idempotency_key: Optional[str] = None
 
     @model_validator(mode='before')
     @classmethod
@@ -1079,12 +1118,20 @@ class InventoryAdjustRequest(BaseModel):
     product_id: int
     transaction_type: Optional[InventoryTxType] = InventoryTxType.ADJUSTMENT
     adjustment_type: Optional[str] = None
-    quantity: Decimal = Field(..., gt=0)
+    quantity: Decimal
     notes: Optional[str] = None
     reason: Optional[str] = None
 
     @model_validator(mode="after")
     def sanitize_adjust(self) -> "InventoryAdjustRequest":
+        raw_type = (
+            self.adjustment_type
+            or (self.transaction_type.value if hasattr(self.transaction_type, "value") else str(self.transaction_type or "ADJUSTMENT"))
+        ).strip().upper()
+        if self.quantity == Decimal("0"):
+            raise ValueError("Adjustment quantity cannot be zero")
+        if raw_type not in ("ADJUSTMENT", "AUDIT_CORRECTION") and self.quantity <= Decimal("0"):
+            raise ValueError("Quantity must be greater than zero for non-adjustment transactions")
         self.notes = sanitize_text(self.notes, 500) if self.notes else None
         self.reason = sanitize_text(self.reason, 500) if self.reason else None
         return self
@@ -1246,7 +1293,7 @@ class PaginatedResponse(BaseModel):
 
 class SalesReturnItemCreate(BaseModel):
     sale_item_id: int
-    returned_quantity: Decimal
+    returned_quantity: Decimal = Field(..., gt=0)
 
 class SalesReturnCreate(BaseModel):
     sale_id: int
@@ -1254,7 +1301,8 @@ class SalesReturnCreate(BaseModel):
     refund_payment_method: Optional[Any] = "CASH"
     reason: Optional[str] = "Customer return / unused stock"
     notes: Optional[str] = None
-    items: List[SalesReturnItemCreate]
+    idempotency_key: Optional[str] = None
+    items: List[SalesReturnItemCreate] = Field(..., min_length=1)
 
     @model_validator(mode='before')
     @classmethod
@@ -1272,6 +1320,21 @@ class SalesReturnCreate(BaseModel):
             else:
                 data['refund_payment_method'] = PaymentMethod.CASH
         return data
+
+    @model_validator(mode='after')
+    def reject_duplicate_sale_items(self) -> 'SalesReturnCreate':
+        seen_ids: set[int] = set()
+        for item in self.items:
+            if item.sale_item_id in seen_ids:
+                raise ValueError(
+                    f"Duplicate sale_item_id {item.sale_item_id} in return payload; combine quantities into one line."
+                )
+            seen_ids.add(item.sale_item_id)
+        if self.reason is not None:
+            self.reason = sanitize_text(self.reason, 500)
+        if self.notes is not None:
+            self.notes = sanitize_text(self.notes, 500)
+        return self
 
 class SalesReturnItemResponse(BaseModel):
     id: int

@@ -2696,6 +2696,429 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         rec_404 = self.client.get("/api/agri-doctor/recommend?crop=Cotton&pest_disease=NonExistentAlienBug")
         self.assertEqual(rec_404.status_code, 404)
 
+    def test_all_18_audit_remediations_end_to_end(self):
+        """
+        End-to-end verification of all 18 security, financial, multi-tenancy, DoS, and runtime fixes:
+        SEC-01..06, FIN-01..05, TEN-01, DOS-01..02, INF-01..02, FE-01, BUG-01.
+        """
+        import hashlib
+        import hmac
+        import io
+        from datetime import timedelta
+        from PIL import Image
+        from app.config.secrets import fetch_secret_string
+        from app.config.settings import settings
+        from app.lambda_handler import handle_step_function_action
+        from app.models.models import Sale, ShopSettings, User, UserRole
+        from app.utils.auth import get_user_shop_id
+
+        # ── 1. SEC-01: Subscription & Trial Enforcement + One-Time Trial + Webhook Replay Block ──
+        db = self.TestingSessionLocal()
+        try:
+            shop_rec = db.query(ShopSettings).filter(ShopSettings.id == self.shop_a_id).first()
+            shop_rec.subscription_status = "EXPIRED"
+            db.commit()
+        finally:
+            db.close()
+
+        # Operational routes MUST return 402 when EXPIRED, while /api/auth/me and GET /api/settings stay accessible
+        self.assertEqual(self.client.get("/api/products", headers=self.owner_a_headers).status_code, 402)
+        self.assertEqual(self.client.get("/api/auth/me", headers=self.owner_a_headers).status_code, 200)
+        self.assertEqual(self.client.get("/api/settings", headers=self.owner_a_headers).status_code, 200)
+
+        # Activate 1-Month Free Trial -> succeeds once, sets expiry, unblocks operational routes
+        trial_1 = self.client.post(
+            "/api/auth/activate-subscription",
+            json={"plan_id": "plan_trial_1m", "plan_name": "1-Month Free Trial", "amount": 0, "payment_ref": "TRIAL-REF-001"},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(trial_1.status_code, 200, trial_1.text)
+        self.assertEqual(self.client.get("/api/products", headers=self.owner_a_headers).status_code, 200)
+
+        # Second Free Trial attempt on same shop MUST be rejected with 409 Conflict
+        trial_2 = self.client.post(
+            "/api/auth/activate-subscription",
+            json={"plan_id": "plan_trial_1m", "plan_name": "1-Month Free Trial", "amount": 0, "payment_ref": "TRIAL-REF-002"},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(trial_2.status_code, 409)
+
+        # Production PENDING shop MUST also be blocked (402) when demo_activation_allowed is False
+        db = self.TestingSessionLocal()
+        try:
+            shop_rec = db.query(ShopSettings).filter(ShopSettings.id == self.shop_a_id).first()
+            shop_rec.subscription_status = "PENDING"
+            shop_rec.subscription_expires_at = None
+            db.commit()
+        finally:
+            db.close()
+        with patch.object(settings, "subscription_payment_mode", "live"):
+            self.assertEqual(self.client.get("/api/products", headers=self.owner_a_headers).status_code, 402)
+
+        # Webhook replay deduplication: first payment_ref succeeds (200), replay rejected (409)
+        wh_secret = "webhook-signing-secret-32-chars-minimum-key"
+        wh_body = json.dumps(
+            {
+                "event": "payment.captured",
+                "shop_id": self.shop_a_id,
+                "plan_name": "Annual Pro Plan",
+                "payment_ref": "PAY-UNIQUE-REF-9001",
+                "amount": 2999,
+            }
+        ).encode("utf-8")
+        wh_sig = hmac.new(wh_secret.encode("utf-8"), wh_body, hashlib.sha256).hexdigest()
+        with patch.object(settings, "payment_webhook_secret", wh_secret):
+            wh_1 = self.client.post(
+                "/api/auth/subscription-webhook",
+                content=wh_body,
+                headers={"Content-Type": "application/json", "X-Payment-Signature": wh_sig},
+            )
+            self.assertEqual(wh_1.status_code, 200, wh_1.text)
+            wh_replay = self.client.post(
+                "/api/auth/subscription-webhook",
+                content=wh_body,
+                headers={"Content-Type": "application/json", "X-Payment-Signature": wh_sig},
+            )
+            self.assertEqual(wh_replay.status_code, 409)
+
+        # ── 2. SEC-02: Strict RBAC on Catalog, Purchases, Expenses, Supplier Khata, Reports & UPI QR ──
+        prod_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Audit Test NPK 19:19:19",
+                "company_name": "IFFCO",
+                "category": "Fertilizer",
+                "unit": "Bags",
+                "purchase_price": 600,
+                "selling_price": 1050,
+                "gst_rate": 5,
+                "current_stock": 20,
+                "batch_number": "AUD-B1",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(prod_res.status_code, 201, prod_res.text)
+        prod_id = prod_res.json()["id"]
+
+        self.assertEqual(
+            self.client.post("/api/products", json={"product_name": "Staff SKU", "selling_price": 100}, headers=self.staff_a_headers).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.put(f"/api/products/{prod_id}", json={"selling_price": 1}, headers=self.staff_a_headers).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post("/api/products/refill", json={"product_id": prod_id, "quantity": 5}, headers=self.staff_a_headers).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/purchases",
+                json={"supplier_name": "Fake", "items": [{"product_id": prod_id, "quantity": 5, "purchase_price": 100}]},
+                headers=self.staff_a_headers,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post("/api/expenses", json={"expense_name": "Fake", "amount": 500}, headers=self.staff_a_headers).status_code,
+            403,
+        )
+        self.assertEqual(self.client.get("/api/khata/suppliers", headers=self.staff_a_headers).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                "/api/khata/payments",
+                json={"ledger_type": "SUPPLIER", "party_name": "Vendor", "amount": 100},
+                headers=self.staff_a_headers,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(self.client.get("/api/reports/profit-loss", headers=self.staff_a_headers).status_code, 403)
+        self.assertEqual(self.client.get("/api/reports/gst", headers=self.staff_a_headers).status_code, 403)
+        self.assertEqual(self.client.get("/api/campaigns/segments", headers=self.staff_a_headers).status_code, 403)
+
+        # Configure shop UPI ID and verify STAFF cannot override it via ?upi_id=attacker@upi
+        self.client.put("/api/settings", json={"upi_id": "merchant@okicici"}, headers=self.owner_a_headers)
+        qr_staff = self.client.get("/api/settings/upi-qr?upi_id=attacker@upi&amount=500", headers=self.staff_a_headers)
+        self.assertEqual(qr_staff.status_code, 200)
+        self.assertEqual(qr_staff.json()["upi_id"], "merchant@okicici")
+        self.assertNotIn("attacker@upi", qr_staff.json()["upi_uri"])
+
+        # ── 3. SEC-03: Block Pre-Account Takeover on Unverified Password Signup + Google OAuth ──
+        cap = self.client.get("/api/auth/captcha").json()
+        with patch("app.routers.auth.verify_captcha_challenge", return_value=(True, "")):
+            reg_unverified = self.client.post(
+                "/api/auth/register",
+                json={
+                    "shop_name": "Squatter Shop",
+                    "owner_name": "Squatter",
+                    "username": "squatter_victim",
+                    "email": "victim_owner@gmail.com",
+                    "password": "AttackerKnownPassword#1",
+                    "captcha_token": cap["captcha_token"],
+                    "captcha_code": "123456",
+                },
+            )
+            self.assertEqual(reg_unverified.status_code, 201, reg_unverified.text)
+
+        # Real Google owner tries passwordless login -> MUST return 409 (never silently link to attacker's shop!)
+        with patch(
+            "app.routers.auth.verify_google_token",
+            return_value={
+                "sub": "google-sub-victim-999",
+                "email": "victim_owner@gmail.com",
+                "email_verified": True,
+                "name": "Real Victim",
+            },
+        ):
+            g_takeover_blocked = self.client.post(
+                "/api/auth/google",
+                json={"credential": "mock-google-jwt", "mode": "login"},
+            )
+            self.assertEqual(g_takeover_blocked.status_code, 409)
+
+            # Linking succeeds ONLY when proving password ownership, and rotates token_version
+            g_verified_link = self.client.post(
+                "/api/auth/google",
+                json={
+                    "credential": "mock-google-jwt",
+                    "mode": "login",
+                    "password": "AttackerKnownPassword#1",
+                },
+            )
+            self.assertEqual(g_verified_link.status_code, 200, g_verified_link.text)
+
+        # ── 4. SEC-04, SEC-05, SEC-06: Origin Lock, Cross-Site Fetch Metadata, Captcha RL & Enumeration ──
+        with patch.object(settings, "origin_verify_secret", "cf-shared-origin-secret-xyz"):
+            self.assertEqual(self.client.get("/api/products", headers=self.owner_a_headers).status_code, 403)
+            self.assertEqual(self.client.get("/health").status_code, 200)
+            ok_origin = self.client.get(
+                "/api/products",
+                headers={**self.owner_a_headers, "X-Origin-Verify": "cf-shared-origin-secret-xyz"},
+            )
+            self.assertEqual(ok_origin.status_code, 200)
+
+        # Cookie-authenticated cross-site mutation blocked via Sec-Fetch-Site: cross-site
+        csrf_blocked = self.client.post(
+            "/api/auth/logout",
+            cookies={"access_token": "dummy-cookie-val"},
+            headers={"Sec-Fetch-Site": "cross-site"},
+        )
+        self.assertEqual(csrf_blocked.status_code, 403)
+
+        # Forgot-password returns identical constant-shape metadata for unknown vs known accounts
+        fp_unknown = self.client.post("/api/auth/forgot-password/request", json={"identifier": "nobody_exists_999@example.com"}).json()
+        fp_known = self.client.post("/api/auth/forgot-password/request", json={"identifier": self.owner_a.username}).json()
+        self.assertEqual(fp_unknown["email_sent"], fp_known["email_sent"])
+        self.assertEqual(fp_unknown["masked_target"], fp_known["masked_target"])
+
+        # ── 5. FIN-01, FIN-02, FIN-05 & TEN-01: Discounted Returns, Duplicate Item Reject, IGST, Khata & P&L ──
+        # Create Shop B product+batch to verify Shop A cannot attach Shop B's batch_id on custom/unbatched sale
+        prod_b = self.client.post(
+            "/api/products",
+            json={"product_name": "Shop B Urea", "selling_price": 300, "current_stock": 10, "batch_number": "SHOPB-B1"},
+            headers=self.owner_b_headers,
+        ).json()
+        foreign_batch_id = prod_b["batches"][0]["id"]
+
+        # Interstate CREDIT sale on Shop A with 20% discount: 2 Bags * ₹1050 = ₹2100 gross -> 20% off = ₹1680 paid (taxable ₹1600, IGST ₹80)
+        sale_disc = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Ramesh Farmer",
+                "customer_phone": "9988776655",
+                "payment_method": "CREDIT",
+                "is_interstate": True,
+                "items": [
+                    {
+                        "product_id": prod_id,
+                        "product_name": "Audit Test NPK 19:19:19",
+                        "quantity": 2,
+                        "price": 1050,
+                        "discount_percent": 20,
+                        "gst_rate": 5,
+                    },
+                    {
+                        "product_name": "Soil Testing Service",
+                        "batch_id": foreign_batch_id,
+                        "quantity": 1,
+                        "price": 100,
+                        "gst_rate": 0,
+                    },
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(sale_disc.status_code, 201, sale_disc.text)
+        sale_body = sale_disc.json()
+        # Total paid = 1680 + 100 = 1780; custom line's batch_id MUST be None (never Shop B's batch!)
+        self.assertAlmostEqual(float(sale_body["grand_total"]), 1780.0, places=2)
+        custom_line = next(it for it in sale_body["items"] if it["product_id"] is None)
+        self.assertIsNone(custom_line["batch_id"])
+        disc_line = next(it for it in sale_body["items"] if it["product_id"] == prod_id)
+
+        # Duplicate sale_item_id in one return payload MUST be rejected (422)
+        dup_ret = self.client.post(
+            "/api/returns",
+            json={
+                "sale_id": sale_body["id"],
+                "invoice_number": sale_body["invoice_number"],
+                "refund_payment_method": "CREDIT",
+                "items": [
+                    {"sale_item_id": disc_line["id"], "returned_quantity": 1},
+                    {"sale_item_id": disc_line["id"], "returned_quantity": 1},
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(dup_ret.status_code, 422)
+
+        # Return 1 of the 2 discounted bags with Idempotency-Key -> MUST refund ₹840 (pro-rated paid), NOT ₹1050!
+        ret_ok = self.client.post(
+            "/api/returns",
+            json={
+                "sale_id": sale_body["id"],
+                "invoice_number": sale_body["invoice_number"],
+                "refund_payment_method": "CREDIT",
+                "items": [{"sale_item_id": disc_line["id"], "returned_quantity": 1}],
+            },
+            headers={**self.owner_a_headers, "Idempotency-Key": "ret-idem-key-001"},
+        )
+        self.assertEqual(ret_ok.status_code, 201, ret_ok.text)
+        self.assertAlmostEqual(float(ret_ok.json()["refund_grand_total"]), 840.0, places=2)
+
+        # Retrying same Idempotency-Key MUST replay the exact same return without double-restocking!
+        ret_replay = self.client.post(
+            "/api/returns",
+            json={
+                "sale_id": sale_body["id"],
+                "invoice_number": sale_body["invoice_number"],
+                "refund_payment_method": "CREDIT",
+                "items": [{"sale_item_id": disc_line["id"], "returned_quantity": 1}],
+            },
+            headers={**self.owner_a_headers, "Idempotency-Key": "ret-idem-key-001"},
+        )
+        self.assertEqual(ret_replay.status_code, 201)
+        self.assertEqual(ret_replay.json()["return_number"], ret_ok.json()["return_number"])
+
+        # Verify Farmer Khata deducted the ₹840 CREDIT return from ₹1780 -> ₹940 outstanding!
+        khata_lookup = self.client.get("/api/khata/customers/lookup?phone=9988776655", headers=self.owner_a_headers).json()
+        self.assertAlmostEqual(float(khata_lookup["outstanding_balance"]), 940.0, places=2)
+
+        # Verify Interstate GST report puts net ₹40 GST into total_igst (NOT total_cgst/total_sgst!)
+        gst_rep = self.client.get("/api/reports/gst", headers=self.owner_a_headers).json()
+        self.assertAlmostEqual(float(gst_rep["total_igst"]), 40.0, places=2)
+        self.assertAlmostEqual(float(gst_rep["total_cgst"]), 0.0, places=2)
+
+        # Verify P&L excludes output GST (₹40) from Gross Profit:
+        # Net taxable = ₹800 (1 bag NPK) + ₹100 (service) = ₹900; COGS = 1 * ₹600 = ₹600 -> Gross Profit = ₹300!
+        pnl_rep = self.client.get("/api/reports/profit-loss", headers=self.owner_a_headers).json()
+        self.assertAlmostEqual(float(pnl_rep["net_taxable_sales"]), 900.0, places=2)
+        self.assertAlmostEqual(float(pnl_rep["gross_profit"]), 300.0, places=2)
+
+        # ── 6. FIN-03 & FIN-04: Batchless Purchase Sync + Idempotency on Purchase/Expense/Khata ──
+        pur_1 = self.client.post(
+            "/api/purchases",
+            json={
+                "supplier_name": "IFFCO Depot",
+                "items": [{"product_id": prod_id, "quantity": 5, "purchase_price": 600, "gst_rate": 5}],
+            },
+            headers={**self.owner_a_headers, "Idempotency-Key": "pur-idem-001"},
+        )
+        self.assertEqual(pur_1.status_code, 201, pur_1.text)
+        pur_2 = self.client.post(
+            "/api/purchases",
+            json={
+                "supplier_name": "IFFCO Depot",
+                "items": [{"product_id": prod_id, "quantity": 5, "purchase_price": 600, "gst_rate": 5}],
+            },
+            headers={**self.owner_a_headers, "Idempotency-Key": "pur-idem-001"},
+        )
+        self.assertEqual(pur_1.json()["id"], pur_2.json()["id"])
+
+        prod_after = self.client.get(f"/api/products/{prod_id}", headers=self.owner_a_headers).json()
+        # Stock: started 20 - sold 2 + returned 1 + purchased 5 (once!) = 24; sum(batches) MUST also equal 24!
+        self.assertAlmostEqual(float(prod_after["current_stock"]), 24.0, places=2)
+        batch_sum = sum(float(b["current_stock"]) for b in prod_after["batches"])
+        self.assertAlmostEqual(batch_sum, 24.0, places=2)
+
+        # ── 7. BUG-01 & INF-01 & INF-02: Negative Adjustment, OCR Match, Staff Deletion FK, StepFn PDF & Secrets ──
+        neg_adj = self.client.post(
+            "/api/inventory/adjust",
+            json={"product_id": prod_id, "transaction_type": "ADJUSTMENT", "quantity": -4, "notes": "Cycle count"},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(neg_adj.status_code, 200, neg_adj.text)
+        self.assertAlmostEqual(float(neg_adj.json()["new_stock"]), 20.0, places=2)
+
+        # OCR matched_product serialization must return 200 without ValidationError
+        img_buf = io.BytesIO()
+        Image.new("RGB", (80, 40), color=(255, 255, 255)).save(img_buf, format="PNG")
+        with patch("app.routers.ocr.get_ocr_provider") as mock_ocr:
+            mock_ocr.return_value.extract.return_value = "IFFCO\nAudit Test NPK 19:19:19\nMRP Rs. 1050"
+            ocr_res = self.client.post(
+                "/api/ocr/extract",
+                files={"file": ("label.png", img_buf.getvalue(), "image/png")},
+                headers=self.owner_a_headers,
+            )
+            self.assertEqual(ocr_res.status_code, 200, ocr_res.text)
+            self.assertEqual(ocr_res.json()["matched_product"]["id"], prod_id)
+
+        # Staff creates a sale, then Owner deletes Staff -> MUST succeed (200) and keep Sale with created_by=None
+        staff_sale = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Cash Buyer",
+                "payment_method": "CASH",
+                "items": [{"product_id": prod_id, "product_name": "Audit Test NPK 19:19:19", "quantity": 1, "price": 1050, "gst_rate": 5}],
+            },
+            headers=self.staff_a_headers,
+        )
+        self.assertEqual(staff_sale.status_code, 201, staff_sale.text)
+        del_staff = self.client.delete(f"/api/auth/users/{self.staff_a.id}", headers=self.owner_a_headers)
+        self.assertEqual(del_staff.status_code, 200, del_staff.text)
+        db = self.TestingSessionLocal()
+        try:
+            surviving_sale = db.query(Sale).filter(Sale.id == staff_sale.json()["id"]).first()
+            self.assertIsNotNone(surviving_sale)
+            self.assertIsNone(surviving_sale.created_by)
+        finally:
+            db.close()
+
+        # Tenant guard helper rejects unbound user (shop_id=None)
+        orphan_user = User(name="Orphan", username="orphan", password_hash="x", role=UserRole.STAFF, shop_id=0)
+        with self.assertRaises(Exception) as ctx:
+            get_user_shop_id(orphan_user)
+        self.assertEqual(getattr(ctx.exception, "status_code", None), 403)
+
+        # Step Functions GST PDF generator produces genuine %PDF- binary and handles empty input without month/year
+        captured_uploads: list[bytes] = []
+        with (
+            patch("app.database.base.SessionLocal", self.TestingSessionLocal),
+            patch(
+                "app.lambda_handler.upload_report_to_s3",
+                side_effect=lambda file_bytes, **kw: (captured_uploads.append(file_bytes) or "shops/1/gst.pdf"),
+            ),
+            patch("app.lambda_handler.generate_presigned_download_url", return_value="https://s3.example/presigned"),
+        ):
+            sfn_summary = handle_step_function_action({"action": "extract_monthly_summary", "input": {}}, None)
+            self.assertEqual(sfn_summary["status"], "EXTRACTED")
+            sfn_pdf = handle_step_function_action(
+                {"action": "generate_gst_report_pdf", "shop_id": self.shop_a_id},
+                None,
+            )
+            self.assertEqual(sfn_pdf["status"], "COMPLETED")
+            self.assertEqual(sfn_pdf["reportCount"], 1)
+            self.assertTrue(captured_uploads and captured_uploads[0].startswith(b"%PDF-"))
+
+        # Secrets Manager scalar/JSON secret resolver works cleanly
+        with patch("app.config.secrets._secrets_client") as mock_sm:
+            mock_sm.return_value.get_secret_value.return_value = {"SecretString": '{"secret": "resolved-jwt-secret-value-64chars"}'}
+            self.assertEqual(
+                fetch_secret_string("arn:aws:secretsmanager:ap-south-1:123:secret:jwt", "ap-south-1"),
+                "resolved-jwt-secret-value-64chars",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

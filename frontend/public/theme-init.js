@@ -3,10 +3,15 @@
     if (window.trustedTypes && window.trustedTypes.createPolicy && !window.trustedTypes.defaultPolicy) {
       window.trustedTypes.createPolicy('default', {
         createHTML: function (input) {
-          return input;
+          return String(input)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
         },
-        createScript: function (input) {
-          return input;
+        createScript: function () {
+          throw new TypeError('Dynamic script evaluation is blocked by Trusted Types');
         },
         createScriptURL: function (input) {
           var url = new URL(String(input), window.location.origin);

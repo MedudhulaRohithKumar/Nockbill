@@ -1,5 +1,5 @@
 import logging
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import func, desc
@@ -16,9 +16,10 @@ from app.schemas.schemas import (
     SalesReturnCreate, SalesReturnResponse, InvoiceReturnLookupResponse,
     ReturnEligibleItem, SalesReturnItemResponse
 )
-from app.utils.auth import get_current_user, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, require_owner
 from app.utils.errors import internal_server_error
 from app.utils.helpers import sanitize_download_filename
+from app.utils.idempotency import get_idempotent_replay, resolve_idempotency_key, save_idempotent_response
 from app.utils.stock_sync import sync_batch_stock_delta, sync_product_priority_batch, sync_variant_stock
 from app.reports.return_pdf import generate_sales_return_pdf
 
@@ -27,11 +28,11 @@ router = APIRouter(prefix="/api/returns", tags=["Sales Returns"])
 
 
 def _generate_return_number(db: Session, return_date: datetime, shop_id: int = 1, offset: int = 0) -> str:
-    """Generate a unique return number: RET-S{shop_id}-YYYYMM-XXXXX via SQL MAX (B9)."""
+    """Generate a tenant-scoped return number: RET-S{shop_id}-YYYYMM-XXXXX via SQL MAX (B9, TEN-01)."""
     prefix = f"RET-S{shop_id}-{return_date.strftime('%Y%m')}"
     max_num = (
         db.query(func.max(SalesReturn.return_number))
-        .filter(SalesReturn.return_number.like(f"{prefix}-%"))
+        .filter(SalesReturn.shop_id == shop_id, SalesReturn.return_number.like(f"{prefix}-%"))
         .scalar()
     )
     counter = 1
@@ -43,7 +44,10 @@ def _generate_return_number(db: Session, return_date: datetime, shop_id: int = 1
     counter += offset
     while True:
         ret_num = f"{prefix}-{counter:05d}"
-        exists = db.query(SalesReturn.id).filter(SalesReturn.return_number == ret_num).first()
+        exists = db.query(SalesReturn.id).filter(
+            SalesReturn.shop_id == shop_id,
+            SalesReturn.return_number == ret_num,
+        ).first()
         if not exists:
             return ret_num
         counter += 1
@@ -63,7 +67,7 @@ def lookup_invoice_for_return(
     if not clean_inv:
         raise HTTPException(status_code=400, detail="Please enter an invoice number")
 
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
 
     # Search for sale (exact or case-insensitive) within this shop
     sale = db.query(Sale).options(selectinload(Sale.items)).filter(
@@ -102,9 +106,15 @@ def lookup_invoice_for_return(
 
     eligible_items: List[ReturnEligibleItem] = []
     for item in sale.items:
-        sold_qty = item.quantity
+        sold_qty = Decimal(str(item.quantity or 0))
         prev_ret_qty = returned_totals.get(item.id, Decimal("0"))
         avail_qty = max(Decimal("0"), sold_qty - prev_ret_qty)
+        paid_line_total = Decimal(str(item.total or 0)).quantize(Decimal("0.01"))
+        net_unit_price = (
+            (paid_line_total / sold_qty).quantize(Decimal("0.01"))
+            if sold_qty > Decimal("0") and paid_line_total >= Decimal("0")
+            else Decimal(str(item.price or 0))
+        )
 
         eligible_items.append(
             ReturnEligibleItem(
@@ -118,9 +128,9 @@ def lookup_invoice_for_return(
                 sold_quantity=sold_qty,
                 previously_returned_quantity=prev_ret_qty,
                 available_return_quantity=avail_qty,
-                unit_price=item.price,
+                unit_price=net_unit_price,
                 gst_rate=item.gst_rate,
-                total_price=item.total,
+                total_price=paid_line_total,
             )
         )
 
@@ -142,6 +152,7 @@ def lookup_invoice_for_return(
 @router.post("", response_model=SalesReturnResponse, status_code=201)
 def process_sales_return(
     payload: SalesReturnCreate,
+    request: Request = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_owner),
 ):
@@ -150,13 +161,18 @@ def process_sales_return(
     1. Validates that invoice exists and items have available return quantity.
     2. Restocks physical inventory for products and batches.
     3. Adds InventoryTransaction audit records.
-    4. Calculates taxable refund, GST reversal, and grand total refund.
-    5. Saves SalesReturn & SalesReturnItems atomically.
+    4. Calculates pro-rated net paid taxable refund, GST reversal, and grand total refund (FIN-01).
+    5. Saves SalesReturn & SalesReturnItems atomically with idempotency protection (FIN-04).
     """
     if not payload.items:
         raise HTTPException(status_code=400, detail="No items selected for return")
 
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
+    idem_key = resolve_idempotency_key(request, payload.idempotency_key)
+    replay = get_idempotent_replay(db, shop_id, "returns.create", idem_key)
+    if replay is not None:
+        return replay
+
     # Row-lock parent Sale FIRST to serialize concurrent returns on the same invoice (SD1)
     sale = db.query(Sale).options(selectinload(Sale.items)).filter(
         Sale.id == payload.sale_id,
@@ -168,17 +184,21 @@ def process_sales_return(
     # Map sale items
     sale_item_map = {item.id: item for item in sale.items}
 
-    # Calculate existing returns per sale_item_id
+    # Calculate existing returned quantities AND cumulative refunded rupees per sale_item_id (FIN-01, FIN-02)
     existing_returns = db.query(SalesReturn).options(selectinload(SalesReturn.items)).filter(
         SalesReturn.sale_id == sale.id,
         SalesReturn.shop_id == shop_id
     ).all()
     returned_totals: dict[int, Decimal] = {}
+    refunded_totals: dict[int, Decimal] = {}
     for ret in existing_returns:
         for ret_item in ret.items:
             if ret_item.sale_item_id:
                 returned_totals[ret_item.sale_item_id] = (
-                    returned_totals.get(ret_item.sale_item_id, Decimal("0")) + ret_item.returned_quantity
+                    returned_totals.get(ret_item.sale_item_id, Decimal("0")) + Decimal(str(ret_item.returned_quantity or 0))
+                )
+                refunded_totals[ret_item.sale_item_id] = (
+                    refunded_totals.get(ret_item.sale_item_id, Decimal("0.00")) + Decimal(str(ret_item.refund_total or 0))
                 )
 
     return_date = datetime.now(timezone.utc)
@@ -236,7 +256,8 @@ def process_sales_return(
                 continue
 
             prev_returned = returned_totals.get(sale_item.id, Decimal("0"))
-            available_qty = sale_item.quantity - prev_returned
+            sold_qty = Decimal(str(sale_item.quantity or 0))
+            available_qty = sold_qty - prev_returned
 
             if ret_qty > available_qty:
                 raise HTTPException(
@@ -246,12 +267,33 @@ def process_sales_return(
                         f"Only {available_qty} units remaining eligible for return."
                     )
                 )
+            returned_totals[sale_item.id] = prev_returned + ret_qty
 
-            # Financial calculations for this item (prices are tax-inclusive)
-            unit_price = Decimal(str(sale_item.price or 0))
+            # Pro-rate refund strictly from actual net-of-discount paid line total (FIN-01)
             gst_rate = Decimal(str(sale_item.gst_rate or 0))
-            gross = (ret_qty * unit_price).quantize(Decimal("0.01"))
-            item_total = gross
+            nominal_unit_price = Decimal(str(sale_item.price or 0))
+            paid_line_total = (
+                Decimal(str(sale_item.total)).quantize(Decimal("0.01"))
+                if sale_item.total is not None
+                else (sold_qty * nominal_unit_price).quantize(Decimal("0.01"))
+            )
+            prev_refunded_amt = refunded_totals.get(sale_item.id, Decimal("0.00"))
+            max_remaining_refund = max(Decimal("0.00"), paid_line_total - prev_refunded_amt)
+            if (prev_returned + ret_qty) >= sold_qty:
+                item_total = max_remaining_refund
+            else:
+                pro_rated = (
+                    (paid_line_total * ret_qty / sold_qty).quantize(Decimal("0.01"))
+                    if sold_qty > Decimal("0")
+                    else Decimal("0.00")
+                )
+                item_total = min(pro_rated, max_remaining_refund)
+            refunded_totals[sale_item.id] = prev_refunded_amt + item_total
+            unit_price = (
+                (item_total / ret_qty).quantize(Decimal("0.01"))
+                if ret_qty > Decimal("0")
+                else nominal_unit_price
+            )
 
             if gst_rate > Decimal("0"):
                 divisor = Decimal("1") + (gst_rate / Decimal("100"))
@@ -281,7 +323,7 @@ def process_sales_return(
             if matched_product:
                 prev_stock = matched_product.current_stock or Decimal("0")
                 matched_product.current_stock = prev_stock + ret_qty
-                sync_variant_stock(db, matched_product, ret_qty, matched_price=unit_price)
+                sync_variant_stock(db, matched_product, ret_qty, matched_price=nominal_unit_price)
 
                 inv_tx = InventoryTransaction(
                     shop_id=shop_id,
@@ -296,10 +338,12 @@ def process_sales_return(
                 )
                 db.add(inv_tx)
 
-            # Restock Batch if applicable; fall back to batch_number match or sync_batch_stock_delta (SD3)
+            # Restock Batch if applicable; never store unverified foreign batch_id (TEN-01, SD3)
+            resolved_return_batch_id: Optional[int] = None
             if sale_item.batch_id and sale_item.batch_id in batches_by_id:
                 batch = batches_by_id[sale_item.batch_id]
                 batch.current_stock = (batch.current_stock or Decimal("0")) + ret_qty
+                resolved_return_batch_id = batch.id
             elif matched_product:
                 named_batch = None
                 if sale_item.batch_number:
@@ -314,6 +358,7 @@ def process_sales_return(
                     )
                 if named_batch:
                     named_batch.current_stock = (named_batch.current_stock or Decimal("0")) + ret_qty
+                    resolved_return_batch_id = named_batch.id
                 else:
                     sync_batch_stock_delta(db, matched_product, ret_qty)
 
@@ -323,8 +368,8 @@ def process_sales_return(
 
             return_item = SalesReturnItem(
                 sale_item_id=sale_item.id,
-                product_id=sale_item.product_id,
-                batch_id=sale_item.batch_id,
+                product_id=sale_item.product_id if matched_product else None,
+                batch_id=resolved_return_batch_id,
                 batch_number=sale_item.batch_number,
                 product_name=sale_item.product_name,
                 company_name=sale_item.company_name,
@@ -397,6 +442,13 @@ def process_sales_return(
         )
         db.add(audit)
 
+        db.flush()
+        validated_resp = SalesReturnResponse.model_validate(sales_return)
+        concurrent_replay = save_idempotent_response(
+            db, shop_id, "returns.create", idem_key, validated_resp, status_code=201
+        )
+        if concurrent_replay is not None:
+            return concurrent_replay
         db.commit()
         db.refresh(sales_return)
         return sales_return
@@ -417,7 +469,7 @@ def get_all_returns(
     current_user: User = Depends(get_current_user),
 ):
     """List recent sales returns."""
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     query = db.query(SalesReturn).options(selectinload(SalesReturn.items)).filter(
         SalesReturn.shop_id == shop_id
     ).order_by(desc(SalesReturn.return_date))
@@ -438,7 +490,7 @@ def get_sales_return_by_id(
     current_user: User = Depends(get_current_user),
 ):
     """Get details of a specific sales return."""
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     sales_return = db.query(SalesReturn).options(selectinload(SalesReturn.items)).filter(
         SalesReturn.id == return_id,
         SalesReturn.shop_id == shop_id
@@ -455,8 +507,8 @@ def download_sales_return_pdf(
     current_user: User = Depends(get_current_user),
 ):
     """Download Credit Note / Sales Return PDF."""
-    shop_id = getattr(current_user, "shop_id", 1) or 1
-    sales_return = db.query(SalesReturn).filter(
+    shop_id = get_user_shop_id(current_user)
+    sales_return = db.query(SalesReturn).options(selectinload(SalesReturn.items)).filter(
         SalesReturn.id == return_id,
         SalesReturn.shop_id == shop_id
     ).first()

@@ -116,11 +116,28 @@ Parameters:
     NoEcho: true
     Description: Optional Groq Free-Tier API key for Agri Doctor AI automatic fallback
 
+  EnableNatGateway:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >
+      Provision VPC NAT Gateway for private-subnet outbound internet (Secrets Manager, SES, Gemini/Groq).
+      Keep 'true' unless VPC Interface Endpoints are attached or Backend runs outside VPC.
+
+  OriginVerifySecret:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: >
+      Optional shared secret verified in X-Origin-Verify by SecurityHeadersMiddleware when CloudFront
+      forwards OriginCustomHeaders (INF-01).
+
 Conditions:
   EnableDeletionProtection: !Equals [!Ref DeletionProtectionEnabled, 'true']
   EnableMultiAz: !Equals [!Ref MultiAzEnabled, 'true']
   UseDbSnapshot: !Not [!Equals [!Ref DbSnapshotIdentifier, '']]
   HasReservedConcurrency: !Not [!Equals [!Ref BackendReservedConcurrency, 0]]
+  UseNatGateway: !Equals [!Ref EnableNatGateway, 'true']
 
 Resources:
   # ============================================================================
@@ -222,6 +239,7 @@ Resources:
 
   NatGatewayEip:
     Type: AWS::EC2::EIP
+    Condition: UseNatGateway
     DependsOn: InternetGatewayAttachment
     Properties:
       Domain: vpc
@@ -231,6 +249,7 @@ Resources:
 
   NatGateway:
     Type: AWS::EC2::NatGateway
+    Condition: UseNatGateway
     Properties:
       AllocationId: !GetAtt NatGatewayEip.AllocationId
       SubnetId: !Ref PublicSubnet1
@@ -248,6 +267,7 @@ Resources:
 
   PrivateDefaultRoute:
     Type: AWS::EC2::Route
+    Condition: UseNatGateway
     Properties:
       RouteTableId: !Ref PrivateRouteTable
       DestinationCidrBlock: 0.0.0.0/0
@@ -602,7 +622,11 @@ Resources:
           AUTO_MIGRATE_ON_STARTUP: "false"
           ENABLE_API_DOCS: "false"
           SUBSCRIPTION_PAYMENT_MODE: !Ref SubscriptionPaymentMode
-          PAYMENT_WEBHOOK_SECRET: !Sub '{{resolve:secretsmanager:${PaymentWebhookSecret}:SecretString}}'
+          # Signing & webhook secrets are fetched at cold start via Secrets Manager ARNs (never plaintext in GetFunctionConfiguration — INF-01).
+          JWT_SECRET_ARN: !Ref JwtSigningSecret
+          PAYMENT_WEBHOOK_SECRET_ARN: !Ref PaymentWebhookSecret
+          GOOGLE_BRIDGE_SECRET_ARN: !Ref GoogleBridgeSigningSecret
+          ORIGIN_VERIFY_SECRET: !Ref OriginVerifySecret
           S3_ENABLED: "True"
           S3_INVOICES_BUCKET: !Ref SalesInvoicesBucket
           S3_PURCHASES_BUCKET: !Ref PurchaseBillsBucket
@@ -616,8 +640,6 @@ Resources:
           GOOGLE_CLIENT_ID: "995123724994-6ejbal37p88sp32fmedph6k296uf8n7k.apps.googleusercontent.com"
           GEMINI_API_KEY: !Ref GeminiApiKey
           GROQ_API_KEY: !Ref GroqApiKey
-          SECRET_KEY: !Sub '{{resolve:secretsmanager:${JwtSigningSecret}:SecretString}}'
-          GOOGLE_BRIDGE_SECRET: !Sub '{{resolve:secretsmanager:${GoogleBridgeSigningSecret}:SecretString}}'
       FunctionUrlConfig:
         AuthType: NONE
     Metadata:
@@ -663,8 +685,10 @@ Resources:
           ENVIRONMENT: !Ref BackendEnvironment
           ALLOWED_ORIGINS: !Join [",", !Ref AllowedOrigins]
           BACKEND_API_URL: !GetAtt BackendFunctionUrl.FunctionUrl
+          AWS_REGION_NAME: !Ref AWS::Region
           GOOGLE_CLIENT_ID: "995123724994-6ejbal37p88sp32fmedph6k296uf8n7k.apps.googleusercontent.com"
-          GOOGLE_BRIDGE_SECRET: !Sub '{{resolve:secretsmanager:${GoogleBridgeSigningSecret}:SecretString}}'
+          GOOGLE_BRIDGE_SECRET_ARN: !Ref GoogleBridgeSigningSecret
+          ORIGIN_VERIFY_SECRET: !Ref OriginVerifySecret
       FunctionUrlConfig:
         AuthType: NONE
         Cors:
@@ -681,6 +705,7 @@ Resources:
             - Content-Type
             - Accept
             - X-Requested-With
+            - Idempotency-Key
           MaxAge: 86400
 
   # ============================================================================
@@ -731,8 +756,7 @@ Resources:
                 "FunctionName": "${BackendFunction.Arn}",
                 "Payload": {
                   "action": "extract_monthly_summary",
-                  "month.$": "$.month",
-                  "year.$": "$.year"
+                  "input.$": "$"
                 }
               },
               "Next": "GenerateGstAndStockDocuments"
@@ -788,12 +812,12 @@ Resources:
               "Resource": "arn:aws:states:::sns:publish",
               "Parameters": {
                 "TopicArn": "${ReportAlertTopic}",
-                "Subject": "Monthly GST & Stock Report Ready - Kisan Seva Kendra",
+                "Subject": "Monthly GST & Stock Reports Generated - NockBill Solutions",
                 "Message": {
                   "status": "COMPLETED",
                   "period.$": "$.[0].period",
-                  "gstReportUrl.$": "$.[0].downloadUrl",
-                  "stockReportUrl.$": "$.[1].downloadUrl"
+                  "gstReportsGenerated.$": "$.[0].reportCount",
+                  "stockReportsGenerated.$": "$.[1].reportCount"
                 }
               },
               "End": true

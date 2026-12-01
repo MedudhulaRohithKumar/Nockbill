@@ -12,6 +12,9 @@ on:
         required: true
         default: 'prod'
 
+permissions:
+  contents: read
+
 jobs:
   build-and-deploy:
     name: Build & Deploy to AWS Lambda

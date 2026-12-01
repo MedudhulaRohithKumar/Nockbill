@@ -49,8 +49,9 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
     return <Navigate to="/login" replace />;
   }
 
-  // Enforce payment gateway for new accounts before accessing dashboard
-  if (user?.username !== 'admin' && user?.subscription_status === 'PENDING') {
+  // Enforce active subscription status for every account before accessing operational routes (SEC-01)
+  const subStatus = (user?.subscription_status || '').toUpperCase();
+  if (['PENDING', 'EXPIRED', 'SUSPENDED', 'CANCELLED', 'PAST_DUE'].includes(subStatus)) {
     return <Navigate to="/subscription" replace />;
   }
 

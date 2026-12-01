@@ -22,10 +22,11 @@ from app.models.models import (
     PaymentMethod,
     Sale,
     SaleItem,
+    SalesReturn,
     ShopSettings,
     User,
 )
-from app.utils.auth import get_current_user, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, require_owner
 from app.utils.helpers import sanitize_text, validate_phone
 
 router = APIRouter(prefix="/api/campaigns", tags=["Marketing & WhatsApp Broadcast"])
@@ -151,14 +152,14 @@ def get_farmer_segments(
     category: Optional[str] = Query(default=None, description="Category filter: Seeds, Pesticide, Fertilizer, All"),
     village: Optional[str] = Query(default=None, description="Filter by village / address"),
     khata_filter: str = Query(default="ALL", description="ALL, ZERO_DUE, WITH_UDHAR"),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
     db: Session = Depends(get_db),
 ):
     """
     Intelligently segments the shop's farmer customer base from past sales & items.
     Computes village clusters, favorite categories, spend, and pending khata dues.
     """
-    shop_id = current_user.shop_id
+    shop_id = get_user_shop_id(current_user)
 
     # 1. Fetch all sales for this shop with non-empty phone numbers
     sales = (
@@ -227,16 +228,39 @@ def get_farmer_segments(
         r_phone = re.sub(r"\D", "", row[0] or "")[-10:]
         repay_map[r_phone] = Decimal(str(row[1] or 0))
 
-    # 4. Resolve product categories bought per farmer
-    all_sale_ids = [sid for f in farmers_dict.values() for sid in f["sale_ids"][:5]]  # recent 5 sales per farmer
+    # 3b. Deduct credit returns per phone (FIN-05)
+    credit_returns = (
+        db.query(SalesReturn.customer_phone, func.sum(SalesReturn.refund_grand_total))
+        .filter(
+            SalesReturn.shop_id == shop_id,
+            SalesReturn.customer_phone.isnot(None),
+            SalesReturn.refund_payment_method == PaymentMethod.CREDIT,
+        )
+        .group_by(SalesReturn.customer_phone)
+        .all()
+    )
+    for r_phone_raw, ref_sum in credit_returns:
+        r_phone = re.sub(r"\D", "", r_phone_raw or "")[-10:]
+        if r_phone:
+            repay_map[r_phone] = repay_map.get(r_phone, _DEC_ZERO) + Decimal(str(ref_sum or 0))
+
+    # 4. Resolve product categories bought per farmer via JOIN (never unbounded IN-list >32k params — DOS-02)
+    recent_sale_id_set = {sid for f in farmers_dict.values() for sid in f["sale_ids"][:5]}
     category_map: Dict[int, List[str]] = {}
-    if all_sale_ids:
+    if recent_sale_id_set:
         items = (
             db.query(SaleItem.sale_id, SaleItem.product_name, SaleItem.trade_name)
-            .filter(SaleItem.sale_id.in_(all_sale_ids))
+            .join(Sale, Sale.id == SaleItem.sale_id)
+            .filter(
+                Sale.shop_id == shop_id,
+                Sale.customer_phone.isnot(None),
+                Sale.customer_phone != "",
+            )
             .all()
         )
         for sid, p_name, t_name in items:
+            if sid not in recent_sale_id_set:
+                continue
             cat = _infer_category(p_name, t_name)
             if sid not in category_map:
                 category_map[sid] = []
@@ -348,16 +372,18 @@ def list_campaigns(
 @router.put("/{campaign_id}/increment", response_model=CampaignResponse)
 def increment_sent_count(
     campaign_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
     db: Session = Depends(get_db),
 ):
-    """Increment sent count as cashier dispatches via WhatsApp deck."""
+    """Increment sent count as owner dispatches via WhatsApp deck."""
+    shop_id = get_user_shop_id(current_user)
     campaign = (
         db.query(MarketingCampaign)
         .filter(
             MarketingCampaign.id == campaign_id,
-            MarketingCampaign.shop_id == current_user.shop_id,
+            MarketingCampaign.shop_id == shop_id,
         )
+        .with_for_update()
         .first()
     )
     if not campaign:

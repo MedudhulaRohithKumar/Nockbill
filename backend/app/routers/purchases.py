@@ -1,6 +1,6 @@
 import io
 import logging
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session, selectinload
 from typing import List, Optional, Any
@@ -14,7 +14,7 @@ from app.models.models import (
     AuditLog, AuditAction, User, ShopSettings
 )
 from app.reports.invoice_pdf import generate_purchase_pdf
-from app.utils.auth import get_current_user
+from app.utils.auth import get_current_user, get_user_shop_id, require_owner
 from app.utils.errors import internal_server_error
 from app.utils.helpers import (
     sanitize_text,
@@ -23,6 +23,7 @@ from app.utils.helpers import (
     validate_gstin,
     resolve_trade_name,
 )
+from app.utils.idempotency import get_idempotent_replay, resolve_idempotency_key, save_idempotent_response
 from app.utils.stock_sync import sync_product_priority_batch, sync_variant_stock
 
 logger = logging.getLogger(__name__)
@@ -57,9 +58,10 @@ class FlexPurchaseCreate(BaseModel):
     purchase_date: Optional[Any] = None
     bill_date: Optional[str] = None     # alias from frontend
     notes: Optional[str] = None
+    idempotency_key: Optional[str] = None
     total_amount: Optional[Decimal] = None   # pre-computed from frontend
     total_tax: Optional[Decimal] = None
-    items: List[FlexPurchaseItem] = Field(default_factory=list)
+    items: List[FlexPurchaseItem] = Field(..., min_length=1)
 
     @model_validator(mode="before")
     @classmethod
@@ -144,10 +146,17 @@ def serialize_purchase(p: Purchase) -> dict:
 @router.post("", status_code=201)
 def create_purchase(
     payload: FlexPurchaseCreate,
+    request: Request = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
 ):
     try:
+        shop_id = get_user_shop_id(current_user)
+        idem_key = resolve_idempotency_key(request, payload.idempotency_key)
+        replay = get_idempotent_replay(db, shop_id, "purchases.create", idem_key)
+        if replay is not None:
+            return replay
+
         subtotal = Decimal("0")
         total_gst = Decimal("0")
 
@@ -161,8 +170,6 @@ def create_purchase(
                     break
                 except Exception:
                     continue
-
-        shop_id = getattr(current_user, "shop_id", 1) or 1
 
         # Pre-lock all involved Product rows in ascending ID order to prevent AB-BA deadlocks
         product_ids = sorted({item.product_id for item in payload.items if item.product_id})
@@ -242,40 +249,46 @@ def create_purchase(
                 # Keep ProductVariant stock synchronized with inward purchase (SD3)
                 sync_variant_stock(db, product, qty)
 
-                # Create/update ProductBatch for this inward
-                if item_data.batch_number:
-                    existing_batch = db.query(ProductBatch).filter(
-                        ProductBatch.product_id == product.id,
-                        ProductBatch.batch_number == item_data.batch_number
-                    ).with_for_update().first()
-                    if existing_batch:
-                        existing_batch.current_stock = (existing_batch.current_stock or Decimal("0")) + qty
-                        existing_batch.purchase_price = price
-                        existing_batch.company_name = c_name
-                        existing_batch.trade_name = t_name
-                        if item_data.selling_price:
-                            existing_batch.selling_price = item_data.selling_price
-                        if item_data.mrp:
-                            existing_batch.mrp = item_data.mrp
-                    else:
-                        sell_price = item_data.selling_price or item_data.mrp or product.selling_price or price
-                        if sell_price <= 0:
-                            sell_price = price if price > 0 else Decimal("1")
-                        new_batch = ProductBatch(
-                            product_id=product.id,
-                            batch_number=item_data.batch_number,
-                            trade_name=t_name,
-                            company_name=c_name,
-                            expiry_date=item_data.expiry_date or product.expiry_date or None,
-                            purchase_price=price,
-                            selling_price=sell_price,
-                            mrp=item_data.mrp or sell_price,
-                            current_stock=qty,
-                            is_active=True,
-                        )
-                        db.add(new_batch)
-                    db.flush()
-                    sync_product_priority_batch(db, product)
+                # Always create/update a ProductBatch even when batch_number is omitted so Product & Batch stock never diverge (FIN-03)
+                eff_batch_no = (
+                    (item_data.batch_number or "").strip()
+                    or product.batch_number
+                    or product.product_code
+                    or f"PUR-{purchase.id}-{product.id}"
+                )
+                p_item.batch_number = eff_batch_no
+                existing_batch = db.query(ProductBatch).filter(
+                    ProductBatch.product_id == product.id,
+                    ProductBatch.batch_number == eff_batch_no
+                ).with_for_update().first()
+                if existing_batch:
+                    existing_batch.current_stock = (existing_batch.current_stock or Decimal("0")) + qty
+                    existing_batch.purchase_price = price
+                    existing_batch.company_name = c_name
+                    existing_batch.trade_name = t_name
+                    if item_data.selling_price:
+                        existing_batch.selling_price = item_data.selling_price
+                    if item_data.mrp:
+                        existing_batch.mrp = item_data.mrp
+                else:
+                    sell_price = item_data.selling_price or item_data.mrp or product.selling_price or price
+                    if sell_price <= 0:
+                        sell_price = price if price > 0 else Decimal("1")
+                    new_batch = ProductBatch(
+                        product_id=product.id,
+                        batch_number=eff_batch_no,
+                        trade_name=t_name,
+                        company_name=c_name,
+                        expiry_date=item_data.expiry_date or product.expiry_date or None,
+                        purchase_price=price,
+                        selling_price=sell_price,
+                        mrp=item_data.mrp or sell_price,
+                        current_stock=qty,
+                        is_active=True,
+                    )
+                    db.add(new_batch)
+                db.flush()
+                sync_product_priority_batch(db, product)
 
                 inv_tx = InventoryTransaction(
                     shop_id=shop_id,
@@ -286,7 +299,7 @@ def create_purchase(
                     new_stock=product.current_stock,
                     reference_id=purchase.id,
                     reference_type="PURCHASE",
-                    notes=f"Inward purchase batch={item_data.batch_number or 'N/A'}",
+                    notes=f"Inward purchase batch={eff_batch_no}",
                 )
                 db.add(inv_tx)
 
@@ -302,9 +315,15 @@ def create_purchase(
             reference_type="Purchase",
         ))
 
+        db.flush()
+        serialized = serialize_purchase(purchase)
+        concurrent_replay = save_idempotent_response(
+            db, shop_id, "purchases.create", idem_key, serialized, status_code=201
+        )
+        if concurrent_replay is not None:
+            return concurrent_replay
         db.commit()
-        db.refresh(purchase)
-        return serialize_purchase(purchase)
+        return serialized
 
     except HTTPException:
         db.rollback()
@@ -316,12 +335,12 @@ def create_purchase(
 
 @router.get("")
 def list_purchases(
-    skip: int = 0,
-    limit: int = 50,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=500),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     purchases = db.query(Purchase).options(
         selectinload(Purchase.items)
     ).filter(
@@ -336,7 +355,7 @@ def get_purchase(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     purchase = db.query(Purchase).options(
         selectinload(Purchase.items)
     ).filter(
@@ -355,13 +374,14 @@ def download_purchase_pdf(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    purchase = db.query(Purchase).filter(
+    shop_id = get_user_shop_id(current_user)
+    purchase = db.query(Purchase).options(selectinload(Purchase.items)).filter(
         Purchase.id == purchase_id,
-        Purchase.shop_id == current_user.shop_id
+        Purchase.shop_id == shop_id
     ).first()
     if not purchase:
         raise HTTPException(404, "Purchase not found")
-    shop = db.query(ShopSettings).filter(ShopSettings.id == current_user.shop_id).first()
+    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
     if not shop:
         shop = ShopSettings(shop_name="NockBill Solutions")
 

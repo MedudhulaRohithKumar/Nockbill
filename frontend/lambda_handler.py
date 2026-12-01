@@ -135,6 +135,39 @@ def error_response(status: int, event: Dict[str, Any], message: str, request_id:
     }
 
 
+_CACHED_BRIDGE_SECRET: Optional[str] = None
+
+
+def _resolve_bridge_secret() -> str:
+    """Resolve Google OAuth bridge HMAC secret from env (local/tests) or AWS Secrets Manager ARN (INF-01)."""
+    global _CACHED_BRIDGE_SECRET
+    direct = (os.environ.get("GOOGLE_BRIDGE_SECRET") or "").strip()
+    if direct:
+        return direct
+    if _CACHED_BRIDGE_SECRET:
+        return _CACHED_BRIDGE_SECRET
+    secret_arn = (os.environ.get("GOOGLE_BRIDGE_SECRET_ARN") or "").strip()
+    if not secret_arn:
+        return ""
+    try:
+        import boto3
+        from botocore.config import Config
+
+        region = os.environ.get("AWS_REGION_NAME") or os.environ.get("AWS_REGION") or "ap-south-1"
+        client = boto3.client(
+            "secretsmanager",
+            region_name=region,
+            config=Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 2}),
+        )
+        val = (client.get_secret_value(SecretId=secret_arn).get("SecretString") or "").strip()
+        if val:
+            _CACHED_BRIDGE_SECRET = val
+        return val
+    except Exception as exc:
+        logger.error("Failed to fetch Google bridge secret from Secrets Manager: %s", exc)
+        return ""
+
+
 def get_content_type(file_path: str) -> str:
     ext = os.path.splitext(file_path)[1].lower()
     if ext in MIME_OVERRIDES:
@@ -301,7 +334,7 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 "isBase64Encoded": False,
             }
 
-        bridge_secret_str = (os.environ.get("GOOGLE_BRIDGE_SECRET") or "").strip()
+        bridge_secret_str = _resolve_bridge_secret()
         if not bridge_secret_str or len(bridge_secret_str) < 32:
             return {
                 "statusCode": 500,
@@ -364,7 +397,7 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 "headers": {
                     **cors_headers(event),
                     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, PATCH, OPTIONS",
-                    "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, X-Requested-With",
+                    "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, X-Requested-With, Idempotency-Key",
                 },
                 "body": "",
                 "isBase64Encoded": False,
@@ -405,10 +438,14 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         has_cookie = any(k.lower() == "cookie" for k in req_headers.keys())
         if not has_cookie and event.get("cookies"):
             req_headers["Cookie"] = "; ".join(event.get("cookies", []))
+        origin_secret = (os.environ.get("ORIGIN_VERIFY_SECRET") or "").strip()
+        if origin_secret:
+            req_headers["X-Origin-Verify"] = origin_secret
 
         try:
             req = urllib.request.Request(target_url, data=body_data, headers=req_headers, method=method)
-            with urllib.request.urlopen(req, timeout=25) as resp:
+            # Keep upstream timeout (12s) strictly below FrontendFunction's 15s Lambda timeout (INF-02)
+            with urllib.request.urlopen(req, timeout=12) as resp:
                 resp_bytes = resp.read()
                 resp_headers = clean_headers(resp.getheaders())
                 cookie_list = get_response_cookies(resp.headers)

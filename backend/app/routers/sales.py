@@ -25,7 +25,7 @@ from app.models.models import (
 )
 from app.routers.products import serialize_product
 from app.schemas.schemas import SaleCreate, SaleResponse
-from app.utils.auth import get_current_user, is_owner
+from app.utils.auth import get_current_user, get_user_shop_id, is_owner
 from app.utils.errors import internal_server_error
 from app.utils.helpers import generate_invoice_number, resolve_trade_name
 from app.utils.stock_sync import (
@@ -261,7 +261,7 @@ def create_sale(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     caller_is_owner = is_owner(current_user)
 
     # ── Idempotency check ──────────────────────────────────────
@@ -419,7 +419,7 @@ def create_sale(
             sale_item = SaleItem(
                 sale_id=sale.id,
                 product_id=item_data.product_id,
-                batch_id=batch.id if batch else item_data.batch_id,
+                batch_id=batch.id if batch else None,
                 batch_number=batch.batch_number if batch else item_data.batch_number,
                 product_name=product.product_name if product else item_data.product_name,
                 company_name=effective_company,
@@ -603,7 +603,7 @@ def list_sales(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     query = db.query(Sale).options(selectinload(Sale.items)).filter(Sale.shop_id == shop_id)
     if start_date:
         try:
@@ -629,7 +629,7 @@ def get_frequently_sold(
     current_user: User = Depends(get_current_user),
 ):
     """Return top most frequently billed products with their variants for 1-click billing."""
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     popular = (
         db.query(
             SaleItem.product_id,
@@ -695,7 +695,7 @@ def get_sale(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     sale = db.query(Sale).options(selectinload(Sale.items)).filter(
         Sale.id == sale_id,
         Sale.shop_id == shop_id,

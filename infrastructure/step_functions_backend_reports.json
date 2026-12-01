@@ -10,8 +10,7 @@
         "FunctionName": "${BackendLambdaArn}",
         "Payload": {
           "action": "extract_monthly_summary",
-          "month.$": "$.month",
-          "year.$": "$.year"
+          "input.$": "$"
         }
       },
       "Retry": [
@@ -45,7 +44,6 @@
                 "Payload": {
                   "action": "generate_gst_report_pdf",
                   "category": "gst_report",
-                  "summaryData.$": "$.summary",
                   "month.$": "$.month",
                   "year.$": "$.year"
                 }
@@ -86,8 +84,8 @@
         "Message": {
           "status": "COMPLETED",
           "period.$": "$.[0].period",
-          "gstReportUrl.$": "$.[0].downloadUrl",
-          "stockReportUrl.$": "$.[1].downloadUrl"
+          "gstReportsGenerated.$": "$.[0].reportCount",
+          "stockReportsGenerated.$": "$.[1].reportCount"
         }
       },
       "End": true

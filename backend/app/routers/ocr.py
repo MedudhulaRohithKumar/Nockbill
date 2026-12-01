@@ -4,7 +4,7 @@ import os
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app.config.settings import settings
@@ -12,8 +12,9 @@ from app.database.base import get_db
 from app.models.models import Product, User
 from app.ocr.factory import get_ocr_provider
 from app.ocr.ocr_service import extract_product_details
-from app.schemas.schemas import OcrResult
-from app.utils.auth import get_current_user
+from app.routers.products import serialize_product
+from app.schemas.schemas import OcrResult, ProductResponse
+from app.utils.auth import get_current_user, get_user_shop_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/ocr", tags=["OCR"])
@@ -65,6 +66,10 @@ async def extract_from_image(
             f"Image too large. Maximum {settings.max_image_size_mb}MB allowed.",
         )
 
+    shop_id = get_user_shop_id(current_user)
+    # Release pooled DB connection during CPU-intensive image verification & OCR extraction (DOS-01)
+    db.close()
+
     await run_in_threadpool(_validate_image_payload, image_bytes)
 
     try:
@@ -72,7 +77,7 @@ async def extract_from_image(
         # Offload CPU-heavy OpenCV/Tesseract work from the async event loop (B7)
         raw_text = await run_in_threadpool(provider.extract, image_bytes)
     except Exception:
-        logger.exception("OCR extraction failed for shop_id=%s", current_user.shop_id)
+        logger.exception("OCR extraction failed for shop_id=%s", shop_id)
         raise HTTPException(
             422,
             "OCR processing failed. Please retake the photo with better lighting.",
@@ -93,8 +98,13 @@ async def extract_from_image(
         search = f"%{search_term}%"
         candidates = (
             db.query(Product)
+            .options(
+                selectinload(Product.variants),
+                selectinload(Product.batches),
+                selectinload(Product.price_list),
+            )
             .filter(
-                Product.shop_id == current_user.shop_id,
+                Product.shop_id == shop_id,
                 or_(
                     Product.product_name.ilike(search),
                     Product.company_name.ilike(search),
@@ -108,8 +118,7 @@ async def extract_from_image(
             matched = candidates[0]
 
     if matched:
-        from app.schemas.schemas import ProductResponse
-        result.matched_product = ProductResponse.model_validate(matched)
+        result.matched_product = ProductResponse.model_validate(serialize_product(matched))
         if not result.price or result.price <= 0:
             result.price = float(matched.selling_price) if matched.selling_price else 0.0
         if not result.selling_price:

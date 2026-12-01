@@ -103,6 +103,8 @@ class User(Base):
     phone = Column(String(20), nullable=True, index=True)
     # Google account subject (stable id). Required before an existing account may be linked to Google.
     google_sub = Column(String(64), unique=True, nullable=True, index=True)
+    # True once email ownership is verified (Google OAuth or email OTP); false on unverified password signup (SEC-03).
+    email_verified = Column(Boolean, default=True, nullable=False)
     # Incremented on logout and password reset to immediately revoke all previously issued JWTs (S6).
     token_version = Column(Integer, default=1, nullable=False)
     shop_id = Column(Integer, ForeignKey("shop_settings.id"), nullable=False, index=True)
@@ -156,6 +158,8 @@ class ShopSettings(Base):
     invoice_show_batch_expiry = Column(Boolean, default=True)
     invoice_show_hsn = Column(Boolean, default=True)
     subscription_status = Column(String(20), default="ACTIVE")
+    trial_used = Column(Boolean, default=False, nullable=False)
+    subscription_expires_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 
 
@@ -585,4 +589,32 @@ class MarketingCampaign(Base):
     __table_args__ = (
         Index("ix_campaign_shop_season", "shop_id", "season"),
     )
+
+
+class UsedWebhookEvent(Base):
+    """Deduplicates payment-gateway webhook deliveries across multi-worker Lambda (SEC-01)."""
+    __tablename__ = "used_webhook_events"
+
+    payment_ref = Column(String(120), primary_key=True)
+    shop_id = Column(Integer, ForeignKey("shop_settings.id"), nullable=False, index=True)
+    event_type = Column(String(60), nullable=False, default="payment.captured")
+    created_at = Column(DateTime, default=_utc_now, nullable=False, index=True)
+
+
+class IdempotencyRecord(Base):
+    """Tenant-scoped idempotency ledger for financial/stock mutation endpoints (FIN-04)."""
+    __tablename__ = "idempotency_records"
+
+    id = Column(Integer, primary_key=True, index=True)
+    shop_id = Column(Integer, ForeignKey("shop_settings.id"), nullable=False, index=True)
+    endpoint = Column(String(80), nullable=False)
+    idempotency_key = Column(String(120), nullable=False)
+    status_code = Column(Integer, nullable=False, default=200)
+    response_json = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=_utc_now, nullable=False, index=True)
+
+    __table_args__ = (
+        Index("uq_idempotency_shop_ep_key", "shop_id", "endpoint", "idempotency_key", unique=True),
+    )
+
 

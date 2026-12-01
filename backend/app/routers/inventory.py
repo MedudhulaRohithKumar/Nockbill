@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, selectinload
 from typing import List, Optional
 from decimal import Decimal
@@ -9,7 +9,7 @@ from app.models.models import (
 )
 from app.schemas.schemas import InventoryAdjustRequest
 from app.routers.products import serialize_product
-from app.utils.auth import get_current_user, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, require_owner
 from app.utils.stock_sync import sync_batch_stock_delta, sync_variant_stock
 
 router = APIRouter(prefix="/api/inventory", tags=["Inventory"])
@@ -22,7 +22,7 @@ def adjust_inventory(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_owner),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     product = db.query(Product).filter(
         Product.id == payload.product_id,
         Product.shop_id == shop_id
@@ -40,21 +40,22 @@ def adjust_inventory(
         tx_enum = InventoryTxType.ADJUSTMENT
 
     qty = Decimal(str(payload.quantity))
-    prev_stock = product.current_stock
+    prev_stock = product.current_stock or Decimal("0")
+    product.current_stock = prev_stock
     notes_str = payload.notes or payload.reason or ""
 
     increase_types = {InventoryTxType.PURCHASE, InventoryTxType.RETURN}
     decrease_types = {InventoryTxType.SALE, InventoryTxType.DAMAGE, InventoryTxType.EXPIRY}
 
     if tx_enum in increase_types:
-        product.current_stock += abs(qty)
+        product.current_stock = prev_stock + abs(qty)
     elif tx_enum in decrease_types:
-        if product.current_stock < abs(qty):
-            raise HTTPException(400, f"Insufficient stock. Available: {product.current_stock}")
-        product.current_stock -= abs(qty)
+        if prev_stock < abs(qty):
+            raise HTTPException(400, f"Insufficient stock. Available: {prev_stock}")
+        product.current_stock = prev_stock - abs(qty)
     else: # ADJUSTMENT / AUDIT_CORRECTION
         # If user provides +/- relative adjustment
-        product.current_stock = max(Decimal("0"), product.current_stock + qty)
+        product.current_stock = max(Decimal("0"), prev_stock + qty)
 
     # Keep ProductBatch & ProductVariant stock synchronized with manual adjustment (SD3)
     delta = product.current_stock - prev_stock
@@ -99,12 +100,12 @@ def adjust_inventory(
 @router.get("/transactions")
 def list_transactions(
     product_id: Optional[int] = None,
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     query = db.query(InventoryTransaction).filter(InventoryTransaction.shop_id == shop_id)
     if product_id:
         query = query.filter(InventoryTransaction.product_id == product_id)
@@ -126,10 +127,11 @@ def list_transactions(
 
 @router.get("/low-stock")
 def low_stock(
+    limit: int = Query(200, ge=1, le=500),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     products = (
         db.query(Product)
         .options(
@@ -141,6 +143,7 @@ def low_stock(
             Product.is_active == True,
             Product.current_stock <= Product.minimum_stock,
         )
+        .limit(limit)
         .all()
     )
     return [serialize_product(p) for p in products]

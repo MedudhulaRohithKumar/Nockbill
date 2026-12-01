@@ -8,10 +8,11 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from app.config.settings import settings
 from app.database.base import get_db
-from app.models.models import User, UserRole
+from app.models.models import ShopSettings, User, UserRole
 
 bearer_scheme = HTTPBearer(auto_error=False)
 _BCRYPT_ROUNDS = 12
+_BLOCKED_SUBSCRIPTION_STATUSES = {"EXPIRED", "SUSPENDED", "CANCELLED", "PAST_DUE"}
 
 
 def _password_bytes(password: str) -> bytes:
@@ -113,6 +114,69 @@ def _extract_token(
     return None
 
 
+def _is_subscription_exempt_request(request: Optional[Request]) -> bool:
+    """Allow auth/session/activation routes and read-only shop settings so users can renew or sign out."""
+    if request is None:
+        return True
+    path = (request.url.path or "").rstrip("/") or "/"
+    if path.startswith("/api/auth"):
+        return True
+    if path == "/api/settings" and request.method.upper() == "GET":
+        return True
+    return False
+
+
+def _enforce_subscription_active(user: User, request: Optional[Request], db: Session) -> None:
+    """Server-side subscription & trial expiry enforcement across all operational endpoints (SEC-01)."""
+    if _is_subscription_exempt_request(request):
+        return
+
+    shop = user.shop
+    if shop is None and getattr(user, "shop_id", None):
+        shop = db.query(ShopSettings).filter(ShopSettings.id == user.shop_id).first()
+
+    expires_at = getattr(shop, "subscription_expires_at", None) if shop is not None else None
+    if expires_at is not None:
+        exp_utc = expires_at.replace(tzinfo=timezone.utc) if expires_at.tzinfo is None else expires_at
+        if datetime.now(timezone.utc) > exp_utc:
+            if shop.subscription_status != "EXPIRED" or user.subscription_status != "EXPIRED":
+                shop.subscription_status = "EXPIRED"
+                user.subscription_status = "EXPIRED"
+                db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                detail="Your shop subscription or free trial has expired. Please renew your license to continue.",
+            )
+
+    raw_status = (
+        (shop.subscription_status if shop and shop.subscription_status else None)
+        or user.subscription_status
+        or "ACTIVE"
+    )
+    normalized = raw_status.strip().upper()
+    if normalized in _BLOCKED_SUBSCRIPTION_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="Active subscription required. Please renew or activate your shop license.",
+        )
+    if normalized == "PENDING" and not settings.demo_activation_allowed:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="Subscription activation required. Start your 1-Month Free Trial or activate a plan to access shop operations.",
+        )
+
+
+def get_user_shop_id(user: User) -> int:
+    """Return validated tenant shop_id; never silently fall back to Shop #1 (TEN-01)."""
+    shop_id = getattr(user, "shop_id", None)
+    if not shop_id or int(shop_id) <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User account is not bound to a valid tenant shop.",
+        )
+    return int(shop_id)
+
+
 def get_current_user(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
@@ -134,6 +198,7 @@ def get_current_user(
             detail="User not found or session revoked",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    _enforce_subscription_active(user, request, db)
     return user
 
 

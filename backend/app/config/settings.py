@@ -9,13 +9,19 @@ class Settings(BaseSettings):
     app_version: str = "1.0.0"
     debug: bool = False
     secret_key: str = ""
+    jwt_secret_arn: str = ""
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 1440
     google_bridge_secret: str = ""
+    google_bridge_secret_arn: str = ""
     # "demo" (self-service activation, local/dev only) or "live" (webhook-verified payments only)
     subscription_payment_mode: str = "demo"
     # Shared secret used to verify HMAC-SHA256 signatures of payment-provider webhooks
     payment_webhook_secret: str = ""
+    payment_webhook_secret_arn: str = ""
+    # Optional CloudFront -> Function URL shared origin secret (INF-01)
+    origin_verify_secret: str = ""
+    origin_verify_secret_arn: str = ""
     # Runtime environment name: development | staging | production
     environment: str = "development"
     # Expose /docs, /redoc and /openapi.json (always allowed when debug=true)
@@ -38,7 +44,11 @@ class Settings(BaseSettings):
         )
 
     def model_post_init(self, __context) -> None:
-        # Resolve DB credentials from AWS Secrets Manager instead of plaintext env vars.
+        # Never allow DEBUG=true in production/staging to weaken SECRET_KEY, cookie, or doc guards (SEC-05).
+        if self.is_production:
+            self.debug = False
+
+        # Resolve DB and signing secrets from AWS Secrets Manager instead of plaintext Lambda env vars (INF-01).
         if self.db_secret_arn:
             from app.config.secrets import build_database_url_from_secret
             self.database_url = build_database_url_from_secret(
@@ -49,12 +59,25 @@ class Settings(BaseSettings):
                 region=self.aws_region,
             )
 
+        if self.jwt_secret_arn and not (self.secret_key or "").strip():
+            from app.config.secrets import fetch_secret_string
+            self.secret_key = fetch_secret_string(self.jwt_secret_arn, self.aws_region)
+        if self.payment_webhook_secret_arn and not (self.payment_webhook_secret or "").strip():
+            from app.config.secrets import fetch_secret_string
+            self.payment_webhook_secret = fetch_secret_string(self.payment_webhook_secret_arn, self.aws_region)
+        if self.google_bridge_secret_arn and not (self.google_bridge_secret or "").strip():
+            from app.config.secrets import fetch_secret_string
+            self.google_bridge_secret = fetch_secret_string(self.google_bridge_secret_arn, self.aws_region)
+        if self.origin_verify_secret_arn and not (self.origin_verify_secret or "").strip():
+            from app.config.secrets import fetch_secret_string
+            self.origin_verify_secret = fetch_secret_string(self.origin_verify_secret_arn, self.aws_region)
+
         key = (self.secret_key or "").strip()
         insecure_keys = ("change-me", "your-secret-key-here", "insecure-default", "secret", "password", "test")
         if not key or key.lower() in insecure_keys or len(key) < 32:
             env_mode = (os.environ.get("ENVIRONMENT") or "").lower()
-            is_prod = env_mode in ("production", "prod") or self.is_production or (not self.debug and "localhost" not in self.database_url and "sqlite" not in self.database_url)
-            if is_prod and not self.debug:
+            is_prod = env_mode in ("production", "prod", "staging") or self.is_production or (not self.debug and "localhost" not in self.database_url and "sqlite" not in self.database_url)
+            if is_prod:
                 raise RuntimeError(
                     "FATAL SECURITY CONFIGURATION ERROR: SECRET_KEY is not set or uses an insecure default in production. "
                     "You must provide a cryptographically secure SECRET_KEY (min 32 chars) via environment variable or Secrets Manager."
@@ -86,6 +109,7 @@ class Settings(BaseSettings):
         ]
 
     # Auth abuse protection (DB-backed so limits hold across Lambda workers)
+    rate_limit_captcha_per_15min: int = 60
     rate_limit_login_per_15min: int = 10
     rate_limit_register_per_hour: int = 5
     rate_limit_otp_request_per_hour: int = 5

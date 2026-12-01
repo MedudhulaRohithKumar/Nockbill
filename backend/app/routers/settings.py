@@ -16,7 +16,7 @@ from app.database.base import get_db
 from app.models.models import ShopSettings, AuditLog, AuditAction, User
 from app.schemas.schemas import ShopSettingsUpdate, ShopSettingsResponse
 from app.reports.ledger_pdfs import generate_thermal_test_slip_pdf, generate_upi_standee_pdf
-from app.utils.auth import get_current_user, require_owner
+from app.utils.auth import get_current_user, get_user_shop_id, is_owner, require_owner
 
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
@@ -24,7 +24,7 @@ _MAX_LOGO_UPLOAD_BYTES = 2 * 1024 * 1024  # 2 MB
 
 
 def _get_or_create_settings(db: Session, current_user: User) -> ShopSettings:
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
     if not shop:
         shop = ShopSettings(shop_name=f"{current_user.name}'s Shop")
@@ -248,7 +248,9 @@ def get_dynamic_upi_qr(
 ):
     """Generate a scannable Dynamic UPI QR code SVG for POS checkout and printed invoices."""
     shop = _get_or_create_settings(db, current_user)
-    effective_vpa = (upi_id or shop.upi_id or "").strip()
+    # Only shop owners may preview/override a custom UPI VPA; staff always use the shop's configured VPA (SEC-02).
+    override_vpa = (upi_id or "").strip() if is_owner(current_user) else ""
+    effective_vpa = override_vpa or (shop.upi_id or "").strip()
     if not effective_vpa:
         raise HTTPException(
             status_code=400,

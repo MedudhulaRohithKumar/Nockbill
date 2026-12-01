@@ -11,24 +11,24 @@ import os
 from datetime import datetime, timezone
 from typing import Optional
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 from app.config.settings import settings
 from app.utils.helpers import escape_html_text as _h
 
 logger = logging.getLogger(__name__)
 
+_SES_CONFIG = Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 2})
+_SES_CLIENT_CACHE: dict[tuple[str, str, str], object] = {}
+
 
 def get_ses_client():
     """
-    Create and return a boto3 SES client using environment/IAM role credentials.
-    In AWS Lambda / ECS / EC2, boto3 automatically uses the IAM execution role via
-    the ambient AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and AWS_SESSION_TOKEN.
-    We preserve the full credential tuple (including aws_session_token) to avoid
-    stripping STS security tokens on temporary credentials.
+    Return a cached boto3 SES client bounded with explicit network timeouts (DOS-01).
+    Keyed on region + credential fingerprint so temporary STS token rotation on Lambda
+    automatically refreshes the client without per-call client construction overhead.
     """
     region = settings.ses_region or settings.aws_region or "ap-south-1"
-    kwargs = {"region_name": region}
-    
     access_key = (settings.aws_access_key_id or "").strip()
     secret_key = (settings.aws_secret_access_key or "").strip()
     session_token = (
@@ -38,6 +38,12 @@ def get_ses_client():
         or ""
     ).strip()
 
+    cache_key = (region, access_key, session_token[-16:] if session_token else "")
+    cached = _SES_CLIENT_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    kwargs: dict = {"region_name": region, "config": _SES_CONFIG}
     if access_key and secret_key:
         kwargs["aws_access_key_id"] = access_key
         kwargs["aws_secret_access_key"] = secret_key
@@ -46,7 +52,11 @@ def get_ses_client():
     elif session_token:
         kwargs["aws_session_token"] = session_token
 
-    return boto3.client("ses", **kwargs)
+    if len(_SES_CLIENT_CACHE) >= 8:
+        _SES_CLIENT_CACHE.clear()
+    client = boto3.client("ses", **kwargs)
+    _SES_CLIENT_CACHE[cache_key] = client
+    return client
 
 
 def _render_email_wrapper(content_html: str, preview_text: str = "") -> str:

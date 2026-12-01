@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse, RedirectResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.config.settings import settings
 from app.database.base import get_db
@@ -21,7 +21,7 @@ from app.services.s3_service import (
     build_date_wise_key,
     ReportCategory,
 )
-from app.utils.auth import get_current_user
+from app.utils.auth import get_current_user, get_user_shop_id
 from app.utils.helpers import sanitize_download_filename
 
 router = APIRouter(prefix="/api/invoices", tags=["Invoices"])
@@ -37,10 +37,11 @@ def download_invoice_pdf(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    sale = db.query(Sale).filter(Sale.id == sale_id, Sale.shop_id == current_user.shop_id).first()
+    shop_id = get_user_shop_id(current_user)
+    sale = db.query(Sale).options(selectinload(Sale.items)).filter(Sale.id == sale_id, Sale.shop_id == shop_id).first()
     if not sale:
         raise HTTPException(404, "Sale not found")
-    shop = db.query(ShopSettings).filter(ShopSettings.id == current_user.shop_id).first()
+    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
     if not shop:
         shop = ShopSettings(shop_name="NockBill Solutions")
 
@@ -110,10 +111,11 @@ def get_invoice_s3_url(
     current_user: User = Depends(get_current_user),
 ):
     """Generate on-demand S3 presigned URL for an invoice."""
-    sale = db.query(Sale).filter(Sale.id == sale_id, Sale.shop_id == current_user.shop_id).first()
+    shop_id = get_user_shop_id(current_user)
+    sale = db.query(Sale).options(selectinload(Sale.items)).filter(Sale.id == sale_id, Sale.shop_id == shop_id).first()
     if not sale:
         raise HTTPException(404, "Sale not found")
-    shop = db.query(ShopSettings).filter(ShopSettings.id == current_user.shop_id).first()
+    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
     if not shop:
         shop = ShopSettings(shop_name="NockBill Solutions")
 
@@ -159,10 +161,11 @@ def download_purchase_pdf(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    purchase = db.query(Purchase).filter(Purchase.id == purchase_id, Purchase.shop_id == current_user.shop_id).first()
+    shop_id = get_user_shop_id(current_user)
+    purchase = db.query(Purchase).options(selectinload(Purchase.items)).filter(Purchase.id == purchase_id, Purchase.shop_id == shop_id).first()
     if not purchase:
         raise HTTPException(404, "Purchase not found")
-    shop = db.query(ShopSettings).filter(ShopSettings.id == current_user.shop_id).first()
+    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
     if not shop:
         shop = ShopSettings(shop_name="NockBill Solutions")
 
@@ -215,10 +218,11 @@ def get_purchase_s3_url(
     current_user: User = Depends(get_current_user),
 ):
     """Generate on-demand S3 presigned URL for a purchase bill."""
-    purchase = db.query(Purchase).filter(Purchase.id == purchase_id, Purchase.shop_id == current_user.shop_id).first()
+    shop_id = get_user_shop_id(current_user)
+    purchase = db.query(Purchase).options(selectinload(Purchase.items)).filter(Purchase.id == purchase_id, Purchase.shop_id == shop_id).first()
     if not purchase:
         raise HTTPException(404, "Purchase not found")
-    shop = db.query(ShopSettings).filter(ShopSettings.id == current_user.shop_id).first()
+    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
     if not shop:
         shop = ShopSettings(shop_name="NockBill Solutions")
 

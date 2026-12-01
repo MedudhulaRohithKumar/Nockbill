@@ -14,17 +14,17 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.data.agri_doctor_kb import AGRI_DOCTOR_KNOWLEDGE_BASE
 from app.database.base import get_db
-from app.models.models import User
+from app.models.models import Product, User
 from app.services.agri_doctor_ai import (
     answer_public_agriculture_question,
     diagnose_crop_problem_and_match_inventory,
     match_crop_safe_inventory,
 )
-from app.utils.auth import get_current_user, get_current_user_optional
+from app.utils.auth import get_current_user, get_current_user_optional, get_user_shop_id
 from app.utils.rate_limit import enforce_rate_limit, get_client_ip
 
 router = APIRouter(prefix="/api/agri-doctor", tags=["Agri Doctor & Crop Advisory"])
@@ -120,6 +120,7 @@ def _resolve_in_stock_products(
     db: Session,
     shop_id: int,
     advisory_entry: Dict[str, Any],
+    preloaded_products: Optional[List[Product]] = None,
 ) -> List[MatchingProductItem]:
     """Resolve strictly crop-safe, unexpired in-stock products matching an advisory's active molecule."""
     approved_spec = [
@@ -135,6 +136,7 @@ def _resolve_in_stock_products(
         target_crop=str(advisory_entry.get("crop_name") or ""),
         treatment_category=str(advisory_entry.get("category") or ""),
         approved_molecules=approved_spec,
+        preloaded_products=preloaded_products,
     )
     return [MatchingProductItem(**m) for m in raw_matches]
 
@@ -179,6 +181,8 @@ def ask_public_agri_doctor(
         limit=_PUBLIC_QA_RATE_LIMIT,
         window_seconds=_PUBLIC_QA_WINDOW_SECONDS,
     )
+    # Release pooled RDS connection BEFORE external LLM network I/O so db.t4g.micro never exhausts max_connections (DOS-01)
+    db.close()
     result = answer_public_agriculture_question(payload.question)
     return PublicAgriQuestionResponse(**result)
 
@@ -194,7 +198,7 @@ def diagnose_and_recommend_inventory(
     Explains the likely root cause, prescribes CIB&RC-approved technical molecules,
     and matches ONLY verified, crop-safe, unexpired products from `current_user.shop_id`.
     """
-    shop_id = getattr(current_user, "shop_id", 1) or 1
+    shop_id = get_user_shop_id(current_user)
     result = diagnose_crop_problem_and_match_inventory(
         db=db,
         shop_id=shop_id,
@@ -263,10 +267,25 @@ def list_advisories(
                 continue
         filtered_entries.append(entry)
 
+    preloaded: Optional[List[Product]] = None
+    if filtered_entries and current_user and getattr(current_user, "shop_id", None):
+        # Preload shop inventory ONCE for all advisories instead of 22+ per-entry queries (DOS-02)
+        preloaded = (
+            db.query(Product)
+            .options(selectinload(Product.batches))
+            .filter(
+                Product.shop_id == current_user.shop_id,
+                Product.is_active.is_(True),
+                Product.current_stock > 0,
+            )
+            .order_by(Product.current_stock.desc(), Product.product_name.asc())
+            .all()
+        )
+
     results: List[AgriDoctorAdvisoryDetail] = []
     for entry in filtered_entries:
         matching_products = (
-            _resolve_in_stock_products(db, current_user.shop_id, entry)
+            _resolve_in_stock_products(db, current_user.shop_id, entry, preloaded_products=preloaded)
             if (current_user and getattr(current_user, "shop_id", None))
             else []
         )
