@@ -160,6 +160,17 @@ def _resolve_bridge_secret() -> str:
             config=Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 2}),
         )
         val = (client.get_secret_value(SecretId=secret_arn).get("SecretString") or "").strip()
+        if val.startswith("{"):
+            try:
+                parsed = json.loads(val)
+                if isinstance(parsed, dict):
+                    for key in ("secret", "value", "secret_key", "key"):
+                        candidate = parsed.get(key)
+                        if isinstance(candidate, str) and candidate.strip():
+                            val = candidate.strip()
+                            break
+            except ValueError:
+                pass
         if val:
             _CACHED_BRIDGE_SECRET = val
         return val

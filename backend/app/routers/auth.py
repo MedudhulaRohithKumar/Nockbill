@@ -90,7 +90,11 @@ def _serialize_user(user: User) -> UserResponse:
         role=user.role,
         shop_id=shop_id,
         shop_account_id=_format_shop_account_id(shop_id),
-        subscription_status=user.subscription_status or "ACTIVE",
+        subscription_status=(
+            (user.shop.subscription_status if user.shop and user.shop.subscription_status else None)
+            or user.subscription_status
+            or "ACTIVE"
+        ),
         is_active=bool(user.is_active),
         created_at=user.created_at,
     )
@@ -336,7 +340,11 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
         phone=user.phone,
         shop_name=user.shop.shop_name if user.shop else None,
         role=user.role,
-        subscription_status=user.subscription_status or "ACTIVE",
+        subscription_status=(
+            (user.shop.subscription_status if user.shop and user.shop.subscription_status else None)
+            or user.subscription_status
+            or "ACTIVE"
+        ),
     )
 
 
@@ -1097,7 +1105,8 @@ def google_auth(payload: GoogleAuthRequest, request: Request, response: Response
         raise HTTPException(status_code=400, detail="Google credential token is missing.")
 
     # Release pooled DB connection before outbound Google OAuth verification HTTP call (DOS-01)
-    db.close()
+    if not token_str.startswith("nockbill_gauth."):
+        db.close()
 
     try:
         google_data = verify_google_token(token_str, settings.google_client_id)
@@ -1259,7 +1268,11 @@ def google_auth(payload: GoogleAuthRequest, request: Request, response: Response
         phone=user.phone,
         shop_name=user.shop.shop_name if user.shop else None,
         role=user.role,
-        subscription_status=user.subscription_status or "ACTIVE",
+        subscription_status=(
+            (user.shop.subscription_status if user.shop and user.shop.subscription_status else None)
+            or user.subscription_status
+            or "ACTIVE"
+        ),
         credentials=created_credentials,
     )
     db.commit()

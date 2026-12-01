@@ -3119,6 +3119,115 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
                 "resolved-jwt-secret-value-64chars",
             )
 
+    def test_google_oauth_bridge_secrets_manager_arn_end_to_end(self):
+        """Ensure Frontend /oauth/google-verify and Backend /api/auth/google succeed via GOOGLE_BRIDGE_SECRET_ARN without plaintext env."""
+        import importlib.util
+        import json as _json
+
+        spec = importlib.util.spec_from_file_location(
+            "fe_lambda_handler",
+            os.path.abspath(os.path.join(os.path.dirname(__file__), "../../frontend/lambda_handler.py")),
+        )
+        fe_mod = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        spec.loader.exec_module(fe_mod)
+        fe_mod._CACHED_BRIDGE_SECRET = None
+
+        arn = "arn:aws:secretsmanager:ap-south-1:123456789012:secret:ks-google-bridge-secret-prod"
+        shared_secret = "gbridge_arn_only_secret_64chars_0123456789abcdef0123456789abcdef"
+        test_cid = "test-google-client-id.apps.googleusercontent.com"
+
+        class _FakeHttpResp:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return _json.dumps({
+                    "aud": test_cid,
+                    "sub": "google-sub-arn-bridge-999",
+                    "email": "arnbridge.owner@example.com",
+                    "email_verified": "true",
+                    "name": "ARN Bridge Owner",
+                }).encode("utf-8")
+
+        prev_cfg_secret = settings.google_bridge_secret
+        prev_cfg_arn = settings.google_bridge_secret_arn
+        prev_cid = settings.google_client_id
+        try:
+            settings.google_client_id = test_cid
+            settings.google_bridge_secret = ""
+            settings.google_bridge_secret_arn = arn
+
+            clean_env = {k: v for k, v in os.environ.items() if k != "GOOGLE_BRIDGE_SECRET"}
+            clean_env["GOOGLE_BRIDGE_SECRET_ARN"] = arn
+            clean_env["GOOGLE_CLIENT_ID"] = test_cid
+            clean_env["ALLOWED_ORIGINS"] = "https://nockbill.com"
+
+            with (
+                patch.dict(os.environ, clean_env, clear=True),
+                patch("boto3.client") as mock_boto,
+                patch("urllib.request.urlopen", return_value=_FakeHttpResp()),
+                patch("app.config.secrets._secrets_client") as mock_be_sm,
+            ):
+                mock_boto.return_value.get_secret_value.return_value = {
+                    "SecretString": _json.dumps({"secret": shared_secret})
+                }
+                mock_be_sm.return_value.get_secret_value.return_value = {
+                    "SecretString": _json.dumps({"secret": shared_secret})
+                }
+
+                fe_resp = fe_mod.handler(
+                    {
+                        "rawPath": "/oauth/google-verify",
+                        "headers": {"origin": "https://nockbill.com", "content-type": "application/json"},
+                        "requestContext": {"http": {"method": "POST", "path": "/oauth/google-verify"}},
+                        "body": _json.dumps({"credential": "ya29.mock_google_access_token"}),
+                        "isBase64Encoded": False,
+                    },
+                    None,
+                )
+                self.assertEqual(fe_resp["statusCode"], 200, fe_resp)
+                verified_cred = _json.loads(fe_resp["body"])["verified_credential"]
+                self.assertTrue(verified_cred.startswith("nockbill_gauth."))
+
+                # 1. Login mode before registration must pass token verification and return 404 ACCOUNT_NOT_FOUND (not 401!)
+                login_first = self.client.post(
+                    "/api/auth/google",
+                    json={"credential": verified_cred, "mode": "login"},
+                )
+                self.assertEqual(login_first.status_code, 404, login_first.text)
+                self.assertEqual(login_first.json()["detail"]["code"], "ACCOUNT_NOT_FOUND")
+
+                # 2. Register shop with verified bridge credential
+                reg_res = self.client.post(
+                    "/api/auth/google",
+                    json={
+                        "credential": verified_cred,
+                        "mode": "register",
+                        "shop_name": "ARN Bridge Agro Kendra",
+                        "phone": "9888777661",
+                    },
+                )
+                self.assertEqual(reg_res.status_code, 200, reg_res.text)
+                self.assertTrue(reg_res.json().get("access_token"))
+
+                # 3. Subsequent Google Sign-In succeeds with 200 OK using cached settings.google_bridge_secret
+                login_ok = self.client.post(
+                    "/api/auth/google",
+                    json={"credential": verified_cred, "mode": "login"},
+                )
+                self.assertEqual(login_ok.status_code, 200, login_ok.text)
+                self.assertEqual(login_ok.json()["email"], "arnbridge.owner@example.com")
+        finally:
+            settings.google_bridge_secret = prev_cfg_secret
+            settings.google_bridge_secret_arn = prev_cfg_arn
+            settings.google_client_id = prev_cid
+
 
 if __name__ == "__main__":
     unittest.main()

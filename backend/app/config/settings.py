@@ -49,6 +49,7 @@ class Settings(BaseSettings):
             self.debug = False
 
         # Resolve DB and signing secrets from AWS Secrets Manager instead of plaintext Lambda env vars (INF-01).
+        effective_region = os.environ.get("AWS_REGION_NAME") or self.aws_region
         if self.db_secret_arn:
             from app.config.secrets import build_database_url_from_secret
             self.database_url = build_database_url_from_secret(
@@ -56,21 +57,21 @@ class Settings(BaseSettings):
                 host=self.db_host,
                 port=self.db_port,
                 dbname=self.db_name,
-                region=self.aws_region,
+                region=effective_region,
             )
 
         if self.jwt_secret_arn and not (self.secret_key or "").strip():
             from app.config.secrets import fetch_secret_string
-            self.secret_key = fetch_secret_string(self.jwt_secret_arn, self.aws_region)
+            self.secret_key = fetch_secret_string(self.jwt_secret_arn, effective_region)
         if self.payment_webhook_secret_arn and not (self.payment_webhook_secret or "").strip():
             from app.config.secrets import fetch_secret_string
-            self.payment_webhook_secret = fetch_secret_string(self.payment_webhook_secret_arn, self.aws_region)
+            self.payment_webhook_secret = fetch_secret_string(self.payment_webhook_secret_arn, effective_region)
         if self.google_bridge_secret_arn and not (self.google_bridge_secret or "").strip():
             from app.config.secrets import fetch_secret_string
-            self.google_bridge_secret = fetch_secret_string(self.google_bridge_secret_arn, self.aws_region)
+            self.google_bridge_secret = fetch_secret_string(self.google_bridge_secret_arn, effective_region)
         if self.origin_verify_secret_arn and not (self.origin_verify_secret or "").strip():
             from app.config.secrets import fetch_secret_string
-            self.origin_verify_secret = fetch_secret_string(self.origin_verify_secret_arn, self.aws_region)
+            self.origin_verify_secret = fetch_secret_string(self.origin_verify_secret_arn, effective_region)
 
         key = (self.secret_key or "").strip()
         insecure_keys = ("change-me", "your-secret-key-here", "insecure-default", "secret", "password", "test")

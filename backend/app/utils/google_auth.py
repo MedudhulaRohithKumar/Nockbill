@@ -135,12 +135,33 @@ def _verify_access_token(token: str, client_id: str) -> dict:
     return data
 
 
+def _resolve_bridge_secret() -> str:
+    """Resolve Google OAuth bridge secret from env override or Settings / Secrets Manager ARN."""
+    env_val = (os.environ.get("GOOGLE_BRIDGE_SECRET") or "").strip()
+    if env_val:
+        return env_val
+    from app.config.settings import settings
+
+    cfg_val = (settings.google_bridge_secret or "").strip()
+    if cfg_val:
+        return cfg_val
+    secret_arn = (os.environ.get("GOOGLE_BRIDGE_SECRET_ARN") or settings.google_bridge_secret_arn or "").strip()
+    if secret_arn:
+        from app.config.secrets import fetch_secret_string
+
+        region = os.environ.get("AWS_REGION_NAME") or settings.aws_region
+        resolved = fetch_secret_string(secret_arn, region)
+        settings.google_bridge_secret = resolved
+        return resolved
+    return ""
+
+
 def _verify_bridge_token(token: str, client_id: str) -> dict:
     """
     Verify an HMAC-SHA256 signed token issued by the Frontend Lambda OAuth bridge.
-    Requires an explicitly configured GOOGLE_BRIDGE_SECRET in the environment.
+    Supports both GOOGLE_BRIDGE_SECRET env override and Secrets Manager GOOGLE_BRIDGE_SECRET_ARN.
     """
-    bridge_secret_str = (os.environ.get("GOOGLE_BRIDGE_SECRET") or "").strip()
+    bridge_secret_str = _resolve_bridge_secret()
     if not bridge_secret_str or len(bridge_secret_str) < 32:
         raise GoogleVerificationError(
             "Google OAuth bridge is not securely configured on this server (missing GOOGLE_BRIDGE_SECRET)."
