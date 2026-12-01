@@ -49,7 +49,7 @@ interface MediaAttachmentOption {
 const MEDIA_OPTIONS: MediaAttachmentOption[] = [
   { id: 'pdf', label: 'PDF Flyer', sublabel: '340 KB attached', fileName: 'Paddy_BPH_Dosage_Chart.pdf', fileSize: '1 page • 340 KB • PDF' },
   { id: 'photo', label: 'Photo Banner', sublabel: 'JPG/PNG Banner', fileName: 'Seasonal_Agronomy_Advisory.jpg', fileSize: '1080x1080 • 520 KB • JPG' },
-  { id: 'voice', label: 'Kannada Voice Note', sublabel: 'MP3 Advisory', fileName: 'Krishi_Advisory_Audio.mp3', fileSize: '45 sec • 720 KB • MP3' },
+  { id: 'voice', label: 'English Voice Note', sublabel: 'MP3 Advisory', fileName: 'Crop_Advisory_Audio.mp3', fileSize: '45 sec • 720 KB • MP3' },
   { id: 'video', label: 'Field Video', sublabel: '30s Demo MP4', fileName: 'Field_Spraying_Guide.mp4', fileSize: '30 sec • 2.4 MB • MP4' },
 ];
 
@@ -60,7 +60,7 @@ const CURATED_TEMPLATES: CampaignTemplate[] = [
     season: 'KHARIF',
     category: 'Pesticide',
     description: 'Fipronil 0.3G & Ridomil Gold timing alert',
-    template: `🌾 *Namaskara {{farmer_name}} avare*,
+    template: `🌾 *Hello {{farmer_name}}*,
 Recent humidity in {{village_name}} indicates high risk of *Brown Plant Hopper (BPH)* and *Sheath Blast* in your {{crop_name}} fields.
 
 🔬 *Recommended Scientific Treatment*:
@@ -94,7 +94,7 @@ Fresh allocation of subsidized *IFFCO Neem Coated Urea* (45kg) and *DAP (18:46:0
     season: 'KHARIF',
     category: 'Seeds',
     description: 'Certified Rasi & Kaveri Seeds arrival',
-    template: `🌿 *Kharif Sowing Alert: {{farmer_name}} avare*,
+    template: `🌿 *Kharif Sowing Alert for {{farmer_name}}*,
 Certified high-germination hybrid seeds for {{crop_name}} are now in stock at *{{shop_name}}*.
 
 ✨ *Featured Lots*:
@@ -139,7 +139,7 @@ export const MarketingPage: React.FC = () => {
 
   // Quick Action Buttons
   const [quickCtaButtons, setQuickCtaButtons] = useState<string[]>([
-    'Visit Agro Kendra (Google Maps)',
+    'Visit Store (Google Maps)',
     'Call Agronomist',
     'Order via WhatsApp',
   ]);
@@ -277,9 +277,9 @@ export const MarketingPage: React.FC = () => {
     if (!templateText) return '';
     let msg = templateText;
     const name = farmer?.customer_name || 'Farmer';
-    const shop = settings.shop_name || 'Green Valley Agro Kendra';
+    const shop = settings.shop_name || 'NockBill Agro Store';
     const phone = settings.phone || '9448212093';
-    const village = farmer?.village || farmer?.customer_address || 'Mandya Cluster';
+    const village = farmer?.village || farmer?.customer_address || settings.city || 'Your Area';
     const crop = targetCrop || 'Paddy';
     const balanceNum = Number.parseFloat(String(farmer?.pending_khata_balance || 0));
     const balance = balanceNum > 0 ? formatCurrency(balanceNum) : '0.00';
@@ -526,7 +526,7 @@ export const MarketingPage: React.FC = () => {
             WhatsApp Broadcast &amp; Crop Campaigns
           </h1>
           <p className="text-xs text-slate-600 mt-0.5">
-            Personalized regional advisories, disease outbreak alerts, and automated Khata credit recovery over Meta-verified WhatsApp Business API.
+            Personalized English advisories, disease outbreak alerts, and automated Khata credit recovery over WhatsApp.
           </p>
         </div>
 
@@ -744,7 +744,7 @@ export const MarketingPage: React.FC = () => {
                 }`}
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                Kharif Cycle 2024 (Active)
+                Kharif Cycle {new Date().getFullYear()} (Active)
               </button>
               <button
                 type="button"
@@ -884,7 +884,7 @@ export const MarketingPage: React.FC = () => {
           <div>
             <div className="flex items-center justify-between mb-1">
               <label htmlFor="message-editor-content" className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                5. Message Copy (WhatsApp Markdown &amp; Regional Advisory)
+                5. Message Copy (English WhatsApp Message)
               </label>
               <span className={`text-[11px] font-mono ${customMessage.length > 1000 ? 'text-rose-600 font-bold' : 'text-slate-400'}`}>
                 {customMessage.length} / 1024 chars
@@ -1000,7 +1000,7 @@ export const MarketingPage: React.FC = () => {
                     <div className="flex flex-col">
                       <div className="flex items-center gap-1">
                         <span className="text-xs font-bold text-white leading-tight truncate max-w-[140px]">
-                          {settings.shop_name || 'Green Valley Kendra'}
+                          {settings.shop_name || 'NockBill Store'}
                         </span>
                         <BadgeCheck className="w-3.5 h-3.5 text-[#25d366] shrink-0" />
                       </div>
@@ -1078,7 +1078,7 @@ export const MarketingPage: React.FC = () => {
 
             <div className="text-center mt-2.5">
               <span className="text-[11px] text-slate-400">
-                Sample recipient: <strong className="text-slate-700">{previewFarmer.customer_name}</strong> ({previewFarmer.village || 'Mandya'})
+                Sample recipient: <strong className="text-slate-700">{previewFarmer.customer_name}</strong> ({previewFarmer.village || settings.city || 'Local Area'})
               </span>
             </div>
           </div>
@@ -1211,7 +1211,7 @@ export const MarketingPage: React.FC = () => {
                 </span>
               </div>
               <p className="text-[11px] text-slate-500">
-                {selectedVillage ? `Filtered to ${selectedVillage}` : `Discovered across ${villages.length} regional clusters`}
+                {selectedVillage ? `Filtered to ${selectedVillage}` : `Discovered across ${villages.length} village clusters`}
               </p>
               <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 text-[10px]">
                 <span className="text-slate-400">Estimated Meta Fee: {filteredFarmers.length} × ₹0.48</span>

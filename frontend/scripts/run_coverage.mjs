@@ -263,6 +263,35 @@ async function runFrontendSuite() {
   totalAssertions += 6;
   console.log('✓ [Test 3i] Dropdown auto-close, POS branding/discounts, Khata mobile, Fertilizer HSN/Batch, Micronutrients 5%, & Invoice Studio verified');
 
+  // Test 3j: English-only WhatsApp Broadcast & Dashboard (no Kannada text) + searchable Settings UX
+  const marketingTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/MarketingPage.tsx'), 'utf8');
+  const analyticsTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/AnalyticsPage.tsx'), 'utf8');
+  const khataTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/KhataPage.tsx'), 'utf8');
+  const formattersTs = fs.readFileSync(path.join(SRC_DIR, 'utils/formatters.ts'), 'utf8');
+  const bannedRegionalPattern = /kannada|namaskara|\bavare\b|\bmandya\b|regional header print|[\u0C80-\u0CFF]/i;
+
+  for (const [label, src] of [
+    ['MarketingPage.tsx', marketingTsx],
+    ['DashboardPage.tsx', dashboardTsx],
+    ['AnalyticsPage.tsx', analyticsTsx],
+    ['KhataPage.tsx', khataTsx],
+    ['formatters.ts', formattersTs],
+  ]) {
+    assert.ok(
+      !bannedRegionalPattern.test(src),
+      `${label} must remain strictly English-only without Kannada or regional copy`
+    );
+  }
+  assert.ok(
+    settingsTsx.includes('id="settings-search"') &&
+      settingsTsx.includes('SETTINGS_DIRECTORY') &&
+      settingsTsx.includes('highlightedSection') &&
+      settingsTsx.includes('Quick jump:'),
+    'SettingsPage must include searchable SETTINGS_DIRECTORY, section highlighting, and quick-jump shortcuts'
+  );
+  totalAssertions += 6;
+  console.log('✓ [Test 3j] English-only WhatsApp broadcast/dashboard & searchable Settings UX verified');
+
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;
   console.log(`✓ [Test 3c] Executed frontend TypeScript runtime unit tests (${runtimeAssertions} assertions passed)`);

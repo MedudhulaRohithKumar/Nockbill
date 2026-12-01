@@ -1642,8 +1642,8 @@ export const DashboardPage: React.FC = () => {
                   <span className="font-bold text-slate-800 dark:text-slate-200">Engaged (Partial)</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Regional Header Print:</span>
-                  <span className="font-bold text-slate-800 dark:text-slate-200">Enabled (UTF-8)</span>
+                  <span>Receipt Language:</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200">English Only</span>
                 </div>
               </div>
             </div>

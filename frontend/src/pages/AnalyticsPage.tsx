@@ -1259,14 +1259,14 @@ export const AnalyticsPage: React.FC = () => {
                   PRE-RABI MOISTURE RADAR
                 </span>
                 <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono">
-                  {settings.city || 'Mandya Cluster'}
+                  {settings.city || 'Local Area'}
                 </span>
               </div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white mt-2">
                 Ground Moisture Tracking
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                Regional ag-weather sensors indicate active soil saturation, maintaining steady sowing demand for pulses and oilseeds.
+                Local weather insights indicate active soil saturation, maintaining steady sowing demand for pulses and oilseeds.
               </p>
               <div className="mt-3 p-2 bg-sky-50 dark:bg-sky-950/40 rounded-xl flex items-center gap-2 text-xs text-slate-800 dark:text-slate-200 font-medium border border-sky-100 dark:border-sky-900/40">
                 <Package className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" />

@@ -698,7 +698,7 @@ export const KhataPage: React.FC = () => {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search farmer name, mobile, or village (e.g. Ramesh, Mandya, 9845...)"
+                placeholder="Search farmer name, mobile, or village (e.g. Ramesh, Village, 9845...)"
                 className="w-full h-11 pl-10 pr-4 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs sm:text-sm transition-all"
               />
             </div>

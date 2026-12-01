@@ -1,7 +1,7 @@
 """
 Marketing Campaigns & Seasonal WhatsApp Broadcast Router.
 Provides farmer segmentation (by crop interest, village, khata balance),
-multilingual seasonal message templates, anti-ban click-to-WhatsApp dispatch deck,
+English seasonal message templates, anti-ban click-to-WhatsApp dispatch deck,
 and campaign tracking strictly scoped by current_user.shop_id.
 """
 from datetime import datetime, timezone

@@ -335,7 +335,7 @@ export function buildWhatsAppInvoiceUrl(
     ? `\nUPI Payment ID: ${shop.upi_id} (${buildUpiPaymentUri(shop.upi_id, shop.shop_name, sale.grand_total, sale.invoice_number)})`
     : '';
   const text = [
-    `*${shop.shop_name || 'Krishi Seva Kendra'}*`,
+    `*${shop.shop_name || 'NockBill Agro Store'}*`,
     `Tax Invoice: *#${sale.invoice_number}*`,
     `Customer: ${sale.customer_name || 'Farmer'}`,
     `------------------------`,
