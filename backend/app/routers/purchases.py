@@ -24,7 +24,7 @@ from app.utils.helpers import (
     resolve_trade_name,
 )
 from app.utils.idempotency import get_idempotent_replay, resolve_idempotency_key, save_idempotent_response
-from app.utils.stock_sync import sync_product_priority_batch, sync_variant_stock
+from app.utils.stock_sync import normalize_category_name, sync_product_priority_batch, sync_variant_stock
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/purchases", tags=["Purchases"])
@@ -82,6 +82,125 @@ class FlexPurchaseCreate(BaseModel):
         self.invoice_number = sanitize_code(self.invoice_number, 100) if self.invoice_number else None
         self.notes = sanitize_text(self.notes, 500) if self.notes else None
         return self
+
+
+def _upsert_inward_purchase_batch(
+    db: Session,
+    product: Product,
+    purchase_id: int,
+    prev_stock: Decimal,
+    qty: Decimal,
+    purchase_price: Decimal,
+    selling_price_raw: Optional[Decimal],
+    mrp_raw: Optional[Decimal],
+    raw_batch_number: Optional[str],
+    raw_expiry_date: Optional[str],
+    company_name: str,
+    trade_name: Optional[str],
+) -> str:
+    """Create or increment a ProductBatch for an inward purchase while preserving FEFO/FIFO separation."""
+    canonical_cat = normalize_category_name(product.category)
+    supplied_exp = None if canonical_cat == "Others" else ((raw_expiry_date or "").strip()[:10] or None)
+    supplied_batch = (raw_batch_number or "").strip()
+
+    existing_batches = (
+        db.query(ProductBatch)
+        .filter(ProductBatch.product_id == product.id, ProductBatch.is_active == True)
+        .order_by(ProductBatch.id.asc())
+        .with_for_update()
+        .all()
+    )
+
+    # Seed an opening batch row first if legacy product has on-hand stock but zero ProductBatch rows
+    if prev_stock > Decimal("0") and not existing_batches:
+        open_sell = product.selling_price or purchase_price or Decimal("1")
+        if open_sell <= Decimal("0"):
+            open_sell = Decimal("1")
+        opening_batch = ProductBatch(
+            product_id=product.id,
+            batch_number=product.batch_number or product.product_code or f"BAT-{product.id}",
+            trade_name=product.trade_name or trade_name,
+            company_name=product.company_name or company_name,
+            manufacture_date=product.manufacture_date[:10] if product.manufacture_date else None,
+            expiry_date=None if canonical_cat == "Others" else (product.expiry_date[:10] if product.expiry_date else None),
+            purchase_price=product.purchase_price or purchase_price,
+            selling_price=open_sell,
+            mrp=product.base_selling_price or open_sell,
+            current_stock=prev_stock,
+            is_active=True,
+        )
+        db.add(opening_batch)
+        db.flush()
+        existing_batches.append(opening_batch)
+
+    taken_upper = {(b.batch_number or "").strip().upper() for b in existing_batches}
+    if supplied_batch:
+        eff_batch_no = supplied_batch
+        matched_same_no = next(
+            (b for b in existing_batches if (b.batch_number or "").strip().upper() == supplied_batch.upper()),
+            None,
+        )
+        # Never overwrite an existing batch that carries a distinct non-empty expiry date
+        if (
+            matched_same_no is not None
+            and supplied_exp
+            and matched_same_no.expiry_date
+            and matched_same_no.expiry_date[:10] != supplied_exp
+        ):
+            base_tagged = f"{supplied_batch}-{supplied_exp[:7]}"
+            eff_batch_no = base_tagged
+            suffix_idx = 2
+            while eff_batch_no.upper() in taken_upper:
+                eff_batch_no = f"{base_tagged}-{suffix_idx}"
+                suffix_idx += 1
+    elif prev_stock > Decimal("0") and existing_batches:
+        next_seq = len(existing_batches) + 1
+        base_code = product.product_code or f"SKU{product.id}"
+        eff_batch_no = f"{base_code}-B{next_seq:02d}"
+        while eff_batch_no.upper() in taken_upper:
+            next_seq += 1
+            eff_batch_no = f"{base_code}-B{next_seq:02d}"
+    else:
+        eff_batch_no = product.batch_number or product.product_code or f"PUR-{purchase_id}-{product.id}"
+
+    existing_batch = next(
+        (b for b in existing_batches if (b.batch_number or "").strip().upper() == eff_batch_no.upper()),
+        None,
+    )
+    if existing_batch:
+        existing_batch.current_stock = (existing_batch.current_stock or Decimal("0")) + qty
+        existing_batch.purchase_price = purchase_price
+        existing_batch.company_name = company_name
+        existing_batch.trade_name = trade_name
+        if supplied_exp and canonical_cat != "Others":
+            existing_batch.expiry_date = supplied_exp
+        if selling_price_raw:
+            existing_batch.selling_price = selling_price_raw
+        if mrp_raw:
+            existing_batch.mrp = mrp_raw
+    else:
+        sell_price = selling_price_raw or mrp_raw or product.selling_price or purchase_price
+        if sell_price <= 0:
+            sell_price = purchase_price if purchase_price > 0 else Decimal("1")
+        fallback_exp = (
+            None
+            if (canonical_cat == "Others" or existing_batches)
+            else (product.expiry_date[:10] if product.expiry_date else None)
+        )
+        new_batch = ProductBatch(
+            product_id=product.id,
+            batch_number=eff_batch_no,
+            trade_name=trade_name,
+            company_name=company_name,
+            expiry_date=supplied_exp or fallback_exp,
+            purchase_price=purchase_price,
+            selling_price=sell_price,
+            mrp=mrp_raw or sell_price,
+            current_stock=qty,
+            is_active=True,
+        )
+        db.add(new_batch)
+    return eff_batch_no
 
 
 def _resolve_product(db: Session, item: FlexPurchaseItem, shop_id: int = 1, prelocked_map: Optional[dict] = None) -> Optional[Product]:
@@ -249,44 +368,24 @@ def create_purchase(
                 # Keep ProductVariant stock synchronized with inward purchase (SD3)
                 sync_variant_stock(db, product, qty)
 
-                # Always create/update a ProductBatch even when batch_number is omitted so Product & Batch stock never diverge (FIN-03)
-                eff_batch_no = (
-                    (item_data.batch_number or "").strip()
-                    or product.batch_number
-                    or product.product_code
-                    or f"PUR-{purchase.id}-{product.id}"
+                # Always create/update a ProductBatch separately when stock or expiry differs so FIFO/FEFO stays accurate
+                eff_batch_no = _upsert_inward_purchase_batch(
+                    db=db,
+                    product=product,
+                    purchase_id=purchase.id,
+                    prev_stock=prev_stock,
+                    qty=qty,
+                    purchase_price=price,
+                    selling_price_raw=item_data.selling_price,
+                    mrp_raw=item_data.mrp,
+                    raw_batch_number=item_data.batch_number,
+                    raw_expiry_date=item_data.expiry_date,
+                    company_name=c_name,
+                    trade_name=t_name,
                 )
                 p_item.batch_number = eff_batch_no
-                existing_batch = db.query(ProductBatch).filter(
-                    ProductBatch.product_id == product.id,
-                    ProductBatch.batch_number == eff_batch_no
-                ).with_for_update().first()
-                if existing_batch:
-                    existing_batch.current_stock = (existing_batch.current_stock or Decimal("0")) + qty
-                    existing_batch.purchase_price = price
-                    existing_batch.company_name = c_name
-                    existing_batch.trade_name = t_name
-                    if item_data.selling_price:
-                        existing_batch.selling_price = item_data.selling_price
-                    if item_data.mrp:
-                        existing_batch.mrp = item_data.mrp
-                else:
-                    sell_price = item_data.selling_price or item_data.mrp or product.selling_price or price
-                    if sell_price <= 0:
-                        sell_price = price if price > 0 else Decimal("1")
-                    new_batch = ProductBatch(
-                        product_id=product.id,
-                        batch_number=eff_batch_no,
-                        trade_name=t_name,
-                        company_name=c_name,
-                        expiry_date=item_data.expiry_date or product.expiry_date or None,
-                        purchase_price=price,
-                        selling_price=sell_price,
-                        mrp=item_data.mrp or sell_price,
-                        current_stock=qty,
-                        is_active=True,
-                    )
-                    db.add(new_batch)
+                if normalize_category_name(product.category) == "Others":
+                    p_item.expiry_date = None
                 db.flush()
                 sync_product_priority_batch(db, product)
 

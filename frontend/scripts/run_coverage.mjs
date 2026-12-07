@@ -470,17 +470,26 @@ async function runFrontendSuite() {
   assert.ok(
     pdfViewerTsx.includes('Open in Browser') &&
       pdfViewerTsx.includes('<iframe') &&
+      pdfViewerTsx.includes('window.URL.createObjectURL(viewer.blob)') &&
       !pdfViewerTsx.includes('window.print(') &&
+      pdfExportTs.includes('blob?: Blob;') &&
       pdfExportTs.includes('previewPdfFromApi') &&
       appLayoutTsx.includes('<PdfViewerModal />'),
-    'Inbuilt PdfViewerModal with Open in Browser and AppLayout mounting must be active'
+    'Inbuilt PdfViewerModal with independent Open in Browser blob URL and AppLayout mounting must be active'
   );
   assert.ok(
     appLayoutTsx.includes('desktopSidebarOpen') &&
       appLayoutTsx.includes('PanelLeftOpen') &&
       appLayoutTsx.includes('PanelLeftClose') &&
-      appLayoutTsx.includes('aria-controls="desktop-sidebar-nav"'),
-    'AppLayout desktop left panel must be openable and closable'
+      appLayoutTsx.includes('w-20') &&
+      appLayoutTsx.includes('w-60') &&
+      appLayoutTsx.includes('md:left-20') &&
+      appLayoutTsx.includes('md:pl-20') &&
+      appLayoutTsx.includes('aria-controls="desktop-sidebar-nav"') &&
+      appLayoutTsx.includes("to: '/reports?tab=leaderboard'") &&
+      appLayoutTsx.includes("label: 'Leaderboard'") &&
+      appLayoutTsx.includes('Trophy'),
+    'AppLayout desktop left panel must collapse to w-20 icon rail, expand to w-60 with labels, and show a separate Leaderboard tile'
   );
   assert.ok(
     !purchasesTsx.includes('Destination Godown') &&
@@ -492,7 +501,15 @@ async function runFrontendSuite() {
       khataTsx.includes('Not on WhatsApp'),
     'Godown UI must be removed and WhatsApp auto-invoice/unsupported management present'
   );
-  totalAssertions += 5;
+  assert.ok(
+    billingTsx.includes('batchPickerProduct') &&
+      billingTsx.includes('updateCartItemBatch') &&
+      billingTsx.includes('cart-batch-select-') &&
+      billingTsx.includes('RECOMMENDED — SELL FIRST') &&
+      billingTsx.includes('getBatchRecommendationReason'),
+    'BillingPage must display recommended FEFO/FIFO batch picker modal and inline cart batch switcher'
+  );
+  totalAssertions += 6;
   console.log('✓ [Test 3q] Leaderboard, Mobile Recommended POS, WhatsApp Auto-PDF, Non-WA Manager, PDF Viewer, Collapsible Sidebar & Godown Removal verified');
 
   const runtimeAssertions = await runRuntimeUnitTests();

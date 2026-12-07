@@ -67,9 +67,11 @@ export const ReportsPage: React.FC = () => {
   );
 
   useEffect(() => {
-    const t = (searchParams.get('tab') || '').toLowerCase() as ReportsTabId;
-    if (VALID_REPORT_TABS.has(t)) {
-      setActiveTab(t);
+    const rawTab = (searchParams.get('tab') || '').toLowerCase() as ReportsTabId;
+    if (VALID_REPORT_TABS.has(rawTab)) {
+      setActiveTab(rawTab);
+    } else if (!searchParams.has('tab')) {
+      setActiveTab((prev) => (prev === 'leaderboard' ? 'sales' : prev));
     }
   }, [searchParams]);
 

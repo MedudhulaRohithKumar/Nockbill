@@ -2185,6 +2185,109 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertEqual(after_oth["current_stock"], 4.0)
         self.assertTrue(after_oth["batch_number"].endswith("-B02"))
 
+    def test_inward_purchase_multi_batch_separation_and_manual_batch_override_sale(self):
+        # Seed a Seeds product with an opening batch LOT-OLD-01 (earliest expiry)
+        prod_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Kaveri BG-II Cotton Seed",
+                "company_name": "Kaveri Seeds",
+                "category": "Seeds",
+                "unit": "Packets",
+                "purchase_price": "650.00",
+                "selling_price": "864.00",
+                "current_stock": "4",
+                "batch_number": "LOT-OLD-01",
+                "expiry_date": "2027-02-28",
+                "gst_rate": "0",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(prod_res.status_code, 201, prod_res.text)
+        prod = prod_res.json()
+
+        # Inward purchase WITHOUT batch_number while existing stock > 0 -> creates separate -B02 batch
+        pur_blank = self.client.post(
+            "/api/purchases",
+            json={
+                "supplier_name": "Kaveri Depot",
+                "invoice_number": "PUR-LOT-001",
+                "items": [
+                    {
+                        "product_id": prod["id"],
+                        "product_name": prod["product_name"],
+                        "quantity": 6,
+                        "purchase_price": 660.0,
+                        "selling_price": 864.0,
+                        "gst_rate": 0.0,
+                    }
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(pur_blank.status_code, 201, pur_blank.text)
+
+        # Inward purchase WITH explicit newer batch LOT-NEW-02 and later expiry 2028-06-30
+        pur_new = self.client.post(
+            "/api/purchases",
+            json={
+                "supplier_name": "Kaveri Depot",
+                "invoice_number": "PUR-LOT-002",
+                "items": [
+                    {
+                        "product_id": prod["id"],
+                        "product_name": prod["product_name"],
+                        "batch_number": "LOT-NEW-02",
+                        "expiry_date": "2028-06-30",
+                        "quantity": 5,
+                        "purchase_price": 675.0,
+                        "selling_price": 880.0,
+                        "gst_rate": 0.0,
+                    }
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(pur_new.status_code, 201, pur_new.text)
+
+        fetched = self.client.get(f"/api/products/{prod['id']}", headers=self.owner_a_headers).json()
+        self.assertEqual(fetched["current_stock"], 15.0)
+        self.assertEqual(len(fetched["batches"]), 3)
+        # Earliest expiry batch remains recommended (#1)
+        self.assertEqual(fetched["batches"][0]["batch_number"], "LOT-OLD-01")
+        newer_batch = next(b for b in fetched["batches"] if b["batch_number"] == "LOT-NEW-02")
+
+        # Manual override: cashier selects LOT-NEW-02 explicitly at POS
+        manual_sale = self.client.post(
+            "/api/sales",
+            json={
+                "payment_method": "Cash",
+                "items": [
+                    {
+                        "product_id": prod["id"],
+                        "batch_id": newer_batch["id"],
+                        "batch_number": "LOT-NEW-02",
+                        "product_name": prod["product_name"],
+                        "quantity": 2,
+                        "price": 880.0,
+                        "gst_rate": 0.0,
+                    }
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(manual_sale.status_code, 201, manual_sale.text)
+        sale_item = manual_sale.json()["items"][0]
+        self.assertEqual(sale_item["batch_number"], "LOT-NEW-02")
+        self.assertEqual(sale_item["expiry_date"], "2028-06-30")
+
+        after = self.client.get(f"/api/products/{prod['id']}", headers=self.owner_a_headers).json()
+        after_old = next(b for b in after["batches"] if b["batch_number"] == "LOT-OLD-01")
+        after_new = next(b for b in after["batches"] if b["batch_number"] == "LOT-NEW-02")
+        self.assertEqual(after_old["current_stock"], 4.0)
+        self.assertEqual(after_new["current_stock"], 3.0)
+        self.assertEqual(after["batches"][0]["batch_number"], "LOT-OLD-01")
+
     # ── Standalone Structured PDF Endpoints Across All Screens ──
     def test_all_standalone_pdf_export_endpoints(self):
         # Seed a product, refill purchase, credit sale (creates customer khata), and sales return

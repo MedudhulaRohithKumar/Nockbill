@@ -109,6 +109,19 @@ const COMMON_CROP_OPTIONS = [
 const getSellableBatches = (product: Product): ProductBatch[] =>
   sortBatchesByCategoryRule(product.batches ?? [], product.category);
 
+const getInStockSellableBatches = (product: Product): ProductBatch[] =>
+  getSellableBatches(product).filter((b) => (b.current_stock ?? 0) > 0);
+
+const getBatchRecommendationReason = (
+  batch: ProductBatch,
+  category?: string | null
+): string => {
+  if (normalizeCategory(category) === 'Others' || !batch.expiry_date) {
+    return 'Oldest Stock First (FIFO)';
+  }
+  return `Earliest Expiry First (FEFO • Exp: ${batch.expiry_date})`;
+};
+
 export const BillingPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -515,8 +528,12 @@ export const BillingPage: React.FC = () => {
         if (product.variants && product.variants.length > 1) {
           setVariantPickerProduct(product);
         } else {
-          const activeBatches = getSellableBatches(product);
-          addProductToCart(product, undefined, activeBatches[0]);
+          const matchedBatch = (product.batches || []).find(
+            (b) =>
+              (b.current_stock ?? 0) > 0 &&
+              (b.batch_number || '').trim().toUpperCase() === code.toUpperCase()
+          );
+          addProductToCart(product, undefined, matchedBatch);
         }
       }
     } catch {
@@ -537,7 +554,13 @@ export const BillingPage: React.FC = () => {
       return;
     }
 
-    const activeBatches = getSellableBatches(product);
+    const inStockBatches = getInStockSellableBatches(product);
+    if (!batch && inStockBatches.length > 1) {
+      setBatchPickerProduct({ product, variant });
+      return;
+    }
+
+    const activeBatches = inStockBatches.length > 0 ? inStockBatches : getSellableBatches(product);
     const selectedBatch = batch || activeBatches[0];
     const pName = variant
       ? `${product.product_name || product.name} (${variant.variant_name || `${variant.unit_size} ${variant.unit}`})`
@@ -558,7 +581,7 @@ export const BillingPage: React.FC = () => {
     const unit = variant ? variant.unit : product.unit || 'Bags';
     const batchNo =
       selectedBatch?.batch_number || product.batch_number || product.product_code || 'DEFAULT';
-    const expiryDate = selectedBatch?.expiry_date || product.expiry_date;
+    const expiryDate = selectedBatch?.expiry_date || product.expiry_date || undefined;
     const tradeName = selectedBatch?.trade_name || product.trade_name || undefined;
     const categoryGst = getCategoryConfig(product.category).defaultGstRate;
 
@@ -705,6 +728,43 @@ export const BillingPage: React.FC = () => {
         ...item,
         discount_mode: mode,
         discount_percent: nextPct,
+        ...taxes,
+      };
+      return updated;
+    });
+  };
+
+  const updateCartItemBatch = (index: number, nextBatchId: number) => {
+    setCart((prev) => {
+      const updated = [...prev];
+      const item = updated[index];
+      if (!item) return prev;
+      const catalogProduct = inventory.find((p) => p.id === item.product_id);
+      if (!catalogProduct) return prev;
+      const sellable = getInStockSellableBatches(catalogProduct);
+      const nextBatch = sellable.find((b) => b.id === nextBatchId);
+      if (!nextBatch) return prev;
+
+      const nextPrice = safeNumber(nextBatch.selling_price, item.unit_price) || item.unit_price;
+      const nextMrp = safeNumber(nextBatch.mrp || nextBatch.selling_price, nextPrice) || nextPrice;
+      const mode = item.discount_mode === 'AMOUNT' ? 'AMOUNT' : 'PERCENT';
+      const taxes = calculateItemTaxes(
+        nextPrice,
+        item.quantity,
+        mode === 'PERCENT' ? item.discount_percent : 0,
+        item.gst_rate,
+        isInterstate,
+        mode === 'AMOUNT' ? item.discount_amount : undefined,
+        mode
+      );
+      updated[index] = {
+        ...item,
+        batch_id: nextBatch.id,
+        batch_number: nextBatch.batch_number,
+        expiry_date: nextBatch.expiry_date || undefined,
+        trade_name: nextBatch.trade_name || item.trade_name,
+        unit_price: nextPrice,
+        mrp: nextMrp,
         ...taxes,
       };
       return updated;
@@ -1331,51 +1391,61 @@ export const BillingPage: React.FC = () => {
                 {/* Auto-suggest dropdown when typing in omnibar */}
                 {searchResults.length > 0 && (
                   <div className="absolute z-50 left-4 right-4 top-16 bg-surface-container-lowest border border-surface-container rounded-2xl shadow-2xl overflow-hidden divide-y divide-surface-container max-h-80 overflow-y-auto">
-                    {searchResults.map((product) => (
-                      <button
-                        type="button"
-                        key={product.id}
-                        onClick={() => {
-                          addProductToCart(product);
-                          setSearchQuery('');
-                          setSearchResults([]);
-                        }}
-                        className="w-full text-left p-3.5 hover:bg-sprout-tint/60 flex items-center justify-between text-xs transition-colors cursor-pointer"
-                      >
-                        <div className="min-w-0 pr-3">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-on-surface truncate">
-                              {product.name || product.product_name}
-                            </span>
-                            {product.category && (
-                              <span className="text-[10px] font-semibold bg-surface-container text-on-surface-variant px-2 py-0.5 rounded-full">
-                                {product.category}
+                    {searchResults.map((product) => {
+                      const inStockBatches = getInStockSellableBatches(product);
+                      const catCfg = getCategoryConfig(product.category);
+                      return (
+                        <button
+                          type="button"
+                          key={product.id}
+                          onClick={() => {
+                            addProductToCart(product);
+                            setSearchQuery('');
+                            setSearchResults([]);
+                          }}
+                          className="w-full text-left p-3.5 hover:bg-sprout-tint/60 flex items-center justify-between text-xs transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0 pr-3">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-on-surface truncate">
+                                {product.name || product.product_name}
                               </span>
-                            )}
-                            {product.batch_number && (
-                              <span className="font-mono text-[10px] text-outline">
-                                Batch: {product.batch_number}
-                              </span>
-                            )}
+                              {product.category && (
+                                <span className="text-[10px] font-semibold bg-surface-container text-on-surface-variant px-2 py-0.5 rounded-full">
+                                  {product.category}
+                                </span>
+                              )}
+                              {inStockBatches.length > 1 ? (
+                                <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-300/70 dark:border-emerald-800">
+                                  {inStockBatches.length} {catCfg.batchField.shortLabel}s · Rec: {inStockBatches[0].batch_number}
+                                </span>
+                              ) : (
+                                product.batch_number && (
+                                  <span className="font-mono text-[10px] text-outline">
+                                    {catCfg.batchField.shortLabel}: {product.batch_number}
+                                  </span>
+                                )
+                              )}
+                            </div>
+                            <p className="text-[11px] text-on-surface-variant mt-0.5">
+                              HSN: {product.hsn_code || '380891'} • Stock:{' '}
+                              <strong className="text-forest-emerald">
+                                {product.current_stock} {product.unit}
+                              </strong>
+                              {product.expiry_date && ` • Exp: ${product.expiry_date}`}
+                            </p>
                           </div>
-                          <p className="text-[11px] text-on-surface-variant mt-0.5">
-                            HSN: {product.hsn_code || '380891'} • Stock:{' '}
-                            <strong className="text-forest-emerald">
-                              {product.current_stock} {product.unit}
-                            </strong>
-                            {product.expiry_date && ` • Exp: ${product.expiry_date}`}
-                          </p>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <span className="font-mono font-bold text-sm text-on-surface block">
-                            ₹{formatCurrency(product.selling_price)}
-                          </span>
-                          <span className="font-mono text-[10px] text-primary font-semibold">
-                            Per {product.unit || 'Unit'}
-                          </span>
-                        </div>
-                      </button>
-                    ))}
+                          <div className="text-right shrink-0">
+                            <span className="font-mono font-bold text-sm text-on-surface block">
+                              ₹{formatCurrency(product.selling_price)}
+                            </span>
+                            <span className="font-mono text-[10px] text-primary font-semibold">
+                              Per {product.unit || 'Unit'}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -1906,35 +1976,87 @@ export const BillingPage: React.FC = () => {
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2.5">
-                    {cart.map((item, idx) => (
-                      <div
-                        key={`${item.product_id}-${item.batch_number}-${idx}`}
-                        className="p-3 sm:p-3.5 rounded-xl bg-surface-container-low/80 border border-surface-container flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-surface-container-low transition-colors"
-                      >
-                        {/* Item Details */}
-                        <div className="flex items-start gap-3 min-w-0">
-                          <div className="w-9 h-9 rounded-xl bg-sprout-tint text-primary flex items-center justify-center shrink-0 font-bold">
-                            <Package className="w-4 h-4" />
-                          </div>
-                          <div className="flex flex-col min-w-0">
-                            <span className="font-bold text-xs sm:text-sm text-on-surface truncate">
-                              {item.product_name}
-                            </span>
-                            <div className="flex items-center gap-2 text-[11px] text-on-surface-variant flex-wrap mt-0.5">
-                              {item.hsn_code && <span>HSN: {item.hsn_code}</span>}
-                              <span>•</span>
-                              <span className="font-mono">Batch: {item.batch_number}</span>
-                              {item.expiry_date && (
-                                <>
-                                  <span>•</span>
-                                  <span className="font-mono text-outline">Exp: {item.expiry_date}</span>
-                                </>
-                              )}
-                              <span>•</span>
-                              <span className="font-mono text-primary font-semibold">
-                                Rate: ₹{formatCurrency(item.unit_price)} / {item.unit}
-                              </span>
+                    {cart.map((item, idx) => {
+                      const catalogProduct = inventory.find((p) => p.id === item.product_id);
+                      const inStockBatches = catalogProduct
+                        ? getInStockSellableBatches(catalogProduct)
+                        : [];
+                      const catCfg = getCategoryConfig(catalogProduct?.category);
+                      const recommendedBatch = inStockBatches[0];
+                      const isRecommendedSelected =
+                        !recommendedBatch ||
+                        (item.batch_id
+                          ? item.batch_id === recommendedBatch.id
+                          : item.batch_number === recommendedBatch.batch_number);
+
+                      return (
+                        <div
+                          key={`${item.product_id}-${item.batch_number}-${idx}`}
+                          className="p-3 sm:p-3.5 rounded-xl bg-surface-container-low/80 border border-surface-container flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-surface-container-low transition-colors"
+                        >
+                          {/* Item Details */}
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-xl bg-sprout-tint text-primary flex items-center justify-center shrink-0 font-bold">
+                              <Package className="w-4 h-4" />
                             </div>
+                            <div className="flex flex-col min-w-0">
+                              <span className="font-bold text-xs sm:text-sm text-on-surface truncate">
+                                {item.product_name}
+                              </span>
+                              <div className="flex items-center gap-2 text-[11px] text-on-surface-variant flex-wrap mt-0.5">
+                                {item.hsn_code && <span>HSN: {item.hsn_code}</span>}
+                                <span>•</span>
+                                {inStockBatches.length > 1 ? (
+                                  <div className="inline-flex items-center gap-1.5 flex-wrap">
+                                    <label htmlFor={`cart-batch-select-${idx}`} className="sr-only">
+                                      Select {catCfg.batchField.shortLabel} for {item.product_name}
+                                    </label>
+                                    <select
+                                      id={`cart-batch-select-${idx}`}
+                                      value={item.batch_id || recommendedBatch?.id || ''}
+                                      onChange={(e) => {
+                                        const parsedId = Number.parseInt(e.target.value, 10);
+                                        if (!Number.isNaN(parsedId)) {
+                                          updateCartItemBatch(idx, parsedId);
+                                        }
+                                      }}
+                                      className="h-6 px-2 rounded-lg bg-surface-container-lowest border border-emerald-300 dark:border-emerald-700 font-mono text-[11px] font-bold text-on-surface focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
+                                    >
+                                      {inStockBatches.map((b, bIdx) => (
+                                        <option key={b.id} value={b.id}>
+                                          {bIdx === 0 ? '★ ' : ''}
+                                          {b.batch_number} ({bIdx === 0 ? 'Recommended · ' : ''}Qty{' '}
+                                          {b.current_stock}
+                                          {b.expiry_date ? ` · Exp ${b.expiry_date}` : ''})
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <span
+                                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                                        isRecommendedSelected
+                                          ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300'
+                                          : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
+                                      }`}
+                                    >
+                                      {isRecommendedSelected ? '★ Recommended' : 'Manual Batch'}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="font-mono">
+                                    {catCfg.batchField.shortLabel}: {item.batch_number}
+                                  </span>
+                                )}
+                                {item.expiry_date && (
+                                  <>
+                                    <span>•</span>
+                                    <span className="font-mono text-outline">Exp: {item.expiry_date}</span>
+                                  </>
+                                )}
+                                <span>•</span>
+                                <span className="font-mono text-primary font-semibold">
+                                  Rate: ₹{formatCurrency(item.unit_price)} / {item.unit}
+                                </span>
+                              </div>
                             {(() => {
                               const targetText = `${item.trade_name || ''} ${item.product_name || ''}`.toLowerCase();
                               const riskMatch = (customerLookup?.used_molecules || []).find(
@@ -2049,7 +2171,8 @@ export const BillingPage: React.FC = () => {
                           </button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -2783,6 +2906,130 @@ export const BillingPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* 3b. Multi-Batch / Lot Selector Modal (FEFO/FIFO Recommended First + Manual Selection) */}
+      {batchPickerProduct && (() => {
+        const targetProduct = batchPickerProduct.product;
+        const targetVariant = batchPickerProduct.variant;
+        const catCfg = getCategoryConfig(targetProduct.category);
+        const batches = getInStockSellableBatches(targetProduct);
+        const recommended = batches[0];
+        const todayIso = new Date().toISOString().slice(0, 10);
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="batch-picker-title"
+            className="fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          >
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-lg w-full p-5 space-y-4">
+              <div className="flex items-start justify-between border-b border-slate-100 dark:border-slate-800 pb-3 gap-3">
+                <div>
+                  <h3 id="batch-picker-title" className="font-bold text-sm text-slate-900 dark:text-white">
+                    Select {catCfg.batchField.shortLabel} — {targetProduct.name || targetProduct.product_name}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    {catCfg.label} • {catCfg.rotationRuleLabel}. Oldest / earliest-expiring stock is shown first, or choose any batch manually.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close batch selector"
+                  onClick={() => setBatchPickerProduct(null)}
+                  className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                {batches.map((b, bIdx) => {
+                  const isRecommended = bIdx === 0;
+                  const isExpired = Boolean(b.expiry_date && b.expiry_date < todayIso);
+                  return (
+                    <button
+                      key={b.id || `${b.batch_number}-${bIdx}`}
+                      type="button"
+                      onClick={() => {
+                        setBatchPickerProduct(null);
+                        addProductToCart(targetProduct, targetVariant, b);
+                      }}
+                      className={`w-full text-left p-3.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                        isRecommended
+                          ? 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/60 shadow-xs'
+                          : 'border-slate-200 dark:border-slate-700 hover:border-emerald-400 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono font-bold text-xs text-slate-900 dark:text-white">
+                            {catCfg.batchField.shortLabel}: {b.batch_number}
+                          </span>
+                          {isRecommended && (
+                            <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-700 text-white">
+                              ★ RECOMMENDED — SELL FIRST
+                            </span>
+                          )}
+                          {isExpired && (
+                            <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300">
+                              EXPIRED
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                          Available:{' '}
+                          <strong className="text-emerald-700 dark:text-emerald-400">
+                            {b.current_stock} {targetVariant ? targetVariant.unit : targetProduct.unit || 'Units'}
+                          </strong>
+                          {' • '}
+                          {isRecommended
+                            ? getBatchRecommendationReason(b, targetProduct.category)
+                            : b.expiry_date
+                            ? `Exp: ${b.expiry_date}`
+                            : 'No Expiry'}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="font-mono font-bold text-sm text-emerald-700 dark:text-emerald-400 block">
+                          ₹{formatCurrency(b.selling_price || targetProduct.selling_price)}
+                        </span>
+                        {b.mrp && b.mrp > (b.selling_price || 0) && (
+                          <span className="text-[10px] font-mono text-slate-400 line-through block">
+                            MRP ₹{formatCurrency(b.mrp)}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setBatchPickerProduct(null)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                {recommended && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBatchPickerProduct(null);
+                      addProductToCart(targetProduct, targetVariant, recommended);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold shadow-xs cursor-pointer"
+                  >
+                    Sell Recommended ({catCfg.batchField.shortLabel}: {recommended.batch_number})
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 4. 80mm ESC/POS Thermal Receipt & A4 Tax Invoice Modal */}
       {isReceiptOpen && savedSale && (

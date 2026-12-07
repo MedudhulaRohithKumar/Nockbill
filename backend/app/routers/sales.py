@@ -604,8 +604,8 @@ def create_sale(
                 gst_rate=eff_gst,
                 gst_amount=gst_amount,
                 total=total,
-                manufacture_date=item_data.manufacture_date,
-                expiry_date=item_data.expiry_date,
+                manufacture_date=item_data.manufacture_date or (batch.manufacture_date if batch else None),
+                expiry_date=item_data.expiry_date or (batch.expiry_date if batch else None),
             )
             db.add(sale_item)
 
@@ -638,6 +638,7 @@ def create_sale(
                 # Synchronize ProductVariant.stock with Product/Batch deductions (SD3)
                 sync_variant_stock(db, product, -qty_to_deduct, matched_price=eff_price)
 
+                resolved_batch_label = (batch.batch_number if batch else None) or item_data.batch_number or "DEFAULT"
                 db.add(InventoryTransaction(
                     shop_id=shop_id,
                     product_id=product.id,
@@ -647,7 +648,7 @@ def create_sale(
                     new_stock=product.current_stock,
                     reference_id=sale.id,
                     reference_type="SALE",
-                    notes=f"Sold {item_data.quantity} units (Batch: {item_data.batch_number or 'DEFAULT'})",
+                    notes=f"Sold {item_data.quantity} units (Batch: {resolved_batch_label})",
                 ))
 
         for rate, bucket in gst_buckets.items():

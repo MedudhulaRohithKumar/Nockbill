@@ -1,6 +1,7 @@
 import api from '../api/client';
 
 export interface PdfViewerPayload {
+  blob?: Blob;
   blobUrl: string;
   filename: string;
   title?: string;
@@ -123,7 +124,7 @@ export async function previewPdfFromApi(
     inline: true,
   });
   const blobUrl = window.URL.createObjectURL(blob);
-  const openedInModal = openInbuiltPdfViewer({ blobUrl, filename, title });
+  const openedInModal = openInbuiltPdfViewer({ blob, blobUrl, filename, title });
   if (openedInModal) {
     return;
   }

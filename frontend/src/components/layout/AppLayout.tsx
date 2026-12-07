@@ -32,7 +32,8 @@ import {
   Sparkles,
   CreditCard,
   PanelLeftClose,
-  PanelLeftOpen
+  PanelLeftOpen,
+  Trophy
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useShop } from '../../context/ShopContext';
@@ -375,6 +376,18 @@ export const AppLayout: React.FC = () => {
           ],
         },
         {
+          to: '/reports?tab=leaderboard',
+          label: 'Leaderboard',
+          icon: Trophy,
+          badge: 'VIP',
+          flyoutTitle: 'Customer Purchase Leaderboard',
+          flyoutBadge: 'TOP BUYERS',
+          flyoutItems: [
+            { to: '/reports?tab=leaderboard', label: 'Top Purchasing Farmers & VIPs' },
+            { to: '/analytics', label: 'Top Buyer Analytics Card' },
+          ],
+        },
+        {
           to: '/analytics',
           label: 'Analytics',
           icon: TrendingUp,
@@ -418,6 +431,32 @@ export const AppLayout: React.FC = () => {
     return list;
   }, [hasPermission]);
 
+  const isLeaderboardRoute = useMemo(
+    () =>
+      location.pathname === '/reports' &&
+      new URLSearchParams(location.search).get('tab')?.toLowerCase() === 'leaderboard',
+    [location.pathname, location.search]
+  );
+
+  const isNavItemActive = useCallback(
+    (to: string): boolean => {
+      if (to === '/reports?tab=leaderboard') {
+        return isLeaderboardRoute;
+      }
+      if (to === '/reports') {
+        return location.pathname === '/reports' && !isLeaderboardRoute;
+      }
+      return (
+        location.pathname === to ||
+        (to === '/pos' && location.pathname === '/billing') ||
+        (to === '/inventory' && location.pathname === '/products') ||
+        (to === '/campaigns' && location.pathname === '/marketing') ||
+        (to === '/returns' && location.pathname === '/sales-returns')
+      );
+    },
+    [location.pathname, isLeaderboardRoute]
+  );
+
   // User initials for the bottom profile badge
   const userInitials = useMemo(() => {
     if (user?.full_name) {
@@ -437,21 +476,26 @@ export const AppLayout: React.FC = () => {
   return (
     <div className="min-h-screen bg-surface dark:bg-slate-950 font-sans text-on-surface dark:text-slate-100 antialiased flex flex-col transition-colors">
       {/* =========================================================================
-          1. OPENABLE / CLOSABLE LEFT SIDEBAR PANEL (w-60 when open, 0 when closed)
+          1. OPENABLE / CLOSABLE LEFT SIDEBAR PANEL (w-60 when open, w-20 icon rail when closed)
       ========================================================================= */}
       <aside
         id="desktop-sidebar-nav"
         aria-label="Sidebar Navigation"
-        aria-hidden={!desktopSidebarOpen}
-        className={`hidden md:flex fixed left-0 top-0 bottom-0 z-40 bg-surface-container-low dark:bg-slate-900 border-outline-variant/30 dark:border-slate-800 flex-col justify-between py-3.5 select-none transition-all duration-200 overflow-hidden ${
-          desktopSidebarOpen
-            ? 'w-60 translate-x-0 border-r shadow-sm'
-            : 'w-0 -translate-x-full border-r-0 pointer-events-none'
+        className={`hidden md:flex fixed left-0 top-0 bottom-0 z-40 bg-surface-container-low dark:bg-slate-900 border-r border-outline-variant/30 dark:border-slate-800 flex-col justify-between py-3.5 select-none transition-all duration-200 shadow-sm ${
+          desktopSidebarOpen ? 'w-60' : 'w-20'
         }`}
       >
-        <div className="flex flex-col gap-3 min-w-[15rem] overflow-y-auto px-3">
-          {/* Top: Brand Header + Close Sidebar Button */}
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-outline-variant/25 dark:border-slate-800">
+        <div
+          className={`flex flex-col gap-3 overflow-y-auto overflow-x-hidden ${
+            desktopSidebarOpen ? 'px-3' : 'px-2 items-center'
+          }`}
+        >
+          {/* Top: Brand Header + Close Sidebar Button (when open) or Centered Emblem (when closed) */}
+          <div
+            className={`flex items-center pb-2 border-b border-outline-variant/25 dark:border-slate-800 w-full ${
+              desktopSidebarOpen ? 'justify-between gap-2' : 'justify-center'
+            }`}
+          >
             <Link
               to="/dashboard"
               title={`${shopNameDisplay} • NockBill Agro ERP`}
@@ -461,64 +505,78 @@ export const AppLayout: React.FC = () => {
                 <Sprout className="w-5 h-5" />
                 <span className="absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-slate-900" />
               </div>
-              <div className="min-w-0">
-                <span className="block text-xs font-black text-on-surface dark:text-white truncate">
-                  {shopNameDisplay}
-                </span>
-                <span className="block text-[10px] font-semibold text-primary dark:text-emerald-400">
-                  NockBill Agro ERP
-                </span>
-              </div>
+              {desktopSidebarOpen && (
+                <div className="min-w-0">
+                  <span className="block text-xs font-black text-on-surface dark:text-white truncate">
+                    {shopNameDisplay}
+                  </span>
+                  <span className="block text-[10px] font-semibold text-primary dark:text-emerald-400">
+                    NockBill Agro ERP
+                  </span>
+                </div>
+              )}
             </Link>
-            <button
-              type="button"
-              onClick={toggleDesktopSidebar}
-              aria-label="Close Sidebar Navigation"
-              aria-expanded={desktopSidebarOpen}
-              aria-controls="desktop-sidebar-nav"
-              title="Collapse Left Navigation Panel"
-              className="p-1.5 rounded-lg text-on-surface-variant dark:text-slate-400 hover:text-primary dark:hover:text-emerald-400 hover:bg-surface-container-high dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-            >
-              <PanelLeftClose className="w-4 h-4" />
-            </button>
+            {desktopSidebarOpen && (
+              <button
+                type="button"
+                onClick={toggleDesktopSidebar}
+                aria-label="Close Sidebar Navigation"
+                aria-expanded={desktopSidebarOpen}
+                aria-controls="desktop-sidebar-nav"
+                title="Collapse Left Navigation Panel"
+                className="p-1.5 rounded-lg text-on-surface-variant dark:text-slate-400 hover:text-primary dark:hover:text-emerald-400 hover:bg-surface-container-high dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+              >
+                <PanelLeftClose className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
           {/* Navigation Items */}
-          <nav className="flex flex-col gap-1 w-full">
+          <nav className={`flex flex-col gap-1 w-full ${desktopSidebarOpen ? '' : 'items-center'}`}>
             {navItems.map((item) => {
               const Icon = item.icon;
-              const isActive =
-                location.pathname === item.to ||
-                (item.to === '/pos' && location.pathname === '/billing') ||
-                (item.to === '/inventory' && location.pathname === '/products') ||
-                (item.to === '/campaigns' && location.pathname === '/marketing') ||
-                (item.to === '/returns' && location.pathname === '/sales-returns');
+              const isActive = isNavItemActive(item.to);
 
               return (
                 <NavLink
                   key={item.to}
                   to={item.to}
                   aria-label={item.label}
-                  className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs transition-all duration-150 ${
-                    isActive
-                      ? 'bg-primary text-on-primary shadow-sm font-bold'
-                      : 'text-on-surface-variant dark:text-slate-300 hover:text-primary dark:hover:text-emerald-400 hover:bg-primary-container/20 dark:hover:bg-slate-800 font-semibold'
-                  }`}
+                  title={desktopSidebarOpen ? undefined : item.label}
+                  className={
+                    desktopSidebarOpen
+                      ? `flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs transition-all duration-150 ${
+                          isActive
+                            ? 'bg-primary text-on-primary shadow-sm font-bold'
+                            : 'text-on-surface-variant dark:text-slate-300 hover:text-primary dark:hover:text-emerald-400 hover:bg-primary-container/20 dark:hover:bg-slate-800 font-semibold'
+                        }`
+                      : `w-11 h-11 mx-auto flex items-center justify-center rounded-xl transition-all duration-150 ${
+                          isActive
+                            ? 'bg-primary text-on-primary shadow-sm'
+                            : 'text-on-surface-variant dark:text-slate-300 hover:text-primary dark:hover:text-emerald-400 hover:bg-primary-container/20 dark:hover:bg-slate-800'
+                        }`
+                  }
                 >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon className="w-4 h-4 stroke-[2.2] shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {item.badge && (
-                    <span
-                      className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-full uppercase shrink-0 ${
-                        isActive
-                          ? 'bg-white/20 text-white'
-                          : 'bg-primary-container/25 dark:bg-emerald-950/60 text-primary dark:text-emerald-400'
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
+                  {desktopSidebarOpen ? (
+                    <>
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon className="w-4 h-4 stroke-[2.2] shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {item.badge && (
+                        <span
+                          className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-full uppercase shrink-0 ${
+                            isActive
+                              ? 'bg-white/20 text-white'
+                              : 'bg-primary-container/25 dark:bg-emerald-950/60 text-primary dark:text-emerald-400'
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <Icon className="w-5 h-5 stroke-[2.2] shrink-0" />
                   )}
                 </NavLink>
               );
@@ -526,17 +584,29 @@ export const AppLayout: React.FC = () => {
           </nav>
         </div>
 
-        <div className="px-3 pt-2 border-t border-outline-variant/25 dark:border-slate-800 min-w-[15rem]">
+        <div className={`pt-2 border-t border-outline-variant/25 dark:border-slate-800 w-full ${desktopSidebarOpen ? 'px-3' : 'px-2 flex justify-center'}`}>
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-critical-rose hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+            aria-label="Lock Counter & Logout"
+            title={desktopSidebarOpen ? undefined : 'Lock Counter & Logout'}
+            className={
+              desktopSidebarOpen
+                ? 'w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-critical-rose hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer'
+                : 'w-11 h-11 flex items-center justify-center rounded-xl text-critical-rose hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer'
+            }
           >
-            <span className="flex items-center gap-2">
-              <LogOut className="w-4 h-4" />
-              <span>Lock Counter &amp; Logout</span>
-            </span>
-            <Lock className="w-3.5 h-3.5" />
+            {desktopSidebarOpen ? (
+              <>
+                <span className="flex items-center gap-2">
+                  <LogOut className="w-4 h-4" />
+                  <span>Lock Counter &amp; Logout</span>
+                </span>
+                <Lock className="w-3.5 h-3.5" />
+              </>
+            ) : (
+              <LogOut className="w-5 h-5" />
+            )}
           </button>
         </div>
       </aside>
@@ -546,7 +616,7 @@ export const AppLayout: React.FC = () => {
       ========================================================================= */}
       <header
         role="banner"
-        className={`fixed top-0 left-0 ${desktopSidebarOpen ? 'md:left-60' : 'md:left-0'} right-0 h-16 z-30 bg-surface/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-outline-variant/30 dark:border-slate-800 pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] sm:px-6 flex items-center justify-between gap-2 sm:gap-4 transition-all duration-200`}
+        className={`fixed top-0 left-0 ${desktopSidebarOpen ? 'md:left-60' : 'md:left-20'} right-0 h-16 z-30 bg-surface/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-outline-variant/30 dark:border-slate-800 pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] sm:px-6 flex items-center justify-between gap-2 sm:gap-4 transition-all duration-200`}
       >
         {/* Left: Sidebar/Mobile Toggles & Store Credentials */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -881,7 +951,7 @@ export const AppLayout: React.FC = () => {
       {/* =========================================================================
           3. RECLAIMED CANVAS WORKSTATION
       ========================================================================= */}
-      <main className={`${desktopSidebarOpen ? 'md:pl-60' : 'md:pl-0'} md:pt-16 min-h-screen bg-surface dark:bg-slate-950 text-on-surface dark:text-slate-100 flex-1 w-full max-w-full min-w-0 pt-16 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-6 transition-all duration-200`}>
+      <main className={`${desktopSidebarOpen ? 'md:pl-60' : 'md:pl-20'} md:pt-16 min-h-screen bg-surface dark:bg-slate-950 text-on-surface dark:text-slate-100 flex-1 w-full max-w-full min-w-0 pt-16 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-6 transition-all duration-200`}>
         <Outlet />
       </main>
 
@@ -924,7 +994,7 @@ export const AppLayout: React.FC = () => {
               <div className="space-y-1">
                 {navItems.map((item) => {
                   const Icon = item.icon;
-                  const isActive = location.pathname === item.to;
+                  const isActive = isNavItemActive(item.to);
 
                   return (
                     <NavLink

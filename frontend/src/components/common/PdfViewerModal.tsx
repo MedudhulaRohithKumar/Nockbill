@@ -57,9 +57,13 @@ export const PdfViewerModal: React.FC = () => {
   if (!viewer) return null;
 
   const handleOpenInBrowser = () => {
-    const tab = window.open(viewer.blobUrl, '_blank', 'noopener');
+    const targetUrl = viewer.blob ? window.URL.createObjectURL(viewer.blob) : viewer.blobUrl;
+    const tab = window.open(targetUrl, '_blank', 'noopener');
     if (!tab) {
-      triggerPdfBlobDownload(viewer.blobUrl, viewer.filename);
+      triggerPdfBlobDownload(targetUrl, viewer.filename);
+      if (viewer.blob) {
+        window.setTimeout(() => window.URL.revokeObjectURL(targetUrl), 60_000);
+      }
     }
   };
 
