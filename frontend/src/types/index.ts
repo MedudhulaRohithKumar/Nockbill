@@ -753,4 +753,72 @@ export interface AccountingExportSummary {
   total_vouchers: number;
 }
 
+export interface GstProductSaleItem {
+  product_id?: number | null;
+  product_name: string;
+  trade_name?: string;
+  company_name?: string;
+  category: string;
+  hsn_code?: string;
+  unit: string;
+  gst_rate: number;
+  invoice_count: number;
+  quantity_sold: number;
+  avg_unit_price: number;
+  taxable_value: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  total_gst: number;
+  gross_sales: number;
+  last_sold_date?: string | null;
+}
+
+export interface GstCategorySlabSummary {
+  category: string;
+  product_count: number;
+  invoice_count: number;
+  total_quantity: number;
+  taxable_value: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  total_gst: number;
+  gross_sales: number;
+}
+
+export interface GstSlabProductGroup {
+  gst_rate: number;
+  slab_label: string;
+  product_count: number;
+  invoice_count: number;
+  total_quantity: number;
+  taxable_value: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  total_gst: number;
+  gross_sales: number;
+  categories: GstCategorySlabSummary[];
+  products: GstProductSaleItem[];
+}
+
+export interface GstProductsReportResponse {
+  from_date?: string | null;
+  to_date?: string | null;
+  applied_gst_rate?: number | null;
+  applied_category?: string | null;
+  total_slabs_with_sales: number;
+  total_products_sold: number;
+  total_quantity: number;
+  total_taxable: number;
+  total_cgst: number;
+  total_sgst: number;
+  total_igst: number;
+  total_gst: number;
+  total_gross_sales: number;
+  available_categories: string[];
+  slabs: GstSlabProductGroup[];
+}
+
 

@@ -33,6 +33,7 @@ from app.reports.ledger_pdfs import generate_structured_table_pdf
 from app.schemas.schemas import GstReportRow, GstReportSummary
 from app.utils.auth import get_current_user, get_effective_permissions, get_user_shop_id, is_owner, require_permission
 from app.utils.helpers import sanitize_download_filename
+from app.utils.stock_sync import normalize_category_name
 
 router = APIRouter(prefix="/api/reports", tags=["Reports"])
 _REQUIRE_REPORTS_ACCESS = require_permission("reports")
@@ -40,6 +41,31 @@ _REQUIRE_REPORTS_ACCESS = require_permission("reports")
 _IST = timezone(timedelta(hours=5, minutes=30))
 _DEFAULT_CATEGORY_PRODUCTS_LIMIT = 50
 _COL_TAXABLE_RS = "Taxable (Rs.)"
+_KEY_INVOICE_IDS = "invoice_ids"
+_KEY_QUANTITY = "quantity"
+_KEY_TAXABLE_VALUE = "taxable_value"
+_KEY_CGST = "cgst"
+_KEY_SGST = "sgst"
+_KEY_IGST = "igst"
+_KEY_TOTAL_GST = "total_gst"
+_KEY_GROSS_SALES = "gross_sales"
+_KEY_TOTAL_QUANTITY = "total_quantity"
+_KEY_SUMMARY = "summary"
+_KEY_CATEGORIES = "categories"
+_KEY_PRODUCTS = "products"
+_KEY_PRODUCT_KEYS = "product_keys"
+_KEY_PRODUCT_ID = "product_id"
+_KEY_PRODUCT_NAME = "product_name"
+_KEY_TRADE_NAME = "trade_name"
+_KEY_COMPANY_NAME = "company_name"
+_KEY_CATEGORY = "category"
+_KEY_HSN_CODE = "hsn_code"
+_KEY_UNIT = "unit"
+_KEY_LAST_SOLD_DATE = "last_sold_date"
+_KEY_INVOICE_COUNT = "invoice_count"
+_KEY_GST_RATE = "gst_rate"
+_TWO_PLACES = Decimal("0.01")
+_ZERO_DEC = Decimal("0")
 _NOTIF_CAT_INVENTORY = "Inventory"
 _NOTIF_CAT_EXPIRY = "Expiry Watch"
 _NOTIF_CAT_KHATA = "Farmer Khata"
@@ -316,6 +342,349 @@ def gst_report(
             for r in rows
         ],
     }
+
+
+def _normalize_gst_rate_key(raw_rate: Any) -> Decimal:
+    """Normalize numeric GST percentage rates (e.g. 18.00 -> Decimal('18'), 12.50 -> Decimal('12.5'))."""
+    rate_dec = Decimal(str(raw_rate if raw_rate is not None else 0)).normalize()
+    if rate_dec == rate_dec.to_integral_value():
+        return rate_dec.quantize(Decimal("1"))
+    return rate_dec
+
+
+def _format_gst_slab_label(rate_dec: Decimal) -> str:
+    if rate_dec == _ZERO_DEC:
+        return "0% GST (Exempt)"
+    return f"{float(rate_dec):g}% GST"
+
+
+def _new_gst_bucket() -> Dict[str, Any]:
+    return {
+        _KEY_INVOICE_IDS: set(),
+        _KEY_QUANTITY: _ZERO_DEC,
+        _KEY_TAXABLE_VALUE: _ZERO_DEC,
+        _KEY_CGST: _ZERO_DEC,
+        _KEY_SGST: _ZERO_DEC,
+        _KEY_IGST: _ZERO_DEC,
+        _KEY_TOTAL_GST: _ZERO_DEC,
+        _KEY_GROSS_SALES: _ZERO_DEC,
+    }
+
+
+def _accumulate_bucket(
+    bucket: Dict[str, Any],
+    sale_id: int,
+    qty: Decimal,
+    taxable: Decimal,
+    cgst: Decimal,
+    sgst: Decimal,
+    igst: Decimal,
+    line_gst: Decimal,
+    line_total: Decimal,
+) -> None:
+    bucket[_KEY_INVOICE_IDS].add(sale_id)
+    bucket[_KEY_QUANTITY] += qty
+    bucket[_KEY_TAXABLE_VALUE] += taxable
+    bucket[_KEY_CGST] += cgst
+    bucket[_KEY_SGST] += sgst
+    bucket[_KEY_IGST] += igst
+    bucket[_KEY_TOTAL_GST] += line_gst
+    bucket[_KEY_GROSS_SALES] += line_total
+
+
+def _build_gst_products_report(
+    db: Session,
+    shop_id: int,
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+    gst_rate: Optional[Decimal] = None,
+    category: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Aggregate sold products and categories grouped by GST slab (0%, 5%, 12%, 18%, 28%, custom)."""
+    start_d = from_date
+    end_d = to_date
+    if start_d and end_d and start_d > end_d:
+        start_d, end_d = end_d, start_d
+
+    q = (
+        db.query(
+            SaleItem.product_id,
+            SaleItem.product_name,
+            SaleItem.trade_name,
+            SaleItem.company_name,
+            SaleItem.hsn_code,
+            SaleItem.unit,
+            SaleItem.gst_rate,
+            SaleItem.quantity,
+            SaleItem.gst_amount,
+            SaleItem.total,
+            Sale.id.label("sale_id"),
+            Sale.sale_date,
+            Sale.is_interstate,
+            Product.category.label("product_category"),
+        )
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .outerjoin(Product, Product.id == SaleItem.product_id)
+        .filter(Sale.shop_id == shop_id)
+    )
+    if start_d and end_d:
+        q = q.filter(
+            Sale.sale_date >= _ist_start_to_utc_naive(start_d),
+            Sale.sale_date <= _ist_end_to_utc_naive(end_d),
+        )
+    elif start_d:
+        q = q.filter(Sale.sale_date >= _ist_start_to_utc_naive(start_d))
+    elif end_d:
+        q = q.filter(Sale.sale_date <= _ist_end_to_utc_naive(end_d))
+
+    raw_rows = q.order_by(Sale.sale_date.desc(), SaleItem.id.asc()).all()
+
+    target_rate = _normalize_gst_rate_key(gst_rate) if gst_rate is not None else None
+    raw_cat_filter = (category or "").strip()
+    target_cat = (
+        normalize_category_name(raw_cat_filter).lower()
+        if raw_cat_filter and raw_cat_filter.upper() != "ALL"
+        else None
+    )
+
+    slabs_state: Dict[Decimal, Dict[str, Any]] = {}
+    if target_rate is not None:
+        slabs_state[target_rate] = {
+            _KEY_SUMMARY: _new_gst_bucket(),
+            _KEY_CATEGORIES: {},
+            _KEY_PRODUCTS: {},
+        }
+    else:
+        for std_rate in _STANDARD_GST_SLABS:
+            norm_std = _normalize_gst_rate_key(std_rate)
+            slabs_state[norm_std] = {
+                _KEY_SUMMARY: _new_gst_bucket(),
+                _KEY_CATEGORIES: {},
+                _KEY_PRODUCTS: {},
+            }
+
+    available_categories_set: set[str] = set()
+    for row in raw_rows:
+        canonical_cat = normalize_category_name(row.product_category)
+        available_categories_set.add(canonical_cat)
+
+        rate_key = _normalize_gst_rate_key(row.gst_rate)
+        if target_rate is not None and rate_key != target_rate:
+            continue
+        if target_cat is not None and canonical_cat.lower() != target_cat:
+            continue
+
+        if rate_key not in slabs_state:
+            slabs_state[rate_key] = {
+                _KEY_SUMMARY: _new_gst_bucket(),
+                _KEY_CATEGORIES: {},
+                _KEY_PRODUCTS: {},
+            }
+
+        qty = Decimal(str(row.quantity or 0))
+        line_total = Decimal(str(row.total or 0)).quantize(_TWO_PLACES)
+        line_gst = Decimal(str(row.gst_amount or 0)).quantize(_TWO_PLACES)
+        line_taxable = max(_ZERO_DEC, line_total - line_gst).quantize(_TWO_PLACES)
+        if bool(row.is_interstate):
+            igst_amt = line_gst
+            cgst_amt = _ZERO_DEC
+            sgst_amt = _ZERO_DEC
+        else:
+            cgst_amt = (line_gst / Decimal("2")).quantize(_TWO_PLACES)
+            sgst_amt = (line_gst - cgst_amt).quantize(_TWO_PLACES)
+            igst_amt = _ZERO_DEC
+
+        slab_entry = slabs_state[rate_key]
+        _accumulate_bucket(
+            slab_entry[_KEY_SUMMARY],
+            int(row.sale_id),
+            qty,
+            line_taxable,
+            cgst_amt,
+            sgst_amt,
+            igst_amt,
+            line_gst,
+            line_total,
+        )
+
+        cat_bucket = slab_entry[_KEY_CATEGORIES].setdefault(canonical_cat, _new_gst_bucket())
+        cat_bucket.setdefault(_KEY_PRODUCT_KEYS, set())
+        prod_key = (
+            row.product_id if row.product_id is not None else (row.product_name or "").strip().lower(),
+            (row.hsn_code or "").strip(),
+            canonical_cat,
+        )
+        cat_bucket[_KEY_PRODUCT_KEYS].add(prod_key)
+        _accumulate_bucket(
+            cat_bucket,
+            int(row.sale_id),
+            qty,
+            line_taxable,
+            cgst_amt,
+            sgst_amt,
+            igst_amt,
+            line_gst,
+            line_total,
+        )
+
+        prod_bucket = slab_entry[_KEY_PRODUCTS].get(prod_key)
+        if prod_bucket is None:
+            prod_bucket = {
+                **_new_gst_bucket(),
+                _KEY_PRODUCT_ID: row.product_id,
+                _KEY_PRODUCT_NAME: row.product_name or "Agro Input Item",
+                _KEY_TRADE_NAME: row.trade_name or "",
+                _KEY_COMPANY_NAME: row.company_name or "",
+                _KEY_CATEGORY: canonical_cat,
+                _KEY_HSN_CODE: row.hsn_code or "",
+                _KEY_UNIT: row.unit or "Bags",
+                _KEY_LAST_SOLD_DATE: row.sale_date,
+            }
+            slab_entry[_KEY_PRODUCTS][prod_key] = prod_bucket
+        if row.sale_date and (prod_bucket[_KEY_LAST_SOLD_DATE] is None or row.sale_date > prod_bucket[_KEY_LAST_SOLD_DATE]):
+            prod_bucket[_KEY_LAST_SOLD_DATE] = row.sale_date
+        if not prod_bucket[_KEY_TRADE_NAME] and row.trade_name:
+            prod_bucket[_KEY_TRADE_NAME] = row.trade_name
+        if not prod_bucket[_KEY_HSN_CODE] and row.hsn_code:
+            prod_bucket[_KEY_HSN_CODE] = row.hsn_code
+        _accumulate_bucket(
+            prod_bucket,
+            int(row.sale_id),
+            qty,
+            line_taxable,
+            cgst_amt,
+            sgst_amt,
+            igst_amt,
+            line_gst,
+            line_total,
+        )
+
+    slabs_out: List[Dict[str, Any]] = []
+    tot_qty = _ZERO_DEC
+    tot_taxable = _ZERO_DEC
+    tot_cgst = _ZERO_DEC
+    tot_sgst = _ZERO_DEC
+    tot_igst = _ZERO_DEC
+    tot_gst = _ZERO_DEC
+    tot_gross = _ZERO_DEC
+    tot_products = 0
+    slabs_with_sales = 0
+
+    for rate_key, data in sorted(slabs_state.items(), key=lambda kv: kv[0]):
+        summary_b = data[_KEY_SUMMARY]
+        products_list: List[Dict[str, Any]] = []
+        for p_item in data[_KEY_PRODUCTS].values():
+            p_qty = p_item[_KEY_QUANTITY]
+            p_gross = p_item[_KEY_GROSS_SALES]
+            avg_price = (p_gross / p_qty).quantize(_TWO_PLACES) if p_qty > _ZERO_DEC else _ZERO_DEC
+            products_list.append(
+                {
+                    _KEY_PRODUCT_ID: p_item[_KEY_PRODUCT_ID],
+                    _KEY_PRODUCT_NAME: p_item[_KEY_PRODUCT_NAME],
+                    _KEY_TRADE_NAME: p_item[_KEY_TRADE_NAME],
+                    _KEY_COMPANY_NAME: p_item[_KEY_COMPANY_NAME],
+                    _KEY_CATEGORY: p_item[_KEY_CATEGORY],
+                    _KEY_HSN_CODE: p_item[_KEY_HSN_CODE],
+                    _KEY_UNIT: p_item[_KEY_UNIT],
+                    _KEY_GST_RATE: float(rate_key),
+                    _KEY_INVOICE_COUNT: len(p_item[_KEY_INVOICE_IDS]),
+                    "quantity_sold": float(p_qty),
+                    "avg_unit_price": float(avg_price),
+                    _KEY_TAXABLE_VALUE: float(p_item[_KEY_TAXABLE_VALUE]),
+                    _KEY_CGST: float(p_item[_KEY_CGST]),
+                    _KEY_SGST: float(p_item[_KEY_SGST]),
+                    _KEY_IGST: float(p_item[_KEY_IGST]),
+                    _KEY_TOTAL_GST: float(p_item[_KEY_TOTAL_GST]),
+                    _KEY_GROSS_SALES: float(p_gross),
+                    _KEY_LAST_SOLD_DATE: p_item[_KEY_LAST_SOLD_DATE].isoformat() if p_item[_KEY_LAST_SOLD_DATE] else None,
+                }
+            )
+        products_list.sort(key=lambda item: (-item[_KEY_GROSS_SALES], item[_KEY_PRODUCT_NAME].lower()))
+
+        categories_list = [
+            {
+                _KEY_CATEGORY: cat_name,
+                "product_count": len(cat_b.get(_KEY_PRODUCT_KEYS, ())),
+                _KEY_INVOICE_COUNT: len(cat_b[_KEY_INVOICE_IDS]),
+                _KEY_TOTAL_QUANTITY: float(cat_b[_KEY_QUANTITY]),
+                _KEY_TAXABLE_VALUE: float(cat_b[_KEY_TAXABLE_VALUE]),
+                _KEY_CGST: float(cat_b[_KEY_CGST]),
+                _KEY_SGST: float(cat_b[_KEY_SGST]),
+                _KEY_IGST: float(cat_b[_KEY_IGST]),
+                _KEY_TOTAL_GST: float(cat_b[_KEY_TOTAL_GST]),
+                _KEY_GROSS_SALES: float(cat_b[_KEY_GROSS_SALES]),
+            }
+            for cat_name, cat_b in data[_KEY_CATEGORIES].items()
+        ]
+        categories_list.sort(key=lambda item: (-item[_KEY_GROSS_SALES], item[_KEY_CATEGORY].lower()))
+
+        if products_list:
+            slabs_with_sales += 1
+        tot_products += len(products_list)
+        tot_qty += summary_b[_KEY_QUANTITY]
+        tot_taxable += summary_b[_KEY_TAXABLE_VALUE]
+        tot_cgst += summary_b[_KEY_CGST]
+        tot_sgst += summary_b[_KEY_SGST]
+        tot_igst += summary_b[_KEY_IGST]
+        tot_gst += summary_b[_KEY_TOTAL_GST]
+        tot_gross += summary_b[_KEY_GROSS_SALES]
+
+        slabs_out.append(
+            {
+                _KEY_GST_RATE: float(rate_key),
+                "slab_label": _format_gst_slab_label(rate_key),
+                "product_count": len(products_list),
+                _KEY_INVOICE_COUNT: len(summary_b[_KEY_INVOICE_IDS]),
+                _KEY_TOTAL_QUANTITY: float(summary_b[_KEY_QUANTITY]),
+                _KEY_TAXABLE_VALUE: float(summary_b[_KEY_TAXABLE_VALUE]),
+                _KEY_CGST: float(summary_b[_KEY_CGST]),
+                _KEY_SGST: float(summary_b[_KEY_SGST]),
+                _KEY_IGST: float(summary_b[_KEY_IGST]),
+                _KEY_TOTAL_GST: float(summary_b[_KEY_TOTAL_GST]),
+                _KEY_GROSS_SALES: float(summary_b[_KEY_GROSS_SALES]),
+                _KEY_CATEGORIES: categories_list,
+                _KEY_PRODUCTS: products_list,
+            }
+        )
+
+    return {
+        "from_date": start_d.isoformat() if start_d else None,
+        "to_date": end_d.isoformat() if end_d else None,
+        "applied_gst_rate": float(target_rate) if target_rate is not None else None,
+        "applied_category": normalize_category_name(raw_cat_filter) if target_cat is not None else None,
+        "total_slabs_with_sales": slabs_with_sales,
+        "total_products_sold": tot_products,
+        _KEY_TOTAL_QUANTITY: float(tot_qty),
+        "total_taxable": float(tot_taxable),
+        "total_cgst": float(tot_cgst),
+        "total_sgst": float(tot_sgst),
+        "total_igst": float(tot_igst),
+        _KEY_TOTAL_GST: float(tot_gst),
+        "total_gross_sales": float(tot_gross),
+        "available_categories": sorted(available_categories_set),
+        "slabs": slabs_out,
+    }
+
+
+@router.get("/gst-products")
+def gst_products_report(
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+    gst_rate: Optional[Decimal] = Query(None, ge=0, le=100, description="Filter to a single GST % slab e.g. 0, 5, 12, 18, 28"),
+    category: Optional[str] = Query(None, description="Optional product category filter"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_REQUIRE_REPORTS_ACCESS),
+):
+    """Return sold products & categories grouped by GST slab (0%, 5%, 12%, 18%, 28%, custom)."""
+    shop_id = get_user_shop_id(current_user)
+    return _build_gst_products_report(
+        db=db,
+        shop_id=shop_id,
+        from_date=from_date,
+        to_date=to_date,
+        gst_rate=gst_rate,
+        category=category,
+    )
 
 
 # ─── Stock Report ─────────────────────────────────────────────────────────────
@@ -1170,9 +1539,11 @@ def get_analytics(
 
 @router.get("/export/pdf")
 def export_report_pdf(
-    report_type: str = Query(default="sales", description="sales | purchases | gst | stock | pnl"),
+    report_type: str = Query(default="sales", description="sales | purchases | gst | gst_products | stock | pnl"),
     from_date: Optional[date] = None,
     to_date: Optional[date] = None,
+    gst_rate: Optional[Decimal] = Query(None, ge=0, le=100),
+    category: Optional[str] = Query(None),
     inline: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(_REQUIRE_REPORTS_ACCESS),
@@ -1274,6 +1645,60 @@ def export_report_pdf(
             right_align_cols=[2, 3, 4, 5],
         )
         fname = f"GST_GSTR1_Report_{from_date or 'All'}.pdf"
+    elif rtype == "gst_products":
+        gst_prod_data = _build_gst_products_report(
+            db=db,
+            shop_id=shop_id,
+            from_date=from_date,
+            to_date=to_date,
+            gst_rate=gst_rate,
+            category=category,
+        )
+        flat_rows: List[List[str]] = []
+        row_idx = 1
+        for slab in gst_prod_data.get("slabs") or []:
+            for prod in slab.get(_KEY_PRODUCTS) or []:
+                prod_label = (
+                    f"{prod[_KEY_PRODUCT_NAME]} ({prod[_KEY_COMPANY_NAME]})"
+                    if prod.get(_KEY_COMPANY_NAME)
+                    else str(prod[_KEY_PRODUCT_NAME])
+                )
+                flat_rows.append(
+                    [
+                        str(row_idx),
+                        f"{prod[_KEY_GST_RATE]:g}%",
+                        prod_label,
+                        str(prod.get(_KEY_CATEGORY) or "Fertilizer"),
+                        str(prod.get(_KEY_HSN_CODE) or "-"),
+                        f"{Decimal(str(prod.get('quantity_sold', 0))):g} {prod.get(_KEY_UNIT, '')}".strip(),
+                        f"{Decimal(str(prod.get(_KEY_TAXABLE_VALUE, 0))):,.2f}",
+                        f"{Decimal(str(prod.get(_KEY_TOTAL_GST, 0))):,.2f}",
+                        f"{Decimal(str(prod.get(_KEY_GROSS_SALES, 0))):,.2f}",
+                    ]
+                )
+                row_idx += 1
+        slab_heading = (
+            f"GST {float(_normalize_gst_rate_key(gst_rate)):g}% PRODUCT & CATEGORY SALES REPORT"
+            if gst_rate is not None
+            else "GST SLAB-WISE PRODUCT & CATEGORY SALES REPORT"
+        )
+        slab_tag = f"{float(_normalize_gst_rate_key(gst_rate)):g}pct" if gst_rate is not None else "AllSlabs"
+        pdf_bytes = generate_structured_table_pdf(
+            shop=shop,
+            document_title=slab_heading,
+            subtitle=period_label,
+            summary_metrics=[
+                ("SKUs Sold", str(gst_prod_data.get("total_products_sold", 0))),
+                ("Taxable Value", f"Rs.{Decimal(str(gst_prod_data.get('total_taxable', 0))):,.2f}"),
+                ("Total GST", f"Rs.{Decimal(str(gst_prod_data.get(_KEY_TOTAL_GST, 0))):,.2f}"),
+                ("Gross Sales", f"Rs.{Decimal(str(gst_prod_data.get('total_gross_sales', 0))):,.2f}"),
+            ],
+            headers=["#", "GST", "Product & Brand", "Category", "HSN", "Qty", _COL_TAXABLE_RS, "GST (Rs.)", "Total (Rs.)"],
+            rows=flat_rows[:500],
+            col_widths_mm=[8, 12, 46, 22, 18, 18, 22, 20, 24],
+            right_align_cols=[5, 6, 7, 8],
+        )
+        fname = f"GST_Products_{slab_tag}_{from_date or 'All'}.pdf"
     elif rtype == "stock":
         stk = stock_report(from_date=from_date, to_date=to_date, skip=0, limit=500, db=db, current_user=current_user)
         items = stk.get("items") or []

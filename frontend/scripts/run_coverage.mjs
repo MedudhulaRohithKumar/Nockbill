@@ -418,6 +418,21 @@ async function runFrontendSuite() {
   totalAssertions += 2;
   console.log('✓ [Test 3n] Tally Prime XML & Busy Accounting Excel Export UI verified');
 
+  // Test 3o: GST-Slab-Wise Product & Category Sales Report UI and API wiring
+  assert.ok(
+    apiIndexTs.includes('/reports/gst-products') && apiIndexTs.includes('getGstProductsReport'),
+    'reportsApi must expose getGstProductsReport calling /reports/gst-products'
+  );
+  assert.ok(
+    reportsPageTsx.includes('GST Slab Products') &&
+      reportsPageTsx.includes("report_type: 'gst_products'") &&
+      reportsPageTsx.includes('htmlFor="gst-prod-category"') &&
+      reportsPageTsx.includes('htmlFor="gst-prod-search"'),
+    'ReportsPage must render GST Slab Products tab, PDF export, and accessible category/search controls'
+  );
+  totalAssertions += 2;
+  console.log('✓ [Test 3o] GST-Slab-Wise Product & Category Sales Report UI verified');
+
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;
   console.log(`✓ [Test 3c] Executed frontend TypeScript runtime unit tests (${runtimeAssertions} assertions passed)`);

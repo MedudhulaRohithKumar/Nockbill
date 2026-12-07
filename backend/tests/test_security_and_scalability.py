@@ -4112,6 +4112,190 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertIn("'+cmd|", all_cells_text)
         self.assertIn("'=HYPERLINK(", all_cells_text)
 
+    # ── GST-Slab-Wise Product & Category Sales Report ──────────────────────────
+    def test_gst_slab_wise_product_and_category_sales_report(self):
+        # 1. Default staff lacks 'reports' access -> 403
+        self.assertEqual(
+            self.client.get("/api/reports/gst-products", headers=self.staff_a_headers).status_code,
+            403,
+        )
+
+        # 2. Seed Shop A products across 0% (Seeds), 5% (Fertilizer + Micronutrients), and 18% (Pesticide)
+        skus = [
+            {
+                "product_name": "Hybrid Cotton Seeds",
+                "company_name": "Nuziveedu",
+                "category": "Seeds",
+                "unit": "Packets",
+                "purchase_price": "650.00",
+                "selling_price": "850.00",
+                "gst_rate": "0",
+                "current_stock": "20",
+                "hsn_code": "12099990",
+                "batch_number": "GST-SEED-1",
+            },
+            {
+                "product_name": "DAP 18-46-0 Slab Test",
+                "company_name": "IFFCO",
+                "category": "Fertilizer",
+                "unit": "Bags",
+                "purchase_price": "1150.00",
+                "selling_price": "1350.00",
+                "gst_rate": "5",
+                "current_stock": "20",
+                "hsn_code": "31053000",
+                "batch_number": "GST-DAP-1",
+            },
+            {
+                "product_name": "Chelated Zinc EDTA 12%",
+                "company_name": "Aries Agro",
+                "category": "Micronutrients",
+                "unit": "Packets",
+                "purchase_price": "320.00",
+                "selling_price": "420.00",
+                "gst_rate": "5",
+                "current_stock": "20",
+                "hsn_code": "29224990",
+                "batch_number": "GST-ZINC-1",
+            },
+            {
+                "product_name": "Coragen 18.5% SC Slab Test",
+                "company_name": "FMC",
+                "category": "Pesticide",
+                "unit": "Bottles",
+                "purchase_price": "700.00",
+                "selling_price": "900.00",
+                "gst_rate": "18",
+                "current_stock": "25",
+                "hsn_code": "38089199",
+                "batch_number": "GST-COR-1",
+            },
+        ]
+        pid_by_name = {}
+        for sku in skus:
+            res = self.client.post("/api/products", json=sku, headers=self.owner_a_headers)
+            self.assertIn(res.status_code, (200, 201), res.text)
+            pid_by_name[sku["product_name"]] = res.json()["id"]
+
+        # Intrastate sale covering 0%, 5% Fertilizer, 5% Micronutrients, and 18% Pesticide
+        s1 = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Kisan Slab Buyer",
+                "payment_method": "CASH",
+                "is_interstate": False,
+                "items": [
+                    {"product_id": pid_by_name["Hybrid Cotton Seeds"], "product_name": "Hybrid Cotton Seeds", "quantity": 2, "price": 850.00, "gst_rate": 0},
+                    {"product_id": pid_by_name["DAP 18-46-0 Slab Test"], "product_name": "DAP 18-46-0 Slab Test", "quantity": 1, "price": 1350.00, "gst_rate": 5},
+                    {"product_id": pid_by_name["Chelated Zinc EDTA 12%"], "product_name": "Chelated Zinc EDTA 12%", "quantity": 2, "price": 420.00, "gst_rate": 5},
+                    {"product_id": pid_by_name["Coragen 18.5% SC Slab Test"], "product_name": "Coragen 18.5% SC Slab Test", "quantity": 3, "price": 900.00, "gst_rate": 18},
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(s1.status_code, (200, 201), s1.text)
+
+        # Interstate 18% sale to verify CGST+SGST & IGST split per slab
+        s2 = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Interstate Trader",
+                "payment_method": "UPI",
+                "is_interstate": True,
+                "items": [
+                    {"product_id": pid_by_name["Coragen 18.5% SC Slab Test"], "product_name": "Coragen 18.5% SC Slab Test", "quantity": 1, "price": 900.00, "gst_rate": 18},
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(s2.status_code, (200, 201), s2.text)
+
+        # Shop B decoy 18% sale -> must never appear in Shop A's GST products report
+        b_sku = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "SHOP_B_GST_SECRET",
+                "company_name": "Beta Chem",
+                "category": "Pesticide",
+                "unit": "Bottles",
+                "purchase_price": "500",
+                "selling_price": "700",
+                "gst_rate": "18",
+                "current_stock": "10",
+                "batch_number": "BETA-GST-1",
+            },
+            headers=self.owner_b_headers,
+        )
+        self.assertEqual(b_sku.status_code, 201, b_sku.text)
+        b_sale = self.client.post(
+            "/api/sales",
+            json={
+                "payment_method": "CASH",
+                "items": [{"product_id": b_sku.json()["id"], "product_name": "SHOP_B_GST_SECRET", "quantity": 1, "price": 700, "gst_rate": 18}],
+            },
+            headers=self.owner_b_headers,
+        )
+        self.assertIn(b_sale.status_code, (200, 201), b_sale.text)
+
+        today_str = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+        params_all = {"from_date": today_str, "to_date": today_str}
+
+        # 3. Full slab report returns 0%, 5%, 12%, 18%, 28% grouped accurately & tenant-isolated
+        rep = self.client.get("/api/reports/gst-products", params=params_all, headers=self.owner_a_headers)
+        self.assertEqual(rep.status_code, 200, rep.text)
+        body = rep.json()
+        self.assertNotIn("SHOP_B_GST_SECRET", rep.text)
+        slab_by_rate = {int(s["gst_rate"]): s for s in body["slabs"]}
+        self.assertIn(0, slab_by_rate)
+        self.assertIn(5, slab_by_rate)
+        self.assertIn(18, slab_by_rate)
+
+        self.assertEqual(
+            [p["product_name"] for p in slab_by_rate[0]["products"]],
+            ["Hybrid Cotton Seeds"],
+        )
+        self.assertEqual(
+            {p["category"] for p in slab_by_rate[5]["categories"]},
+            {"Fertilizer", "Micronutrients"},
+        )
+        p18 = slab_by_rate[18]["products"][0]
+        self.assertEqual(p18["product_name"], "Coragen 18.5% SC Slab Test")
+        self.assertEqual(p18["quantity_sold"], 4.0)
+        self.assertGreater(p18["cgst"], 0.0)
+        self.assertGreater(p18["sgst"], 0.0)
+        self.assertGreater(p18["igst"], 0.0)
+
+        # 4. Filter specifically to 18% GST products
+        rep_18 = self.client.get(
+            "/api/reports/gst-products",
+            params={**params_all, "gst_rate": 18},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(rep_18.status_code, 200)
+        self.assertEqual(len(rep_18.json()["slabs"]), 1)
+        self.assertEqual(rep_18.json()["slabs"][0]["gst_rate"], 18.0)
+
+        # 5. Filter to 5% GST + Micronutrients category
+        rep_5_micro = self.client.get(
+            "/api/reports/gst-products",
+            params={**params_all, "gst_rate": 5, "category": "Micronutrients"},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(rep_5_micro.status_code, 200)
+        self.assertEqual(
+            [p["product_name"] for p in rep_5_micro.json()["slabs"][0]["products"]],
+            ["Chelated Zinc EDTA 12%"],
+        )
+
+        # 6. Export filtered 18% GST product sales report as PDF
+        pdf_res = self.client.get(
+            "/api/reports/export/pdf",
+            params={**params_all, "report_type": "gst_products", "gst_rate": 18},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(pdf_res.status_code, 200, pdf_res.text)
+        self.assertTrue(pdf_res.content.startswith(b"%PDF-"))
+
 
 if __name__ == "__main__":
     unittest.main()
