@@ -303,6 +303,25 @@ export const AppLayout: React.FC = () => {
         ],
       });
     }
+    if (
+      hasPermission('billing') ||
+      hasPermission('khata') ||
+      hasPermission('reports') ||
+      hasPermission('whatsapp_broadcast')
+    ) {
+      items.push({
+        to: '/farmers',
+        label: 'Farmers Info',
+        icon: Users,
+        badge: 'AI',
+        flyoutTitle: 'Farmers Directory & AI Intelligence',
+        flyoutBadge: 'CRM + AI',
+        flyoutItems: [
+          { to: '/farmers', label: 'Search All Farmers & Hover Preview' },
+          { to: '/farmers', label: 'AI Purchase Predictions & WhatsApp' },
+        ],
+      });
+    }
     if (hasPermission('whatsapp_broadcast')) {
       items.push({
         to: '/campaigns',

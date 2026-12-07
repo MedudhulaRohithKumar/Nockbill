@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 import logging
 from typing import Any, Dict, Optional
+from urllib.parse import quote
 
 import httpx
 from sqlalchemy.orm import Session
@@ -373,4 +374,169 @@ def send_invoice_pdf_via_whatsapp(
             _KEY_FILENAME: filename,
             "error": str(exc)[:200],
             "message": "WhatsApp delivery encountered a temporary network issue.",
+        }
+
+
+def send_text_message_via_whatsapp(
+    db: Session,
+    shop: Optional[ShopSettings],
+    phone: Optional[str],
+    message_text: str,
+    customer_name: Optional[str] = None,
+    updated_by: Optional[int] = None,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """
+    Send a personalized WhatsApp text message via Meta Cloud API when configured,
+    or return a verified `wa.me` click-to-chat URL fallback. Never raises.
+    Automatically flags recipient numbers into `whatsapp_phone_statuses` only on Meta
+    non-WhatsApp / undeliverable recipient errors.
+    """
+    clean_phone = normalize_indian_phone(phone)
+    if not clean_phone:
+        return {
+            "status": "NO_PHONE",
+            "sent": False,
+            _KEY_WA_UNSUPPORTED: False,
+            "phone": None,
+            "wa_me_url": None,
+            "message": "Valid 10-digit customer mobile number is required for WhatsApp.",
+        }
+
+    shop_id = getattr(shop, "id", None)
+    existing_status = get_phone_whatsapp_status(db, shop_id, clean_phone) if shop_id else None
+    if existing_status is not None and existing_status.status == _STATUS_UNSUPPORTED and not force:
+        return {
+            "status": "SKIPPED_UNSUPPORTED",
+            "sent": False,
+            _KEY_WA_UNSUPPORTED: True,
+            "phone": clean_phone,
+            "reason": existing_status.failure_reason,
+            "wa_me_url": None,
+            "message": f"+91 {clean_phone} is flagged as non-WhatsApp. Update mobile number first.",
+        }
+
+    clean_body = sanitize_text(message_text, 1200)
+    if not clean_body:
+        return {
+            "status": "EMPTY_MESSAGE",
+            "sent": False,
+            _KEY_WA_UNSUPPORTED: False,
+            "phone": clean_phone,
+            "wa_me_url": None,
+            "message": "Message text cannot be empty.",
+        }
+
+    wa_me_url = f"https://wa.me/91{clean_phone}?text={quote(clean_body)}"
+
+    phone_number_id = (
+        (getattr(shop, "whatsapp_phone_number_id", None) if shop else None)
+        or settings.whatsapp_phone_number_id
+        or ""
+    ).strip()
+    access_token = (
+        (getattr(shop, "whatsapp_access_token", None) if shop else None)
+        or settings.whatsapp_access_token
+        or ""
+    ).strip()
+    api_version = (
+        (getattr(shop, "whatsapp_api_version", None) if shop else None)
+        or settings.whatsapp_api_version
+        or _DEFAULT_WA_VERSION
+    ).strip() or _DEFAULT_WA_VERSION
+
+    if not phone_number_id or not access_token:
+        return {
+            "status": "READY_CLIENT_SHARE",
+            "sent": False,
+            _KEY_WA_UNSUPPORTED: False,
+            "provider": "CLIENT_FALLBACK",
+            "phone": clean_phone,
+            "wa_me_url": wa_me_url,
+            "message": f"WhatsApp message prepared for +91 {clean_phone}. Click Open WhatsApp Web to send.",
+        }
+
+    try:
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+        }
+        msg_url = f"{_META_GRAPH_BASE}/{api_version}/{phone_number_id}/messages"
+        with httpx.Client(timeout=8.0) as client:
+            msg_resp = client.post(
+                msg_url,
+                headers=headers,
+                json={
+                    "messaging_product": "whatsapp",
+                    "to": f"91{clean_phone}",
+                    "type": "text",
+                    "text": {"preview_url": False, "body": clean_body},
+                },
+            )
+            if msg_resp.status_code >= 400:
+                code, reason = _extract_meta_error(msg_resp)
+                if shop_id and is_meta_non_whatsapp_error(code, reason):
+                    mark_phone_whatsapp_unsupported(
+                        db,
+                        shop_id=shop_id,
+                        phone=clean_phone,
+                        customer_name=customer_name,
+                        reason=reason,
+                        error_code=code,
+                        updated_by=updated_by,
+                    )
+                    db.commit()
+                    return {
+                        "status": "FAILED_UNSUPPORTED",
+                        "sent": False,
+                        _KEY_WA_UNSUPPORTED: True,
+                        "phone": clean_phone,
+                        "error_code": code,
+                        "reason": reason,
+                        "wa_me_url": None,
+                        "message": f"WhatsApp delivery failed: +91 {clean_phone} does not support WhatsApp and was flagged.",
+                    }
+                return {
+                    "status": "FAILED_RETRYABLE",
+                    "sent": False,
+                    _KEY_WA_UNSUPPORTED: False,
+                    "phone": clean_phone,
+                    "error_code": code,
+                    "error": reason,
+                    "wa_me_url": wa_me_url,
+                    "message": "WhatsApp Cloud API delivery failed temporarily; you can send via WhatsApp Web.",
+                }
+
+            if existing_status is not None and existing_status.status == _STATUS_UNSUPPORTED and shop_id:
+                clear_phone_whatsapp_unsupported(
+                    db,
+                    shop_id=shop_id,
+                    phone=clean_phone,
+                    updated_by=updated_by,
+                )
+                db.commit()
+
+            msg_json = msg_resp.json()
+            messages = msg_json.get("messages") if isinstance(msg_json, dict) else None
+            msg_id = messages[0].get("id") if isinstance(messages, list) and messages else None
+            return {
+                "status": "SENT",
+                "sent": True,
+                _KEY_WA_UNSUPPORTED: False,
+                "provider": "META_CLOUD_API",
+                "phone": clean_phone,
+                "message_id": msg_id,
+                "wa_me_url": wa_me_url,
+                "message": f"WhatsApp message sent via Cloud API to +91 {clean_phone}.",
+            }
+    except Exception as exc:
+        logger.warning("WhatsApp text dispatch exception for %s: %s", clean_phone, exc)
+        return {
+            "status": "FAILED_RETRYABLE",
+            "sent": False,
+            _KEY_WA_UNSUPPORTED: False,
+            "phone": clean_phone,
+            "wa_me_url": wa_me_url,
+            "error": str(exc)[:200],
+            "message": "WhatsApp Cloud API encountered a temporary issue; use Open WhatsApp Web.",
         }

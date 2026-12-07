@@ -1,7 +1,7 @@
 import api from './client';
 import { buildRegisterPayload, GeneratedCredentials } from '../utils/registerPayload';
 import { INVENTORY_PAGE_SIZE, MAX_PRODUCTS_LIMIT, parseTotalCount } from '../utils/pagination';
-import { Product, Sale, Purchase, Expense, ShopSettings, OCRCandidate, DashboardSummary, RefillRecommendation, AnalyticsData, InvoiceReturnLookup, SalesReturn, SalesReturnCreatePayload, PriceList, IamUser, AgriDoctorCrop, AgriDoctorAdvisory, PublicAgriQuestionResponse, AgriDoctorDiagnosisResponse, SegmentSummaryResponse, CampaignTemplate, MarketingCampaign, EWayBillGeneratePayload, EWayBillGenerateResponse, StoreNotificationsResponse, FarmerLookupResponse, AccountingExportSummary, GstProductsReportResponse, CustomerLeaderboardResponse, WhatsAppDispatchResult, WhatsAppUnsupportedEntry } from '../types';
+import { Product, Sale, Purchase, Expense, ShopSettings, OCRCandidate, DashboardSummary, RefillRecommendation, AnalyticsData, InvoiceReturnLookup, SalesReturn, SalesReturnCreatePayload, PriceList, IamUser, AgriDoctorCrop, AgriDoctorAdvisory, PublicAgriQuestionResponse, AgriDoctorDiagnosisResponse, SegmentSummaryResponse, CampaignTemplate, MarketingCampaign, EWayBillGeneratePayload, EWayBillGenerateResponse, StoreNotificationsResponse, FarmerLookupResponse, AccountingExportSummary, GstProductsReportResponse, CustomerLeaderboardResponse, WhatsAppDispatchResult, WhatsAppUnsupportedEntry, FarmersDirectoryResponse, FarmerAiInsightsResponse, FarmerWhatsAppSendResponse } from '../types';
 
 export type RegisterPayload = ReturnType<typeof buildRegisterPayload>;
 
@@ -907,6 +907,29 @@ export const ewayBillApi = {
       eway_bill_date: string;
       message: string;
     }>(`/eway-bill/sales/${saleId}/number`, { eway_bill_no });
+    return res.data;
+  },
+};
+
+export const farmersApi = {
+  list: async (params?: { search?: string; segment?: string; limit?: number; offset?: number }) => {
+    const res = await api.get<FarmersDirectoryResponse>('/farmers', { params });
+    return res.data;
+  },
+  getAiInsights: async (farmerKey: string) => {
+    const res = await api.post<FarmerAiInsightsResponse>(
+      `/farmers/${encodeURIComponent(farmerKey)}/ai-insights`
+    );
+    return res.data;
+  },
+  sendWhatsApp: async (
+    farmerKey: string,
+    payload: { message: string; phone?: string; force?: boolean }
+  ) => {
+    const res = await api.post<FarmerWhatsAppSendResponse>(
+      `/farmers/${encodeURIComponent(farmerKey)}/whatsapp`,
+      payload
+    );
     return res.data;
   },
 };

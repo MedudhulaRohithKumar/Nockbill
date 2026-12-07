@@ -4725,6 +4725,235 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertTrue(retry_wa.json()["sent"])
         self.assertEqual(retry_wa.json()["phone"], new_good_phone)
 
+    def test_farmers_info_directory_ai_predictions_and_whatsapp_messaging(self):
+        # 1. Seed products in Shop A (Pesticide + Micronutrients + Seeds)
+        pest_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Ridomil Gold 250g",
+                "company_name": "Syngenta",
+                "trade_name": "Metalaxyl-M + Mancozeb",
+                "category": "Pesticide",
+                "unit": "Packets",
+                "purchase_price": "400",
+                "selling_price": "520",
+                "current_stock": "20",
+                "batch_number": "RDM-01",
+                "expiry_date": "2028-05-01",
+                "gst_rate": "18",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(pest_res.status_code, 201, pest_res.text)
+        pest_id = pest_res.json()["id"]
+
+        micro_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Zinc EDTA 12% Chelated",
+                "company_name": "Yara",
+                "trade_name": "Zinc EDTA",
+                "category": "Micronutrients",
+                "unit": "Packets",
+                "purchase_price": "260",
+                "selling_price": "350",
+                "current_stock": "15",
+                "batch_number": "ZN-01",
+                "expiry_date": "2028-09-01",
+                "gst_rate": "5",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(micro_res.status_code, 201, micro_res.text)
+
+        seed_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Mahyco Bt Cotton Seed",
+                "company_name": "Mahyco",
+                "trade_name": "Cotton Hybrid Seed",
+                "category": "Seeds",
+                "unit": "Packets",
+                "purchase_price": "700",
+                "selling_price": "864",
+                "current_stock": "25",
+                "batch_number": "MHY-01",
+                "expiry_date": "2028-03-01",
+                "gst_rate": "0",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(seed_res.status_code, 201, seed_res.text)
+        seed_id = seed_res.json()["id"]
+
+        # Shop B product + farmer (for strict tenant isolation check)
+        prod_b = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Shop B Isolated Urea",
+                "company_name": "IFFCO",
+                "category": "Fertilizer",
+                "unit": "Bags",
+                "purchase_price": "240",
+                "selling_price": "266",
+                "current_stock": "30",
+                "batch_number": "SB-01",
+            },
+            headers=self.owner_b_headers,
+        ).json()
+        self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Tenant B Secret Farmer",
+                "customer_phone": "9000099999",
+                "payment_method": "CASH",
+                "items": [{"product_id": prod_b["id"], "product_name": prod_b["product_name"], "quantity": 2, "price": 266, "gst_rate": 5}],
+            },
+            headers=self.owner_b_headers,
+        )
+
+        # 2. Seed two farmers in Shop A (one with Cotton + Khata due + Pesticide + Seed purchases)
+        farmer_phone = "9811223344"
+        s1 = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Ramesh Kumar Deshmukh",
+                "customer_phone": farmer_phone,
+                "customer_address": "Warangal East, Telangana",
+                "customer_crops": "Cotton, Chilli",
+                "payment_method": "CREDIT",
+                "items": [
+                    {"product_id": seed_id, "product_name": "Mahyco Bt Cotton Seed", "quantity": 4, "price": 864, "gst_rate": 0},
+                    {"product_id": pest_id, "product_name": "Ridomil Gold 250g", "quantity": 2, "price": 520, "gst_rate": 18},
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(s1.status_code, 201, s1.text)
+
+        # 3. Verify GET /api/farmers returns full profile, search works, segment filters work, & Shop B isolated
+        dir_resp = self.client.get("/api/farmers", headers=self.owner_a_headers)
+        self.assertEqual(dir_resp.status_code, 200, dir_resp.text)
+        dir_data = dir_resp.json()
+        farmer_names = [f["customer_name"] for f in dir_data["farmers"]]
+        self.assertIn("Ramesh Kumar Deshmukh", farmer_names)
+        self.assertNotIn("Tenant B Secret Farmer", farmer_names)
+
+        search_resp = self.client.get(
+            "/api/farmers",
+            params={"search": "Deshmukh", "segment": "khata_due"},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(search_resp.status_code, 200)
+        self.assertEqual(search_resp.json()["total"], 1)
+        f_entry = search_resp.json()["farmers"][0]
+        self.assertEqual(f_entry["customer_phone"], farmer_phone)
+        self.assertEqual(f_entry["customer_address"], "Warangal East, Telangana")
+        self.assertIn("Cotton", f_entry["crops"])
+        self.assertGreater(f_entry["outstanding_balance"], 0)
+        self.assertTrue(len(f_entry["top_products"]) >= 2)
+        self.assertTrue(len(f_entry["used_molecules"]) >= 1)
+        self.assertTrue(bool(f_entry["quick_prediction"]))
+
+        # 4. AI Purchase Analysis & Predictions endpoint
+        ai_resp = self.client.post(f"/api/farmers/{farmer_phone}/ai-insights", headers=self.owner_a_headers)
+        self.assertEqual(ai_resp.status_code, 200, ai_resp.text)
+        ai_data = ai_resp.json()
+        self.assertEqual(ai_data["farmer_key"], farmer_phone)
+        self.assertTrue(len(ai_data["next_purchase_predictions"]) >= 1)
+        self.assertTrue(len(ai_data["resistance_alerts"]) >= 1)
+        self.assertIn("Zinc EDTA 12% Chelated", [r["product_name"] for r in ai_data["recommended_in_stock_products"]])
+        self.assertIn("Deshmukh" if "Deshmukh" in ai_data["whatsapp_draft"] else "Ramesh", ai_data["whatsapp_draft"])
+
+        # 5. Direct WhatsApp send: READY_CLIENT_SHARE without Meta token -> then SENT -> then FAILED_UNSUPPORTED
+        wa_fallback = self.client.post(
+            f"/api/farmers/{farmer_phone}/whatsapp",
+            json={"message": ai_data["whatsapp_draft"]},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(wa_fallback.status_code, 200, wa_fallback.text)
+        self.assertEqual(wa_fallback.json()["status"], "READY_CLIENT_SHARE")
+        self.assertIn(f"https://wa.me/91{farmer_phone}?text=", wa_fallback.json()["wa_me_url"])
+
+        # Configure Meta Cloud API credentials cleanly and test Meta send + 131026 unsupported flagging
+        self.client.put(
+            "/api/settings",
+            json={
+                "whatsapp_phone_number_id": "9988776655",
+                "whatsapp_access_token": "EAAG-FARMER-WA-TOKEN",
+                "whatsapp_api_version": "v21.0",
+            },
+            headers=self.owner_a_headers,
+        )
+
+        class _FakeResp:
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self._payload = payload
+                self.text = str(payload)
+
+            def json(self):
+                return self._payload
+
+        def _make_wa_client_cls(post_fn):
+            class _FakeWaClient:
+                def __init__(self, *args, **kwargs):
+                    pass
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, exc_type, exc, tb):
+                    return False
+
+                def post(self, url, **kwargs):
+                    return post_fn(url, **kwargs)
+
+            return _FakeWaClient
+
+        with patch(
+            "app.services.whatsapp_service.httpx.Client",
+            _make_wa_client_cls(lambda url, **kw: _FakeResp(200, {"messages": [{"id": "wamid.FARMER_OK"}]})),
+        ):
+            wa_sent = self.client.post(
+                f"/api/farmers/{farmer_phone}/whatsapp",
+                json={"message": "Fresh fertilizer stock arrived at counter."},
+                headers=self.owner_a_headers,
+            )
+        self.assertEqual(wa_sent.status_code, 200, wa_sent.text)
+        self.assertTrue(wa_sent.json()["sent"])
+        self.assertEqual(wa_sent.json()["status"], "SENT")
+
+        with patch(
+            "app.services.whatsapp_service.httpx.Client",
+            _make_wa_client_cls(
+                lambda url, **kw: _FakeResp(
+                    400,
+                    {"error": {"code": 131026, "message": "Message undeliverable", "error_data": {"details": "Not on WhatsApp"}}},
+                )
+            ),
+        ):
+            wa_fail = self.client.post(
+                f"/api/farmers/{farmer_phone}/whatsapp",
+                json={"message": "Checking WhatsApp deliverability."},
+                headers=self.owner_a_headers,
+            )
+        self.assertEqual(wa_fail.status_code, 200, wa_fail.text)
+        self.assertEqual(wa_fail.json()["status"], "FAILED_UNSUPPORTED")
+        self.assertTrue(wa_fail.json()["whatsapp_unsupported"])
+
+        flagged_list = self.client.get(
+            "/api/farmers",
+            params={"segment": "wa_unsupported"},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(flagged_list.status_code, 200)
+        self.assertTrue(any(f["customer_phone"] == farmer_phone for f in flagged_list.json()["farmers"]))
+
+        # Cross-tenant isolation check: Shop B cannot inspect Shop A farmer AI or send WA
+        cross_ai = self.client.post(f"/api/farmers/{farmer_phone}/ai-insights", headers=self.owner_b_headers)
+        self.assertEqual(cross_ai.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

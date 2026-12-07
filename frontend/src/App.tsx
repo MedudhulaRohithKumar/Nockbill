@@ -24,6 +24,7 @@ const SalesReturnPage = lazy(() => import('./pages/SalesReturnPage').then(m => (
 const PriceListsPage = lazy(() => import('./pages/PriceListsPage').then(m => ({ default: m.PriceListsPage })));
 const KhataPage = lazy(() => import('./pages/KhataPage').then(m => ({ default: m.KhataPage })));
 const MarketingPage = lazy(() => import('./pages/MarketingPage').then(m => ({ default: m.MarketingPage })));
+const FarmersInfoPage = lazy(() => import('./pages/FarmersInfoPage').then(m => ({ default: m.FarmersInfoPage })));
 
 const RouteLoading: React.FC = () => (
   <OrbitalLoader
@@ -117,6 +118,10 @@ const ROUTE_META: Record<string, { title: string; description: string }> = {
     title: 'Farmer Khata & Form O — NockBill Solutions',
     description: 'Farmer credit ledger, supplier payables, cashier shift handover, and statutory Form O register.',
   },
+  '/farmers': {
+    title: 'Farmers Info & AI Insights — NockBill Solutions',
+    description: 'Searchable farmer directory with instant hover preview, AI purchase predictions, and direct WhatsApp messaging.',
+  },
   '/campaigns': {
     title: 'WhatsApp Broadcast — NockBill Solutions',
     description: 'Seasonal English crop advisory and farmer payment reminder WhatsApp broadcasts.',
@@ -198,6 +203,7 @@ export const App: React.FC = () => {
                   <Route path="/returns" element={<PermissionRoute permission="returns"><SalesReturnPage /></PermissionRoute>} />
                   <Route path="/sales-returns" element={<PermissionRoute permission="returns"><SalesReturnPage /></PermissionRoute>} />
                   <Route path="/khata" element={<PermissionRoute permission="khata"><KhataPage /></PermissionRoute>} />
+                  <Route path="/farmers" element={<ErrorBoundary><FarmersInfoPage /></ErrorBoundary>} />
                   <Route path="/campaigns" element={<PermissionRoute permission="whatsapp_broadcast"><MarketingPage /></PermissionRoute>} />
                   <Route path="/marketing" element={<PermissionRoute permission="whatsapp_broadcast"><MarketingPage /></PermissionRoute>} />
                   <Route path="/inventory" element={<PermissionRoute permission="inventory_view"><InventoryPage /></PermissionRoute>} />

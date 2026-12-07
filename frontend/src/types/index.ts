@@ -898,4 +898,132 @@ export interface GstProductsReportResponse {
   slabs: GstSlabProductGroup[];
 }
 
+export interface FarmerTopProduct {
+  product_id?: number | null;
+  product_name: string;
+  purchase_count: number;
+  total_qty: number;
+  total_spend: number;
+}
+
+export interface FarmerRecentSaleItem {
+  product_id?: number | null;
+  product_name: string;
+  trade_name?: string | null;
+  quantity: number;
+  unit?: string | null;
+  total: number;
+}
+
+export interface FarmerRecentSale {
+  id: number;
+  invoice_number: string;
+  sale_date: string;
+  payment_method: string;
+  grand_total: number;
+  items: FarmerRecentSaleItem[];
+}
+
+export interface FarmerDirectoryEntry {
+  farmer_key: string;
+  customer_name: string;
+  customer_phone?: string | null;
+  customer_address?: string | null;
+  customer_aadhar?: string | null;
+  customer_gstin?: string | null;
+  crops: string[];
+  total_spend: number;
+  bill_count: number;
+  avg_bill_value: number;
+  outstanding_balance: number;
+  total_paid_khata: number;
+  first_visit_date: string;
+  last_visit_date: string;
+  days_since_last_visit: number;
+  loyalty_tier: string;
+  visit_urgency: string;
+  avg_days_between_visits?: number | null;
+  predicted_next_visit_date?: string | null;
+  estimated_next_basket_value: number;
+  quick_prediction: string;
+  top_products: FarmerTopProduct[];
+  used_molecules: FarmerUsedMolecule[];
+  recent_sales: FarmerRecentSale[];
+  whatsapp_supported: boolean;
+  whatsapp_unsupported: boolean;
+  whatsapp_failure_reason?: string | null;
+  whatsapp_failed_at?: string | null;
+  whatsapp_me_url?: string | null;
+}
+
+export interface FarmersDirectorySummary {
+  total_farmers: number;
+  vip_count: number;
+  khata_due_count: number;
+  reorder_due_count: number;
+  whatsapp_ready_count: number;
+  whatsapp_unsupported_count: number;
+  total_khata_outstanding: number;
+}
+
+export interface FarmersDirectoryResponse {
+  summary: FarmersDirectorySummary;
+  total: number;
+  limit: number;
+  offset: number;
+  farmers: FarmerDirectoryEntry[];
+}
+
+export interface FarmerAiPredictionItem {
+  item_or_category: string;
+  category: string;
+  confidence: string;
+  reason: string;
+  suggested_timing: string;
+}
+
+export interface FarmerRecommendedProduct {
+  product_id: number;
+  product_name: string;
+  trade_name?: string | null;
+  category: string;
+  batch_number?: string | null;
+  expiry_date?: string | null;
+  selling_price: number;
+  current_stock: number;
+  unit: string;
+}
+
+export interface FarmerAiInsightsResponse {
+  farmer_key: string;
+  customer_name: string;
+  ai_provider: string;
+  generated_at: string;
+  loyalty_tier: string;
+  visit_urgency: string;
+  predicted_next_visit_date?: string | null;
+  estimated_next_basket_value: number;
+  summary: string;
+  next_purchase_predictions: FarmerAiPredictionItem[];
+  recommended_in_stock_products: FarmerRecommendedProduct[];
+  resistance_alerts: string[];
+  agronomic_tips: string[];
+  khata_risk_note: string;
+  whatsapp_draft: string;
+}
+
+export interface FarmerWhatsAppSendResponse {
+  status: string;
+  sent: boolean;
+  whatsapp_unsupported: boolean;
+  provider?: string;
+  phone?: string | null;
+  wa_me_url?: string | null;
+  message_id?: string | null;
+  reason?: string | null;
+  error_code?: string | null;
+  error?: string | null;
+  message: string;
+}
+
 

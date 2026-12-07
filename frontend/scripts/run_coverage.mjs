@@ -512,6 +512,24 @@ async function runFrontendSuite() {
   totalAssertions += 6;
   console.log('✓ [Test 3q] Leaderboard, Mobile Recommended POS, WhatsApp Auto-PDF, Non-WA Manager, PDF Viewer, Collapsible Sidebar & Godown Removal verified');
 
+  // Test 3r: Dedicated Farmers Info Tile, Hover All-Info Preview, Search, AI Purchase Predictions & WhatsApp Dispatch
+  const farmersTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/FarmersInfoPage.tsx'), 'utf8');
+  assert.ok(
+    appLayoutTsx.includes("to: '/farmers'") &&
+      appLayoutTsx.includes("label: 'Farmers Info'") &&
+      appTsx.includes('path="/farmers"') &&
+      apiIndexTs.includes('export const farmersApi') &&
+      farmersTsx.includes('farmers-search-input') &&
+      farmersTsx.includes('hoveredFarmer') &&
+      farmersTsx.includes('LIVE HOVER PREVIEW') &&
+      farmersTsx.includes('getAiInsights') &&
+      farmersTsx.includes('sendWhatsApp') &&
+      farmersTsx.includes('farmer-wa-message'),
+    'Farmers Info tile, route, API client, search, hover preview card, AI insights, and WhatsApp sender must be wired'
+  );
+  totalAssertions += 1;
+  console.log('✓ [Test 3r] Farmers Info tile, hover preview, search, AI predictions & WhatsApp verified');
+
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;
   console.log(`✓ [Test 3c] Executed frontend TypeScript runtime unit tests (${runtimeAssertions} assertions passed)`);
