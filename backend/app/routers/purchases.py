@@ -17,9 +17,9 @@ from app.reports.invoice_pdf import generate_purchase_pdf
 from app.utils.auth import get_current_user, get_user_shop_id, require_permission
 from app.utils.errors import internal_server_error
 from app.utils.helpers import (
+    build_pdf_filename,
     sanitize_text,
     sanitize_code,
-    sanitize_download_filename,
     validate_gstin,
     resolve_trade_name,
 )
@@ -387,7 +387,12 @@ def download_purchase_pdf(
 
     pdf_bytes = generate_purchase_pdf(purchase, shop)
     inv_name = purchase.invoice_number or f"PO-{purchase.id}"
-    filename = sanitize_download_filename(f"Purchase_{inv_name}.pdf", fallback=f"Purchase_{purchase.id}.pdf")
+    filename = build_pdf_filename(
+        "Purchase_Bill",
+        shop.shop_name,
+        identifier=inv_name,
+        generated_on=purchase.purchase_date,
+    )
     disposition = "inline" if inline else "attachment"
     return StreamingResponse(
         io.BytesIO(pdf_bytes),

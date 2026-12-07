@@ -17,6 +17,7 @@ from app.models.models import ShopSettings, AuditLog, AuditAction, User
 from app.schemas.schemas import ShopSettingsUpdate, ShopSettingsResponse
 from app.reports.ledger_pdfs import generate_thermal_test_slip_pdf, generate_upi_standee_pdf
 from app.utils.auth import get_current_user, get_user_shop_id, is_owner, require_owner
+from app.utils.helpers import build_pdf_filename
 
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
@@ -86,6 +87,10 @@ def _serialize_settings(shop: ShopSettings) -> dict:
         "invoice_show_batch_expiry": _bool_or_default(shop, "invoice_show_batch_expiry", True),
         "invoice_show_hsn": _bool_or_default(shop, "invoice_show_hsn", True),
         "subscription_status": _g("subscription_status") or "TRIAL",
+        "whatsapp_auto_send_invoice": _bool_or_default(shop, "whatsapp_auto_send_invoice", True),
+        "whatsapp_phone_number_id": _g("whatsapp_phone_number_id"),
+        "whatsapp_api_version": _g("whatsapp_api_version") or "v21.0",
+        "whatsapp_token_configured": bool((_g("whatsapp_access_token") or "").strip()),
     }
 
 
@@ -117,6 +122,9 @@ def update_settings(
                 raise HTTPException(status_code=400, detail="Invalid logo image format.")
             if len(raw_logo) > 700_000:
                 raise HTTPException(status_code=400, detail="Logo image is too large (max 500 KB).")
+        if field == "whatsapp_access_token" and not (value or "").strip():
+            # Preserve existing stored token unless explicitly replaced with a non-empty token
+            continue
         if hasattr(shop, field):
             setattr(shop, field, value)
     db.add(AuditLog(
@@ -275,10 +283,11 @@ def download_thermal_test_slip_pdf(
     shop = _get_or_create_settings(db, current_user)
     pdf_bytes = generate_thermal_test_slip_pdf(shop, printer_port=port)
     disp = "inline" if inline else "attachment"
+    fname = build_pdf_filename("ESC_POS_80mm_Test_Slip", shop.shop_name)
     return StreamingResponse(
         BytesIO(pdf_bytes),
         media_type="application/pdf",
-        headers={"Content-Disposition": f'{disp}; filename="ESC_POS_80mm_Test_Slip.pdf"'},
+        headers={"Content-Disposition": f'{disp}; filename="{fname}"'},
     )
 
 
@@ -292,10 +301,11 @@ def download_upi_standee_pdf(
     shop = _get_or_create_settings(db, current_user)
     pdf_bytes = generate_upi_standee_pdf(shop)
     disp = "inline" if inline else "attachment"
+    fname = build_pdf_filename("Merchant_UPI_Standee", shop.shop_name)
     return StreamingResponse(
         BytesIO(pdf_bytes),
         media_type="application/pdf",
-        headers={"Content-Disposition": f'{disp}; filename="Merchant_UPI_Standee.pdf"'},
+        headers={"Content-Disposition": f'{disp}; filename="{fname}"'},
     )
 
 

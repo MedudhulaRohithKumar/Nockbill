@@ -600,7 +600,7 @@ export const SubscriptionPaymentPage: React.FC = () => {
                     <span>
                       <strong>Fertilizer DBT Aadhaar Sync</strong>
                       <br />
-                      <span className="text-[11px] text-slate-400">Multi-godown stock transfer & POS sync</span>
+                      <span className="text-[11px] text-slate-400">Multi-counter stock &amp; POS sync</span>
                     </span>
                   </li>
                   <li className="flex items-start gap-2 bg-[#091410] p-2.5 rounded-lg border border-emerald-950/80">

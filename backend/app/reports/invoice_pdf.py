@@ -20,7 +20,7 @@ from reportlab.platypus import (
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER, TA_RIGHT, TA_LEFT
 from reportlab.lib.colors import HexColor
-from app.utils.helpers import escape_pdf_text as _esc
+from app.utils.helpers import escape_pdf_text as _esc, format_bill_issuer
 
 
 GREEN = HexColor("#1B5E20")
@@ -259,6 +259,7 @@ def generate_invoice_pdf(sale, shop) -> bytes:
         status_tag = "(KHATA DUE)" if pm_str.upper() == "CREDIT" else "(PAID)"
         status_color = "#B45309" if pm_str.upper() == "CREDIT" else "#2E7D32"
 
+    issuer_label = format_bill_issuer(getattr(sale, "creator", None))["billed_by"] or "Shop Counter"
     invoice_data = [
         [
             Paragraph(f"<b>Bill / Invoice No:</b> <font color='#1B5E20'><b>{_esc(inv_num)}</b></font>", styles["Normal"]),
@@ -270,7 +271,7 @@ def generate_invoice_pdf(sale, shop) -> bytes:
         ],
         [
             Paragraph(f"<b>Payment Mode:</b> {_esc(pm_display)} <font color='{status_color}'>{status_tag}</font>", styles["Normal"]),
-            Paragraph(f"<b>Bill Ref ID:</b> #{sale.id:05d}", _header_style(9, align=TA_RIGHT, bold=False, color=DARK_TEXT)),
+            Paragraph(f"<b>Billed By:</b> {_esc(issuer_label)} | <b>Ref:</b> #{sale.id:05d}", _header_style(9, align=TA_RIGHT, bold=False, color=DARK_TEXT)),
         ],
     ]
 

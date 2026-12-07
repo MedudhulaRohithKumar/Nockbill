@@ -147,6 +147,11 @@ class Settings(BaseSettings):
     # Never hard-code secrets; supply via GOOGLE_CLIENT_SECRET env var if ever required.
     google_client_secret: str = ""
 
+    # WhatsApp Cloud API (Optional default fallback; shop-level config takes precedence)
+    whatsapp_phone_number_id: str = ""
+    whatsapp_access_token: str = ""
+    whatsapp_api_version: str = "v21.0"
+
     # File Upload
     max_image_size_mb: int = 10
     upload_dir: str = "uploads"

@@ -24,15 +24,18 @@ from app.models.models import (
     SalesReturnItem,
     ShopSettings,
     User,
+    WhatsAppPhoneStatus,
 )
 from app.reports.accounting_export import (
     generate_busy_accounting_excel,
     generate_tally_prime_xml,
 )
 from app.reports.ledger_pdfs import generate_structured_table_pdf
+from app.routers.khata import _extract_credit_component, _extract_credit_return_component
 from app.schemas.schemas import GstReportRow, GstReportSummary
+from app.services.whatsapp_service import normalize_indian_phone
 from app.utils.auth import get_current_user, get_effective_permissions, get_user_shop_id, is_owner, require_permission
-from app.utils.helpers import sanitize_download_filename
+from app.utils.helpers import build_pdf_filename, format_bill_issuer, sanitize_download_filename
 from app.utils.stock_sync import normalize_category_name
 
 router = APIRouter(prefix="/api/reports", tags=["Reports"])
@@ -64,6 +67,16 @@ _KEY_UNIT = "unit"
 _KEY_LAST_SOLD_DATE = "last_sold_date"
 _KEY_INVOICE_COUNT = "invoice_count"
 _KEY_GST_RATE = "gst_rate"
+_KEY_BILL_COUNT = "bill_count"
+_KEY_TOTAL_SPEND = "total_spend"
+_KEY_AVG_BILL_VALUE = "avg_bill_value"
+_KEY_DAYS_LAST_VISIT = "days_since_last_visit"
+_KEY_OUTSTANDING_KHATA = "outstanding_khata"
+_KEY_LAST_PURCHASE_DATE = "last_purchase_date"
+_KEY_LAST_SALE_DT = "last_sale_dt"
+_KEY_CUSTOMER_KEY = "customer_key"
+_PREFIX_PHONE = "PHONE:"
+_PREFIX_NAME = "NAME:"
 _TWO_PLACES = Decimal("0.01")
 _ZERO_DEC = Decimal("0")
 _NOTIF_CAT_INVENTORY = "Inventory"
@@ -687,6 +700,243 @@ def gst_products_report(
     )
 
 
+def _relationship_tier_for_spend(net_spend: Decimal) -> str:
+    if net_spend >= Decimal("50000"):
+        return "PLATINUM"
+    if net_spend >= Decimal("20000"):
+        return "GOLD"
+    if net_spend >= Decimal("5000"):
+        return "SILVER"
+    return "REGULAR"
+
+
+def _build_customer_leaderboard_data(
+    db: Session,
+    shop_id: int,
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+    sort_by: str = _KEY_TOTAL_SPEND,
+    limit: int = 50,
+) -> Dict[str, Any]:
+    """
+    Aggregate top-purchasing named/registered customers for relationship management.
+    Excludes anonymous walk-in bills without a mobile number or real customer name.
+    """
+    q_sales = db.query(Sale).options(selectinload(Sale.items)).filter(Sale.shop_id == shop_id)
+    if from_date and to_date:
+        q_sales = q_sales.filter(
+            Sale.sale_date >= _ist_start_to_utc_naive(from_date),
+            Sale.sale_date <= _ist_end_to_utc_naive(to_date),
+        )
+    sales = q_sales.order_by(Sale.sale_date.desc()).all()
+
+    q_returns = db.query(SalesReturn).options(selectinload(SalesReturn.sale)).filter(SalesReturn.shop_id == shop_id)
+    if from_date and to_date:
+        q_returns = q_returns.filter(
+            SalesReturn.return_date >= _ist_start_to_utc_naive(from_date),
+            SalesReturn.return_date <= _ist_end_to_utc_naive(to_date),
+        )
+    returns = q_returns.all()
+
+    repayments = (
+        db.query(KhataPayment)
+        .filter(
+            KhataPayment.shop_id == shop_id,
+            KhataPayment.ledger_type == "CUSTOMER",
+        )
+        .all()
+    )
+    all_products = db.query(Product.id, Product.category).filter(Product.shop_id == shop_id).all()
+    prod_cat_map = {pid: normalize_category_name(cat or "Fertilizer") for pid, cat in all_products}
+
+    wa_rows = (
+        db.query(WhatsAppPhoneStatus)
+        .filter(
+            WhatsAppPhoneStatus.shop_id == shop_id,
+            WhatsAppPhoneStatus.status == "UNSUPPORTED",
+        )
+        .all()
+    )
+    wa_map = {r.phone: r for r in wa_rows}
+
+    generic_names = {"walk-in cash customer", "walk-in customer", "walk-in farmer", "farmer", "cash customer / farmer", ""}
+    now_ist = datetime.now(_IST)
+    buckets: Dict[str, Dict[str, Any]] = {}
+
+    for s in sales:
+        phone = normalize_indian_phone(s.customer_phone)
+        cname = (s.customer_name or "").strip()
+        if not phone and cname.lower() in generic_names:
+            continue
+        key = f"{_PREFIX_PHONE}{phone}" if phone else f"{_PREFIX_NAME}{cname.lower()}"
+        entry = buckets.get(key)
+        if not entry:
+            entry = {
+                _KEY_CUSTOMER_KEY: key,
+                "customer_name": cname if cname.lower() not in generic_names else f"Farmer {phone}",
+                "customer_phone": phone or None,
+                "customer_address": getattr(s, "customer_address", None),
+                _KEY_BILL_COUNT: 0,
+                "gross_spend": _ZERO_DEC,
+                "returned_total": _ZERO_DEC,
+                "credit_billed": _ZERO_DEC,
+                "credit_repaid": _ZERO_DEC,
+                _KEY_LAST_SALE_DT: s.sale_date,
+                "cat_spend": {},
+                "prod_qty": {},
+                "crops_set": set(),
+            }
+            buckets[key] = entry
+        elif cname and cname.lower() not in generic_names and entry["customer_name"].startswith("Farmer "):
+            entry["customer_name"] = cname
+        if not entry["customer_address"] and getattr(s, "customer_address", None):
+            entry["customer_address"] = s.customer_address
+
+        entry[_KEY_BILL_COUNT] += 1
+        grand = Decimal(str(s.grand_total or 0)).quantize(_TWO_PLACES)
+        entry["gross_spend"] += grand
+        entry["credit_billed"] += _extract_credit_component(s)
+        if s.sale_date and (entry[_KEY_LAST_SALE_DT] is None or s.sale_date > entry[_KEY_LAST_SALE_DT]):
+            entry[_KEY_LAST_SALE_DT] = s.sale_date
+
+        if s.customer_crops:
+            for cp in str(s.customer_crops).split(","):
+                cleaned_cp = cp.strip()
+                if cleaned_cp:
+                    entry["crops_set"].add(cleaned_cp)
+
+        for it in s.items or []:
+            cat = prod_cat_map.get(it.product_id, "Fertilizer") if it.product_id else "Fertilizer"
+            line_tot = Decimal(str(it.total or 0)).quantize(_TWO_PLACES)
+            entry["cat_spend"][cat] = entry["cat_spend"].get(cat, _ZERO_DEC) + line_tot
+            pname = (it.product_name or "").strip()
+            if pname:
+                entry["prod_qty"][pname] = entry["prod_qty"].get(pname, _ZERO_DEC) + Decimal(str(it.quantity or 0))
+
+    for ret in returns:
+        phone = normalize_indian_phone(ret.customer_phone or (ret.sale.customer_phone if ret.sale else None))
+        cname = (ret.customer_name or (ret.sale.customer_name if ret.sale else "") or "").strip()
+        key = f"{_PREFIX_PHONE}{phone}" if phone else f"{_PREFIX_NAME}{cname.lower()}"
+        entry = buckets.get(key)
+        if entry:
+            entry["returned_total"] += Decimal(str(ret.refund_grand_total or 0)).quantize(_TWO_PLACES)
+            entry["credit_billed"] = max(_ZERO_DEC, entry["credit_billed"] - _extract_credit_return_component(ret))
+
+    for rp in repayments:
+        phone = normalize_indian_phone(rp.party_phone)
+        cname = (rp.party_name or "").strip()
+        key = f"{_PREFIX_PHONE}{phone}" if phone else f"{_PREFIX_NAME}{cname.lower()}"
+        entry = buckets.get(key)
+        if entry:
+            entry["credit_repaid"] += Decimal(str(rp.amount or 0)).quantize(_TWO_PLACES)
+
+    rows: List[Dict[str, Any]] = []
+    total_revenue = _ZERO_DEC
+    repeat_buyers = 0
+
+    for entry in buckets.values():
+        net_spend = max(_ZERO_DEC, entry["gross_spend"] - entry["returned_total"]).quantize(_TWO_PLACES)
+        bills = int(entry[_KEY_BILL_COUNT])
+        if bills == 0:
+            continue
+        if bills >= 2:
+            repeat_buyers += 1
+        total_revenue += net_spend
+        avg_val = (net_spend / Decimal(bills)).quantize(_TWO_PLACES)
+        outstanding = max(_ZERO_DEC, entry["credit_billed"] - entry["credit_repaid"]).quantize(_TWO_PLACES)
+
+        last_dt = entry[_KEY_LAST_SALE_DT]
+        days_ago = 0
+        last_iso = None
+        if last_dt is not None:
+            dt_aware = last_dt.replace(tzinfo=timezone.utc) if last_dt.tzinfo is None else last_dt
+            last_iso = dt_aware.astimezone(_IST).date().isoformat()
+            days_ago = max(0, (now_ist.date() - dt_aware.astimezone(_IST).date()).days)
+
+        fav_cat = (
+            max(entry["cat_spend"].items(), key=lambda kv: kv[1])[0]
+            if entry["cat_spend"]
+            else "Fertilizer"
+        )
+        top_prods = [
+            name for name, _q in sorted(entry["prod_qty"].items(), key=lambda kv: -kv[1])[:3]
+        ]
+        wa_flag = wa_map.get(entry["customer_phone"]) if entry["customer_phone"] else None
+
+        rows.append({
+            _KEY_CUSTOMER_KEY: entry[_KEY_CUSTOMER_KEY],
+            "customer_name": entry["customer_name"],
+            "customer_phone": entry["customer_phone"],
+            "customer_address": entry["customer_address"],
+            _KEY_BILL_COUNT: bills,
+            _KEY_TOTAL_SPEND: float(net_spend),
+            _KEY_AVG_BILL_VALUE: float(avg_val),
+            _KEY_OUTSTANDING_KHATA: float(outstanding),
+            _KEY_LAST_PURCHASE_DATE: last_iso,
+            _KEY_DAYS_LAST_VISIT: days_ago,
+            "favorite_category": fav_cat,
+            "top_products": top_prods,
+            "crops": sorted(entry["crops_set"]),
+            "relationship_tier": _relationship_tier_for_spend(net_spend),
+            "whatsapp_unsupported": wa_flag is not None,
+            "whatsapp_failure_reason": wa_flag.failure_reason if wa_flag else None,
+        })
+
+    sort_key = (sort_by or _KEY_TOTAL_SPEND).strip().lower()
+    if sort_key == _KEY_BILL_COUNT:
+        rows.sort(key=lambda r: (-r[_KEY_BILL_COUNT], -r[_KEY_TOTAL_SPEND]))
+    elif sort_key == _KEY_AVG_BILL_VALUE:
+        rows.sort(key=lambda r: (-r[_KEY_AVG_BILL_VALUE], -r[_KEY_TOTAL_SPEND]))
+    elif sort_key == "recent":
+        rows.sort(key=lambda r: (r[_KEY_DAYS_LAST_VISIT], -r[_KEY_TOTAL_SPEND]))
+    else:
+        rows.sort(key=lambda r: (-r[_KEY_TOTAL_SPEND], -r[_KEY_BILL_COUNT]))
+
+    ranked = []
+    for idx, r in enumerate(rows[:limit], 1):
+        ranked.append({"rank": idx, **r})
+
+    top_10_rev = sum(Decimal(str(r[_KEY_TOTAL_SPEND])) for r in rows[:10])
+    top_10_pct = (
+        float((top_10_rev * Decimal("100") / total_revenue).quantize(_TWO_PLACES))
+        if total_revenue > _ZERO_DEC
+        else 0.0
+    )
+    top_buyer = ranked[0] if ranked else None
+    return {
+        "from_date": from_date.isoformat() if from_date else None,
+        "to_date": to_date.isoformat() if to_date else None,
+        "total_ranked_customers": len(rows),
+        "repeat_buyer_count": repeat_buyers,
+        "total_leaderboard_revenue": float(total_revenue),
+        "top_10_revenue_share_pct": top_10_pct,
+        "top_buyer_name": top_buyer["customer_name"] if top_buyer else None,
+        "top_buyer_spend": top_buyer[_KEY_TOTAL_SPEND] if top_buyer else 0.0,
+        "customers": ranked,
+    }
+
+
+@router.get("/customer-leaderboard")
+def get_customer_leaderboard(
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+    sort_by: Literal["total_spend", "bill_count", "avg_bill_value", "recent"] = "total_spend",
+    limit: int = Query(50, ge=1, le=500),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_REQUIRE_REPORTS_ACCESS),
+):
+    """Return top-purchasing customers ranked by spend, visits, or recency for VIP retention."""
+    shop_id = get_user_shop_id(current_user)
+    return _build_customer_leaderboard_data(
+        db=db,
+        shop_id=shop_id,
+        from_date=from_date,
+        to_date=to_date,
+        sort_by=sort_by,
+        limit=limit,
+    )
+
+
 # ─── Stock Report ─────────────────────────────────────────────────────────────
 
 @router.get("/stock")
@@ -991,9 +1241,14 @@ def dashboard_summary(
     near_expiry = near_expiry_query.count()
     near_expiry_prods = near_expiry_query.limit(10).all()
 
-    recent_sales_list = db.query(Sale).filter(
-        Sale.shop_id == shop_id
-    ).order_by(Sale.sale_date.desc()).limit(5).all()
+    recent_sales_list = (
+        db.query(Sale)
+        .options(selectinload(Sale.creator))
+        .filter(Sale.shop_id == shop_id)
+        .order_by(Sale.sale_date.desc())
+        .limit(5)
+        .all()
+    )
 
     def serialize_product(p: Product):
         return {
@@ -1025,6 +1280,7 @@ def dashboard_summary(
         if igst_val is None:
             igst_val = gst_val if is_inter else Decimal("0")
         cgst_val = Decimal("0") if is_inter else (gst_val / Decimal("2"))
+        issuer = format_bill_issuer(getattr(s, "creator", None))
         return {
             "id": s.id,
             "invoice_number": s.invoice_number,
@@ -1046,6 +1302,8 @@ def dashboard_summary(
             "grand_total": float(s.grand_total or 0),
             "status": "Completed",
             "notes": s.notes or "",
+            "created_by": s.created_by,
+            **issuer,
             "items": [],
         }
 
@@ -1593,7 +1851,7 @@ def export_report_pdf(
             col_widths_mm=[10, 32, 24, 52, 24, 22, 26],
             right_align_cols=[4, 5, 6],
         )
-        fname = f"Purchases_Register_{from_date or 'All'}.pdf"
+        fname = build_pdf_filename("Purchases_Register", shop.shop_name, from_date=from_date, to_date=to_date)
     elif rtype == "gst":
         gst_data = gst_report(
             month=None,
@@ -1644,7 +1902,7 @@ def export_report_pdf(
             col_widths_mm=[32, 42, 32, 28, 26, 30],
             right_align_cols=[2, 3, 4, 5],
         )
-        fname = f"GST_GSTR1_Report_{from_date or 'All'}.pdf"
+        fname = build_pdf_filename("GST_GSTR1_Summary", shop.shop_name, from_date=from_date, to_date=to_date)
     elif rtype == "gst_products":
         gst_prod_data = _build_gst_products_report(
             db=db,
@@ -1698,13 +1956,19 @@ def export_report_pdf(
             col_widths_mm=[8, 12, 46, 22, 18, 18, 22, 20, 24],
             right_align_cols=[5, 6, 7, 8],
         )
-        fname = f"GST_Products_{slab_tag}_{from_date or 'All'}.pdf"
+        fname = build_pdf_filename(
+            f"GST_Products_{slab_tag}",
+            shop.shop_name,
+            identifier=category if (category and category.upper() != "ALL") else None,
+            from_date=from_date,
+            to_date=to_date,
+        )
     elif rtype == "stock":
         stk = stock_report(from_date=from_date, to_date=to_date, skip=0, limit=500, db=db, current_user=current_user)
         items = stk.get("items") or []
         pdf_bytes = generate_structured_table_pdf(
             shop=shop,
-            document_title="GODOWN STOCK BALANCE & VALUATION REGISTER",
+            document_title="STOCK BALANCE & VALUATION REGISTER",
             subtitle=period_label,
             summary_metrics=[
                 ("Active SKUs", str(stk.get("total_items_count", len(items)))),
@@ -1728,7 +1992,7 @@ def export_report_pdf(
             col_widths_mm=[10, 56, 26, 26, 24, 22, 26],
             right_align_cols=[4, 5, 6],
         )
-        fname = f"Stock_Valuation_Report_{from_date or 'All'}.pdf"
+        fname = build_pdf_filename("Stock_Valuation_Report", shop.shop_name)
     elif rtype == "pnl":
         pnl_data = profit_loss(
             month=None,
@@ -1765,9 +2029,46 @@ def export_report_pdf(
             col_widths_mm=[48, 32, 74, 36],
             right_align_cols=[3],
         )
-        fname = f"Profit_Loss_Statement_{from_date or 'All'}.pdf"
+        fname = build_pdf_filename("Profit_Loss_Statement", shop.shop_name, from_date=from_date, to_date=to_date)
+    elif rtype == "customer_leaderboard":
+        lb = _build_customer_leaderboard_data(
+            db=db,
+            shop_id=shop_id,
+            from_date=from_date,
+            to_date=to_date,
+            limit=200,
+        )
+        lb_customers = lb.get("customers") or []
+        pdf_bytes = generate_structured_table_pdf(
+            shop=shop,
+            document_title="TOP PURCHASING CUSTOMERS LEADERBOARD",
+            subtitle=period_label,
+            summary_metrics=[
+                ("Ranked Customers", str(lb.get("total_ranked_customers", 0))),
+                ("Top Buyer", str(lb.get("top_buyer_name") or "-")),
+                ("Top 10 Share", f"{lb.get('top_10_revenue_share_pct', 0)}%"),
+                ("Total Revenue", f"Rs.{Decimal(str(lb.get('total_leaderboard_revenue', 0))):,.2f}"),
+            ],
+            headers=["Rank", "Customer Name", "Mobile", "Bills", "Tier", "Fav Category", "Last Visit", "Net Spend (Rs.)"],
+            rows=[
+                [
+                    f"#{c['rank']}",
+                    str(c["customer_name"]),
+                    str(c.get("customer_phone") or "-"),
+                    str(c[_KEY_BILL_COUNT]),
+                    str(c.get("relationship_tier") or "REGULAR"),
+                    str(c.get("favorite_category") or "Fertilizer"),
+                    str(c.get(_KEY_LAST_PURCHASE_DATE) or "-"),
+                    f"{Decimal(str(c[_KEY_TOTAL_SPEND])):,.2f}",
+                ]
+                for c in lb_customers
+            ],
+            col_widths_mm=[12, 42, 26, 12, 20, 26, 22, 30],
+            right_align_cols=[3, 7],
+        )
+        fname = build_pdf_filename("Customer_Leaderboard", shop.shop_name, from_date=from_date, to_date=to_date)
     else:
-        q = db.query(Sale).filter(Sale.shop_id == shop_id)
+        q = db.query(Sale).options(selectinload(Sale.creator)).filter(Sale.shop_id == shop_id)
         if from_date and to_date:
             q = q.filter(
                 Sale.sale_date >= _ist_start_to_utc_naive(from_date),
@@ -1787,23 +2088,24 @@ def export_report_pdf(
                 ("Included GST", f"Rs.{tot_gst:,.2f}"),
                 ("Net Sales Total", f"Rs.{tot_grand:,.2f}"),
             ],
-            headers=["#", "Invoice No", "Date", "Farmer / Customer", "Mode", _COL_TAXABLE_RS, "Total (Rs.)"],
+            headers=["#", "Invoice No", "Date", "Farmer / Customer", "Billed By", "Mode", _COL_TAXABLE_RS, "Total (Rs.)"],
             rows=[
                 [
                     str(idx),
                     s.invoice_number,
                     s.sale_date.strftime("%d/%m/%Y") if s.sale_date else "-",
                     s.customer_name or "Walk-in Farmer",
+                    format_bill_issuer(getattr(s, "creator", None))["billed_by"] or "Shop Counter",
                     s.payment_method.value if hasattr(s.payment_method, "value") else str(s.payment_method or "CASH"),
                     f"{Decimal(str(s.subtotal or 0)):,.2f}",
                     f"{Decimal(str(s.grand_total or 0)):,.2f}",
                 ]
                 for idx, s in enumerate(sales_list, 1)
             ],
-            col_widths_mm=[10, 34, 22, 48, 22, 26, 28],
-            right_align_cols=[5, 6],
+            col_widths_mm=[8, 30, 20, 38, 28, 18, 22, 26],
+            right_align_cols=[6, 7],
         )
-        fname = f"Sales_Register_{from_date or 'All'}.pdf"
+        fname = build_pdf_filename("Sales_Register", shop.shop_name, from_date=from_date, to_date=to_date)
 
     clean_fname = sanitize_download_filename(fname, fallback="NockBill_Report.pdf")
     disposition = "inline" if inline else "attachment"

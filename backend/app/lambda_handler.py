@@ -72,6 +72,7 @@ def _generate_shop_gst_report(db, shop, month: int, year: int, period_str: str) 
     from decimal import Decimal
     from app.models.models import GstTransaction
     from app.reports.ledger_pdfs import generate_structured_table_pdf
+    from app.utils.helpers import build_pdf_filename
 
     summary = _extract_shop_monthly_summary(db, shop.id, month, year)
     tx_rows = (
@@ -110,7 +111,11 @@ def _generate_shop_gst_report(db, shop, month: int, year: int, period_str: str) 
         right_align_cols=[3, 4, 5],
     )
 
-    filename = f"GST_Report_Shop{shop.id}_{year}_{month:02d}.pdf"
+    filename = build_pdf_filename(
+        "Monthly_GST_Summary",
+        shop.shop_name,
+        identifier=f"{year}_{month:02d}",
+    )
     s3_key = upload_report_to_s3(
         file_bytes=pdf_bytes,
         filename=filename,

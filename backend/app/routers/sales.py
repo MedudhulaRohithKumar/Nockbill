@@ -26,9 +26,15 @@ from app.models.models import (
 )
 from app.routers.products import serialize_product
 from app.schemas.schemas import SaleCreate, SaleResponse
+from app.services.whatsapp_service import send_invoice_pdf_via_whatsapp
 from app.utils.auth import get_current_user, get_user_shop_id, is_owner, require_permission
 from app.utils.errors import internal_server_error
-from app.utils.helpers import generate_invoice_number, resolve_trade_name, sanitize_text
+from app.utils.helpers import (
+    format_bill_issuer,
+    generate_invoice_number,
+    resolve_trade_name,
+    sanitize_text,
+)
 from app.utils.stock_sync import (
     batch_rotation_sort_key,
     sync_product_priority_batch,
@@ -358,10 +364,15 @@ def create_sale(
 
     # ── Idempotency check ──────────────────────────────────────
     if payload.idempotency_key:
-        existing = db.query(Sale).options(selectinload(Sale.items)).filter(
-            Sale.shop_id == shop_id,
-            Sale.idempotency_key == payload.idempotency_key,
-        ).first()
+        existing = (
+            db.query(Sale)
+            .options(selectinload(Sale.items), selectinload(Sale.creator))
+            .filter(
+                Sale.shop_id == shop_id,
+                Sale.idempotency_key == payload.idempotency_key,
+            )
+            .first()
+        )
         if existing:
             return serialize_sale(existing)
 
@@ -664,7 +675,19 @@ def create_sale(
 
         db.commit()
         db.refresh(sale)
-        return serialize_sale(sale)
+        sale.creator = current_user
+        wa_dispatch = None
+        if (sale.customer_phone or "").strip():
+            try:
+                shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first() or ShopSettings(
+                    id=shop_id, shop_name="NockBill Solutions"
+                )
+                wa_dispatch = send_invoice_pdf_via_whatsapp(db, sale, shop)
+            except Exception as exc:
+                logger.warning("Auto WhatsApp dispatch skipped for sale %s: %s", sale.id, exc)
+        result = serialize_sale(sale)
+        result["whatsapp_dispatch"] = wa_dispatch
+        return result
 
     except HTTPException:
         db.rollback()
@@ -674,7 +697,7 @@ def create_sale(
         if payload.idempotency_key:
             existing = (
                 db.query(Sale)
-                .options(selectinload(Sale.items))
+                .options(selectinload(Sale.items), selectinload(Sale.creator))
                 .filter(
                     Sale.shop_id == shop_id,
                     Sale.idempotency_key == payload.idempotency_key,
@@ -697,6 +720,7 @@ def serialize_sale(s: Sale) -> dict:
     half_gst = 0.0 if interstate else round(gst / 2.0, 2)
     s_date = s.sale_date.isoformat() if s.sale_date else datetime.now(timezone.utc).isoformat()
     p_mode = s.payment_method.value if hasattr(s.payment_method, "value") else str(s.payment_method or "Cash")
+    issuer = format_bill_issuer(getattr(s, "creator", None))
     return {
         "id": s.id,
         "invoice_number": s.invoice_number,
@@ -725,6 +749,8 @@ def serialize_sale(s: Sale) -> dict:
         "grand_total": float(s.grand_total or 0),
         "notes": s.notes or "",
         "status": "Completed",
+        "created_by": s.created_by,
+        **issuer,
         "items": [
             {
                 "id": it.id,
@@ -761,11 +787,14 @@ def list_sales(
     limit: int = Query(200, ge=1, le=500),
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    created_by: Optional[int] = Query(None, description="Filter bills issued by a specific user ID"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     shop_id = get_user_shop_id(current_user)
-    query = db.query(Sale).options(selectinload(Sale.items)).filter(Sale.shop_id == shop_id)
+    query = db.query(Sale).options(selectinload(Sale.items), selectinload(Sale.creator)).filter(Sale.shop_id == shop_id)
+    if created_by is not None:
+        query = query.filter(Sale.created_by == created_by)
     if start_date:
         try:
             sd = datetime.strptime(start_date, "%Y-%m-%d")
@@ -857,7 +886,7 @@ def get_sale(
     current_user: User = Depends(get_current_user),
 ):
     shop_id = get_user_shop_id(current_user)
-    sale = db.query(Sale).options(selectinload(Sale.items)).filter(
+    sale = db.query(Sale).options(selectinload(Sale.items), selectinload(Sale.creator)).filter(
         Sale.id == sale_id,
         Sale.shop_id == shop_id,
     ).first()

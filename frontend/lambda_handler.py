@@ -80,7 +80,7 @@ SECURITY_HEADERS = {
         "img-src 'self' data: blob: https:; "
         "media-src 'self' https://d2ol7oe51mr4n9.cloudfront.net blob: data:; "
         f"connect-src {_CONNECT_SRC}; "
-        "frame-src 'self' https://accounts.google.com; "
+        "frame-src 'self' blob: https://accounts.google.com; "
         "frame-ancestors 'none'; "
         "object-src 'none'; "
         "base-uri 'self'; "

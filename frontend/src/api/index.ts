@@ -1,7 +1,7 @@
 import api from './client';
 import { buildRegisterPayload, GeneratedCredentials } from '../utils/registerPayload';
 import { INVENTORY_PAGE_SIZE, MAX_PRODUCTS_LIMIT, parseTotalCount } from '../utils/pagination';
-import { Product, Sale, Purchase, Expense, ShopSettings, OCRCandidate, DashboardSummary, RefillRecommendation, AnalyticsData, InvoiceReturnLookup, SalesReturn, SalesReturnCreatePayload, PriceList, IamUser, AgriDoctorCrop, AgriDoctorAdvisory, PublicAgriQuestionResponse, AgriDoctorDiagnosisResponse, SegmentSummaryResponse, CampaignTemplate, MarketingCampaign, EWayBillGeneratePayload, EWayBillGenerateResponse, StoreNotificationsResponse, FarmerLookupResponse, AccountingExportSummary, GstProductsReportResponse } from '../types';
+import { Product, Sale, Purchase, Expense, ShopSettings, OCRCandidate, DashboardSummary, RefillRecommendation, AnalyticsData, InvoiceReturnLookup, SalesReturn, SalesReturnCreatePayload, PriceList, IamUser, AgriDoctorCrop, AgriDoctorAdvisory, PublicAgriQuestionResponse, AgriDoctorDiagnosisResponse, SegmentSummaryResponse, CampaignTemplate, MarketingCampaign, EWayBillGeneratePayload, EWayBillGenerateResponse, StoreNotificationsResponse, FarmerLookupResponse, AccountingExportSummary, GstProductsReportResponse, CustomerLeaderboardResponse, WhatsAppDispatchResult, WhatsAppUnsupportedEntry } from '../types';
 
 export type RegisterPayload = ReturnType<typeof buildRegisterPayload>;
 
@@ -413,6 +413,12 @@ export const salesApi = {
   getPdfUrl: (saleId: number) => {
     return `/api/invoices/${saleId}/pdf`;
   },
+  sendWhatsAppInvoice: async (saleId: number, force = true): Promise<WhatsAppDispatchResult> => {
+    const res = await api.post<WhatsAppDispatchResult>(`/invoices/${saleId}/send-whatsapp`, null, {
+      params: { force },
+    });
+    return res.data;
+  },
 };
 
 export const returnsApi = {
@@ -515,6 +521,15 @@ export const reportsApi = {
     category?: string;
   }): Promise<GstProductsReportResponse> => {
     const res = await api.get<GstProductsReportResponse>('/reports/gst-products', { params });
+    return res.data;
+  },
+  getCustomerLeaderboard: async (params?: {
+    from_date?: string;
+    to_date?: string;
+    sort_by?: 'total_spend' | 'bill_count' | 'avg_bill_value' | 'recent';
+    limit?: number;
+  }): Promise<CustomerLeaderboardResponse> => {
+    const res = await api.get<CustomerLeaderboardResponse>('/reports/customer-leaderboard', { params });
     return res.data;
   },
   getProfitLoss: async (from_date: string, to_date: string) => {
@@ -637,12 +652,47 @@ export const khataApi = {
         total_repaid: number;
         outstanding_balance: number;
         last_purchase_date?: string | null;
+        whatsapp_unsupported?: boolean;
+        whatsapp_failure_reason?: string | null;
       }>;
     }>('/khata/customers', { params });
     return res.data;
   },
   lookupCustomer: async (phone: string): Promise<FarmerLookupResponse> => {
     const res = await api.get<FarmerLookupResponse>('/khata/customers/lookup', { params: { phone } });
+    return res.data;
+  },
+  listWhatsAppUnsupported: async (): Promise<WhatsAppUnsupportedEntry[]> => {
+    const res = await api.get<WhatsAppUnsupportedEntry[]>('/khata/whatsapp-unsupported');
+    return res.data;
+  },
+  markWhatsAppUnsupported: async (payload: {
+    phone: string;
+    customer_name?: string;
+    reason?: string;
+    error_code?: string;
+  }) => {
+    const res = await api.post('/khata/whatsapp-unsupported', payload);
+    return res.data;
+  },
+  clearWhatsAppUnsupported: async (phone: string) => {
+    const res = await api.delete(`/khata/whatsapp-unsupported/${encodeURIComponent(phone)}`);
+    return res.data;
+  },
+  updateCustomerPhone: async (payload: {
+    old_phone: string;
+    new_phone: string;
+    customer_name?: string;
+  }): Promise<{
+    success: boolean;
+    old_phone: string;
+    new_phone: string;
+    updated_sales: number;
+    updated_returns: number;
+    updated_payments: number;
+    message: string;
+  }> => {
+    const res = await api.post('/khata/customers/update-phone', payload);
     return res.data;
   },
   listSuppliers: async () => {

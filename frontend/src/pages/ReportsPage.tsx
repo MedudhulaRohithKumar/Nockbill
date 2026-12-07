@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   BarChart3,
   Download,
@@ -22,12 +22,22 @@ import {
   FileCode2,
   Building2,
   Search,
+  Trophy,
+  Phone,
+  AlertTriangle,
 } from 'lucide-react';
-import { reportsApi, salesApi, purchasesApi } from '../api';
-import { Sale, Purchase, AccountingExportSummary, GstProductsReportResponse, GstProductSaleItem } from '../types';
-import { safeNumber, safeString, formatCurrency } from '../utils/formatters';
+import { reportsApi, salesApi, purchasesApi, khataApi } from '../api';
+import {
+  Sale,
+  Purchase,
+  AccountingExportSummary,
+  GstProductsReportResponse,
+  GstProductSaleItem,
+  CustomerLeaderboardResponse,
+} from '../types';
+import { safeNumber, safeString, formatCurrency, sanitizePhoneInput, isValidPhone } from '../utils/formatters';
 import { MetricInfoTooltip } from '../components/common/MetricInfoTooltip';
-import { downloadPdfFromApi } from '../utils/pdfExport';
+import { previewPdfFromApi } from '../utils/pdfExport';
 import { useToast } from '../context/ToastContext';
 
 const sanitizeCsvCell = (raw: unknown): string => {
@@ -44,10 +54,24 @@ const toLocalDateStr = (d: Date = new Date()) => {
   return `${year}-${month}-${day}`;
 };
 
+type ReportsTabId = 'sales' | 'purchases' | 'gst' | 'gst_products' | 'leaderboard' | 'stock' | 'pnl' | 'accounting';
+const VALID_REPORT_TABS = new Set<ReportsTabId>(['sales', 'purchases', 'gst', 'gst_products', 'leaderboard', 'stock', 'pnl', 'accounting']);
+
 export const ReportsPage: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { showToast } = useToast();
-  const [activeTab, setActiveTab] = useState<'sales' | 'purchases' | 'gst' | 'gst_products' | 'stock' | 'pnl' | 'accounting'>('sales');
+  const initialTabParam = (searchParams.get('tab') || '').toLowerCase() as ReportsTabId;
+  const [activeTab, setActiveTab] = useState<ReportsTabId>(
+    VALID_REPORT_TABS.has(initialTabParam) ? initialTabParam : 'sales'
+  );
+
+  useEffect(() => {
+    const t = (searchParams.get('tab') || '').toLowerCase() as ReportsTabId;
+    if (VALID_REPORT_TABS.has(t)) {
+      setActiveTab(t);
+    }
+  }, [searchParams]);
 
   const [fromDate, setFromDate] = useState(() => {
     const d = new Date();
@@ -58,12 +82,19 @@ export const ReportsPage: React.FC = () => {
 
   // Data states
   const [salesList, setSalesList] = useState<Sale[]>([]);
+  const [salesIssuerFilter, setSalesIssuerFilter] = useState<string>('ALL');
   const [purchasesList, setPurchasesList] = useState<Purchase[]>([]);
   const [gstData, setGstData] = useState<any>(null);
   const [gstProductsData, setGstProductsData] = useState<GstProductsReportResponse | null>(null);
   const [selectedGstSlab, setSelectedGstSlab] = useState<number | 'ALL'>('ALL');
   const [selectedGstCategory, setSelectedGstCategory] = useState<string>('ALL');
   const [gstProductSearch, setGstProductSearch] = useState<string>('');
+  const [leaderboardData, setLeaderboardData] = useState<CustomerLeaderboardResponse | null>(null);
+  const [leaderboardSort, setLeaderboardSort] = useState<'total_spend' | 'bill_count' | 'avg_bill_value' | 'recent'>('total_spend');
+  const [leaderboardSearch, setLeaderboardSearch] = useState<string>('');
+  const [editingPhoneCustomer, setEditingPhoneCustomer] = useState<{ phone: string; name: string } | null>(null);
+  const [replacementMobile, setReplacementMobile] = useState<string>('');
+  const [isUpdatingMobile, setIsUpdatingMobile] = useState<boolean>(false);
   const [stockData, setStockData] = useState<any>(null);
   const [pnlData, setPnlData] = useState<any>(null);
   const [accountingSummary, setAccountingSummary] = useState<AccountingExportSummary | null>(null);
@@ -79,7 +110,7 @@ export const ReportsPage: React.FC = () => {
 
   useEffect(() => {
     void fetchReportData();
-  }, [activeTab, fromDate, toDate]);
+  }, [activeTab, fromDate, toDate, leaderboardSort]);
 
   const fetchReportData = async () => {
     setIsLoading(true);
@@ -100,6 +131,14 @@ export const ReportsPage: React.FC = () => {
       } else if (activeTab === 'gst_products') {
         const gstProds = await reportsApi.getGstProductsReport({ from_date: fromDate, to_date: toDate });
         setGstProductsData(gstProds);
+      } else if (activeTab === 'leaderboard') {
+        const lb = await reportsApi.getCustomerLeaderboard({
+          from_date: fromDate,
+          to_date: toDate,
+          sort_by: leaderboardSort,
+          limit: 100,
+        });
+        setLeaderboardData(lb);
       } else if (activeTab === 'stock') {
         const stock = await reportsApi.getStockValuation();
         setStockData(stock);
@@ -130,6 +169,8 @@ export const ReportsPage: React.FC = () => {
         setGstProductsData(null);
       } else if (activeTab === 'gst_products') {
         setGstProductsData(null);
+      } else if (activeTab === 'leaderboard') {
+        setLeaderboardData(null);
       } else if (activeTab === 'stock') {
         setStockData({
           total_items_count: 0,
@@ -218,6 +259,27 @@ export const ReportsPage: React.FC = () => {
     }
   };
 
+  const salesIssuerOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const s of salesList) {
+      const label = (s.billed_by || '').trim();
+      if (label) {
+        names.add(label);
+      }
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [salesList]);
+
+  const filteredSalesList = useMemo(() => {
+    if (salesIssuerFilter === 'ALL') {
+      return salesList;
+    }
+    if (salesIssuerFilter === 'ADMIN' || salesIssuerFilter === 'STAFF') {
+      return salesList.filter((s) => (s.created_by_role || '').toUpperCase() === salesIssuerFilter);
+    }
+    return salesList.filter((s) => (s.billed_by || '') === salesIssuerFilter);
+  }, [salesList, salesIssuerFilter]);
+
   // Live aggregated sales metrics
   const salesMetrics = useMemo(() => {
     let taxable = 0;
@@ -229,7 +291,7 @@ export const ReportsPage: React.FC = () => {
     let pestSales = 0;
     let seedSales = 0;
 
-    for (const s of salesList) {
+    for (const s of filteredSalesList) {
       const g = safeNumber(s.grand_total, 0);
       const t = safeNumber(s.total_taxable, 0);
       const c = safeNumber(s.total_cgst, 0);
@@ -255,7 +317,7 @@ export const ReportsPage: React.FC = () => {
     }
 
     return {
-      count: salesList.length,
+      count: filteredSalesList.length,
       taxable,
       cgst,
       sgst,
@@ -265,7 +327,7 @@ export const ReportsPage: React.FC = () => {
       pestSales,
       seedSales,
     };
-  }, [salesList]);
+  }, [filteredSalesList]);
 
   const filteredGstView = useMemo(() => {
     const slabs = gstProductsData?.slabs || [];
@@ -380,32 +442,88 @@ export const ReportsPage: React.FC = () => {
     window.setTimeout(() => setStatusMsg(null), 3500);
   };
 
+  const filteredLeaderboard = useMemo(() => {
+    const list = leaderboardData?.customers || [];
+    const q = leaderboardSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (c) =>
+        c.customer_name.toLowerCase().includes(q) ||
+        (c.customer_phone || '').toLowerCase().includes(q) ||
+        (c.customer_address || '').toLowerCase().includes(q) ||
+        (c.favorite_category || '').toLowerCase().includes(q)
+    );
+  }, [leaderboardData, leaderboardSearch]);
+
+  const handleSaveLeaderboardPhone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPhoneCustomer) return;
+    const cleanNew = sanitizePhoneInput(replacementMobile);
+    if (cleanNew.length !== 10 || !isValidPhone(cleanNew)) {
+      showToast('Enter a valid 10-digit WhatsApp-active mobile number.', 'warning');
+      return;
+    }
+    setIsUpdatingMobile(true);
+    try {
+      await khataApi.updateCustomerPhone({
+        old_phone: editingPhoneCustomer.phone,
+        new_phone: cleanNew,
+        customer_name: editingPhoneCustomer.name,
+      });
+      showToast(`Updated ${editingPhoneCustomer.name}'s mobile to +91 ${cleanNew}.`, 'success');
+      setEditingPhoneCustomer(null);
+      setReplacementMobile('');
+      void fetchReportData();
+    } catch {
+      showToast('Could not update customer phone number.', 'error');
+    } finally {
+      setIsUpdatingMobile(false);
+    }
+  };
+
   const triggerGstProductsPdf = () => {
     const slabTag = selectedGstSlab === 'ALL' ? 'All_Slabs' : `${selectedGstSlab}pct_GST`;
-    setStatusMsg('Generating GST Slab Products PDF report...');
-    void downloadPdfFromApi('/reports/export/pdf', `NockBill_GST_Products_${slabTag}_${fromDate}_to_${toDate}.pdf`, {
-      report_type: 'gst_products',
-      from_date: fromDate,
-      to_date: toDate,
-      ...(selectedGstSlab !== 'ALL' ? { gst_rate: selectedGstSlab } : {}),
-      ...(selectedGstCategory !== 'ALL' ? { category: selectedGstCategory } : {}),
-    })
-      .then(() => setStatusMsg('GST Slab Products PDF downloaded.'))
+    setStatusMsg('Opening GST Slab Products PDF in viewer...');
+    void previewPdfFromApi(
+      '/reports/export/pdf',
+      `NockBill_GST_Products_${slabTag}_${fromDate}_to_${toDate}.pdf`,
+      {
+        report_type: 'gst_products',
+        from_date: fromDate,
+        to_date: toDate,
+        ...(selectedGstSlab !== 'ALL' ? { gst_rate: selectedGstSlab } : {}),
+        ...(selectedGstCategory !== 'ALL' ? { category: selectedGstCategory } : {}),
+      },
+      'GST Slab-Wise Product Sales Report'
+    )
+      .then(() => setStatusMsg('GST Slab Products PDF opened in viewer.'))
       .catch(() => setStatusMsg('Could not generate GST Slab Products PDF. Please retry.'))
       .finally(() => window.setTimeout(() => setStatusMsg(null), 3500));
   };
 
   const exportToCsv = () => {
     if (activeTab === 'sales') {
-      if (salesList.length === 0) {
+      if (filteredSalesList.length === 0) {
         setStatusMsg('No sales records to export for this period.');
         setTimeout(() => setStatusMsg(null), 3000);
         return;
       }
-      const headers = ['Invoice No,Date,Customer Name,Phone,Mode,Taxable,CGST,SGST,Grand Total\n'];
-      const rows = salesList.map(
+      const headers = ['Invoice No,Date,Customer Name,Phone,Billed By,Issuer Role,Mode,Taxable,CGST,SGST,Grand Total\n'];
+      const rows = filteredSalesList.map(
         (s) =>
-          `"${s.invoice_number}","${s.invoice_date.split('T')[0]}","${s.customer_name}","${s.customer_phone || ''}","${s.payment_mode}",${s.total_taxable},${s.total_cgst},${s.total_sgst},${s.grand_total}`
+          [
+            sanitizeCsvCell(s.invoice_number),
+            sanitizeCsvCell(s.invoice_date.split('T')[0]),
+            sanitizeCsvCell(s.customer_name),
+            sanitizeCsvCell(s.customer_phone || ''),
+            sanitizeCsvCell(s.billed_by || 'Shop Counter'),
+            sanitizeCsvCell(s.created_by_role || 'COUNTER'),
+            sanitizeCsvCell(s.payment_mode),
+            s.total_taxable,
+            s.total_cgst,
+            s.total_sgst,
+            s.grand_total,
+          ].join(',')
       );
       const blob = new Blob([headers.concat(rows.join('\n')).join('')], { type: 'text/csv' });
       const url = window.URL.createObjectURL(blob);
@@ -432,6 +550,37 @@ export const ReportsPage: React.FC = () => {
       a.click();
     } else if (activeTab === 'gst_products' || activeTab === 'gst') {
       exportGstProductsCsv();
+    } else if (activeTab === 'leaderboard') {
+      if (filteredLeaderboard.length === 0) {
+        setStatusMsg('No customer leaderboard rows to export.');
+        setTimeout(() => setStatusMsg(null), 3000);
+        return;
+      }
+      const headers = ['Rank,Customer Name,Mobile,Tier,Bills,Net Spend,Avg Bill,Outstanding Khata,Favorite Category,Last Visit,WhatsApp Status\n'];
+      const rows = filteredLeaderboard.map((c) =>
+        [
+          c.rank,
+          sanitizeCsvCell(c.customer_name),
+          sanitizeCsvCell(c.customer_phone || ''),
+          sanitizeCsvCell(c.relationship_tier),
+          c.bill_count,
+          c.total_spend.toFixed(2),
+          c.avg_bill_value.toFixed(2),
+          c.outstanding_khata.toFixed(2),
+          sanitizeCsvCell(c.favorite_category),
+          sanitizeCsvCell(c.last_purchase_date || ''),
+          sanitizeCsvCell(c.whatsapp_unsupported ? 'Not on WhatsApp' : c.customer_phone ? 'WhatsApp OK' : 'No Mobile'),
+        ].join(',')
+      );
+      const blob = new Blob([headers.concat(rows.join('\n')).join('')], { type: 'text/csv' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `customer_leaderboard_${fromDate}_to_${toDate}.csv`;
+      a.click();
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 60_000);
+      setStatusMsg(`Exported ${filteredLeaderboard.length} customer leaderboard row(s) to CSV.`);
+      setTimeout(() => setStatusMsg(null), 3500);
     } else {
       setStatusMsg(`Export for ${activeTab.toUpperCase()} generated.`);
       setTimeout(() => setStatusMsg(null), 3000);
@@ -489,21 +638,28 @@ export const ReportsPage: React.FC = () => {
                 triggerGstProductsPdf();
                 return;
               }
-              setStatusMsg('Generating official PDF report...');
-              void downloadPdfFromApi(
+              setStatusMsg('Opening report in inbuilt PDF viewer...');
+              const reportType =
+                activeTab === 'pnl'
+                  ? 'pnl'
+                  : activeTab === 'leaderboard'
+                  ? 'customer_leaderboard'
+                  : activeTab;
+              void previewPdfFromApi(
                 '/reports/export/pdf',
                 `NockBill_${activeTab}_report_${fromDate}_to_${toDate}.pdf`,
-                { report_type: activeTab === 'pnl' ? 'pnl' : activeTab, from_date: fromDate, to_date: toDate }
+                { report_type: reportType, from_date: fromDate, to_date: toDate },
+                `NockBill ${activeTab.replace('_', ' ').toUpperCase()} Report`
               )
-                .then(() => setStatusMsg('PDF report downloaded.'))
+                .then(() => setStatusMsg('Report opened in inbuilt PDF viewer.'))
                 .catch(() => setStatusMsg('Could not generate PDF report. Please retry.'))
                 .finally(() => setTimeout(() => setStatusMsg(null), 3500));
             }}
-            className="h-10 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs inline-flex items-center gap-1.5 shadow-sm transition-all"
-            title="Download printable PDF report"
+            className="h-10 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs inline-flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+            title="Preview PDF in inbuilt viewer with Print, Download & Open in Browser"
           >
             <Printer className="w-4 h-4 text-slate-600 dark:text-slate-400" />
-            <span>Download PDF Report</span>
+            <span>View PDF Report</span>
           </button>
           <button
             type="button"
@@ -577,6 +733,18 @@ export const ReportsPage: React.FC = () => {
             >
               <Percent className="w-3.5 h-3.5" />
               <span>GST Slab Products</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('leaderboard')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
+                activeTab === 'leaderboard'
+                  ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Trophy className="w-3.5 h-3.5" />
+              <span>Customer Leaderboard</span>
             </button>
             <button
               type="button"
@@ -795,12 +963,42 @@ export const ReportsPage: React.FC = () => {
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden flex flex-col transition-colors">
         {/* TAB 1: SALES REGISTER */}
         {activeTab === 'sales' && (
-          <div className="overflow-x-auto w-full">
+          <div className="space-y-0">
+            <div className="px-4 py-3 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                Showing {filteredSalesList.length} of {salesList.length} bill(s)
+              </div>
+              <div className="flex items-center gap-2 text-xs">
+                <label
+                  htmlFor="sales-issuer-filter"
+                  className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+                >
+                  Billed By:
+                </label>
+                <select
+                  id="sales-issuer-filter"
+                  value={salesIssuerFilter}
+                  onChange={(e) => setSalesIssuerFilter(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                >
+                  <option value="ALL">All Users (Admin &amp; Staff)</option>
+                  <option value="ADMIN">Admin Only</option>
+                  <option value="STAFF">Staff Only</option>
+                  {salesIssuerOptions.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="overflow-x-auto w-full">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider text-[11px]">
                   <th className="py-3 px-4">Invoice No &amp; Date</th>
                   <th className="py-3 px-4">Customer Name</th>
+                  <th className="py-3 px-4">Billed By</th>
                   <th className="py-3 px-4">Payment Mode</th>
                   <th className="py-3 px-4 text-right">Taxable Value</th>
                   <th className="py-3 px-4 text-right">CGST (2.5% / 9%)</th>
@@ -809,7 +1007,9 @@ export const ReportsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {salesList.map((s) => (
+                {filteredSalesList.map((s) => {
+                  const isAdminIssuer = (s.created_by_role || '').toUpperCase() === 'ADMIN';
+                  return (
                   <tr
                     key={s.invoice_number}
                     className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
@@ -830,6 +1030,18 @@ export const ReportsPage: React.FC = () => {
                       <div className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
                         {s.customer_phone || 'Walk-in Farmer'}
                       </div>
+                    </td>
+
+                    <td className="py-3 px-4">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border inline-block ${
+                          isAdminIssuer
+                            ? 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800'
+                            : 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800'
+                        }`}
+                      >
+                        {s.billed_by || 'Shop Counter'}
+                      </span>
                     </td>
 
                     <td className="py-3 px-4">
@@ -862,20 +1074,21 @@ export const ReportsPage: React.FC = () => {
                       ₹{formatCurrency(s.grand_total, 2)}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
 
-                {!isLoading && salesList.length === 0 && (
+                {!isLoading && filteredSalesList.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="py-14 text-center text-slate-400 dark:text-slate-500">
+                    <td colSpan={8} className="py-14 text-center text-slate-400 dark:text-slate-500">
                       <div className="flex flex-col items-center justify-center gap-2 max-w-sm mx-auto">
                         <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500 mb-1">
                           <Receipt className="w-6 h-6 stroke-1" />
                         </div>
                         <p className="font-bold text-slate-700 dark:text-slate-300 text-sm">
-                          No sales invoices recorded for this period
+                          No sales invoices recorded for this filter
                         </p>
                         <p className="text-xs text-slate-400 dark:text-slate-500">
-                          Adjust the date filter above or use New Bill (POS) to record retail sales transactions.
+                          Adjust the date or Billed By filter above, or use New Bill (POS) to record retail sales transactions.
                         </p>
                       </div>
                     </td>
@@ -883,11 +1096,11 @@ export const ReportsPage: React.FC = () => {
                 )}
               </tbody>
 
-              {salesList.length > 0 && (
+              {filteredSalesList.length > 0 && (
                 <tfoot>
                   <tr className="bg-slate-100 dark:bg-slate-800 border-t-2 border-slate-300 dark:border-slate-700 font-bold text-slate-900 dark:text-white">
-                    <td className="py-3 px-4" colSpan={3}>
-                      TOTALS ({salesList.length} Invoices)
+                    <td className="py-3 px-4" colSpan={4}>
+                      TOTALS ({filteredSalesList.length} Invoices)
                     </td>
                     <td className="py-3 px-4 text-right font-mono">
                       ₹{formatCurrency(salesMetrics.taxable, 2)}
@@ -905,6 +1118,7 @@ export const ReportsPage: React.FC = () => {
                 </tfoot>
               )}
             </table>
+            </div>
           </div>
         )}
 
@@ -1432,6 +1646,306 @@ export const ReportsPage: React.FC = () => {
                   ₹{formatCurrency(stockData?.estimated_margin || 0, 2)}
                 </span>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB: TOP CUSTOMERS LEADERBOARD (VIP RELATIONSHIPS) */}
+        {activeTab === 'leaderboard' && (
+          <div className="p-4 sm:p-5 space-y-5">
+            {/* Summary Metrics */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60">
+                <span className="text-[10px] font-bold uppercase text-amber-800 dark:text-amber-300 block">
+                  #1 Top Customer
+                </span>
+                <p className="text-sm sm:text-base font-black text-slate-900 dark:text-white truncate mt-0.5">
+                  {leaderboardData?.top_buyer_name || 'No Buyers Yet'}
+                </p>
+                <span className="text-[11px] font-mono font-bold text-amber-700 dark:text-amber-400">
+                  ₹{formatCurrency(leaderboardData?.top_buyer_spend || 0)}
+                </span>
+              </div>
+              <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60">
+                <span className="text-[10px] font-bold uppercase text-emerald-800 dark:text-emerald-300 block">
+                  Ranked Buyers
+                </span>
+                <p className="text-xl font-black text-slate-900 dark:text-white font-mono mt-0.5">
+                  {leaderboardData?.total_ranked_customers || 0}
+                </p>
+                <span className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                  {leaderboardData?.repeat_buyer_count || 0} Repeat Customers (2+ bills)
+                </span>
+              </div>
+              <div className="p-3.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/60">
+                <span className="text-[10px] font-bold uppercase text-sky-800 dark:text-sky-300 block">
+                  Top 10 Revenue Share
+                </span>
+                <p className="text-xl font-black text-slate-900 dark:text-white font-mono mt-0.5">
+                  {leaderboardData?.top_10_revenue_share_pct ?? 0}%
+                </p>
+                <span className="text-[11px] text-sky-700 dark:text-sky-400">
+                  Loyalty concentration index
+                </span>
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block">
+                  Leaderboard Revenue
+                </span>
+                <p className="text-xl font-black text-slate-900 dark:text-white font-mono mt-0.5">
+                  ₹{formatCurrency(leaderboardData?.total_leaderboard_revenue || 0)}
+                </p>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">Net of sales returns</span>
+              </div>
+            </div>
+
+            {/* Search + Sort Bar */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <label htmlFor="leaderboard-search-input" className="sr-only">
+                  Search top customers by name, mobile, village or category
+                </label>
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  id="leaderboard-search-input"
+                  type="text"
+                  value={leaderboardSearch}
+                  onChange={(e) => setLeaderboardSearch(e.target.value)}
+                  placeholder="Search customer name, mobile, village or category..."
+                  className="w-full h-9 pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">Rank by:</span>
+                {(
+                  [
+                    { id: 'total_spend', label: 'Highest Spend' },
+                    { id: 'bill_count', label: 'Most Visits' },
+                    { id: 'avg_bill_value', label: 'Biggest Basket' },
+                    { id: 'recent', label: 'Most Recent' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setLeaderboardSort(opt.id)}
+                    className={`px-2.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                      leaderboardSort === opt.id
+                        ? 'bg-emerald-700 text-white shadow-xs'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Inline Update Number Form */}
+            {editingPhoneCustomer && (
+              <form
+                onSubmit={(e) => void handleSaveLeaderboardPhone(e)}
+                className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 flex flex-wrap items-end gap-3 text-xs"
+              >
+                <div className="flex-1 min-w-[200px]">
+                  <label htmlFor="leaderboard-replace-phone" className="block font-bold text-amber-900 dark:text-amber-200 mb-1">
+                    Replace Non-WhatsApp Mobile for {editingPhoneCustomer.name} (+91 {editingPhoneCustomer.phone})
+                  </label>
+                  <input
+                    id="leaderboard-replace-phone"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    required
+                    value={replacementMobile}
+                    onChange={(e) => setReplacementMobile(sanitizePhoneInput(e.target.value))}
+                    placeholder="Enter new 10-digit WhatsApp-active number"
+                    className="w-full h-9 px-3 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 font-mono text-slate-900 dark:text-white"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={isUpdatingMobile}
+                  className="h-9 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {isUpdatingMobile ? 'Saving...' : 'Save Mobile'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingPhoneCustomer(null);
+                    setReplacementMobile('');
+                  }}
+                  className="h-9 px-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </form>
+            )}
+
+            {/* Top 3 VIP Podium Cards */}
+            {filteredLeaderboard.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {filteredLeaderboard.slice(0, 3).map((vip) => (
+                  <div
+                    key={vip.customer_key}
+                    className={`p-4 rounded-2xl border shadow-xs flex flex-col justify-between ${
+                      vip.rank === 1
+                        ? 'bg-gradient-to-br from-amber-50 to-white dark:from-amber-950/40 dark:to-slate-900 border-amber-300 dark:border-amber-700'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-slate-900 text-amber-300">
+                          <Trophy className="w-3 h-3" /> Rank #{vip.rank} · {vip.relationship_tier}
+                        </span>
+                        <h3 className="text-sm font-black text-slate-900 dark:text-white mt-2">
+                          {vip.customer_name}
+                        </h3>
+                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                          {vip.customer_phone ? `+91 ${vip.customer_phone}` : 'No mobile recorded'}
+                          {vip.customer_address ? ` · ${vip.customer_address}` : ''}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-base font-black font-mono text-emerald-700 dark:text-emerald-400">
+                          ₹{formatCurrency(vip.total_spend)}
+                        </span>
+                        <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                          {vip.bill_count} bills
+                        </span>
+                      </div>
+                    </div>
+                    <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
+                      <span className="text-slate-600 dark:text-slate-300 truncate">
+                        Top: {vip.top_products.slice(0, 2).join(', ') || vip.favorite_category}
+                      </span>
+                      {vip.whatsapp_unsupported && vip.customer_phone && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPhoneCustomer({ phone: vip.customer_phone!, name: vip.customer_name });
+                            setReplacementMobile('');
+                          }}
+                          className="text-rose-700 dark:text-rose-400 font-bold hover:underline shrink-0 cursor-pointer"
+                        >
+                          Update Non-WA #
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Full Leaderboard Table */}
+            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold uppercase text-[10px]">
+                    <th className="py-3 px-3">Rank</th>
+                    <th className="py-3 px-3">Customer</th>
+                    <th className="py-3 px-3">Tier</th>
+                    <th className="py-3 px-3 text-right">Bills</th>
+                    <th className="py-3 px-3 text-right">Avg Bill</th>
+                    <th className="py-3 px-3 text-right">Net Spend</th>
+                    <th className="py-3 px-3 text-right">Khata Due</th>
+                    <th className="py-3 px-3">Favorite &amp; Crops</th>
+                    <th className="py-3 px-3">WhatsApp</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredLeaderboard.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-10 text-center text-slate-500 dark:text-slate-400">
+                        {isLoading
+                          ? 'Computing customer leaderboard...'
+                          : 'No named or registered customer purchases found in this date range.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredLeaderboard.map((c) => (
+                      <tr key={c.customer_key} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-3 px-3 font-mono font-black text-slate-900 dark:text-white">
+                          #{c.rank}
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-slate-900 dark:text-white">{c.customer_name}</div>
+                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            {c.customer_phone ? `+91 ${c.customer_phone}` : 'No Mobile'}
+                            {c.customer_address ? ` · ${c.customer_address}` : ''}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                              c.relationship_tier === 'PLATINUM'
+                                ? 'bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-300'
+                                : c.relationship_tier === 'GOLD'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                                : c.relationship_tier === 'SILVER'
+                                ? 'bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-200'
+                                : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            }`}
+                          >
+                            {c.relationship_tier}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono font-semibold">{c.bill_count}</td>
+                        <td className="py-3 px-3 text-right font-mono text-slate-600 dark:text-slate-300">
+                          ₹{formatCurrency(c.avg_bill_value)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono font-black text-emerald-700 dark:text-emerald-400">
+                          ₹{formatCurrency(c.total_spend)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-rose-600 dark:text-rose-400">
+                          {c.outstanding_khata > 0 ? `₹{formatCurrency(c.outstanding_khata)}` : '-'}
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-semibold text-slate-700 dark:text-slate-300">{c.favorite_category}</div>
+                          {c.crops.length > 0 && (
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              {c.crops.slice(0, 3).join(', ')}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
+                          {c.whatsapp_unsupported && c.customer_phone ? (
+                            <div className="flex flex-col gap-1">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 px-2 py-0.5 rounded-full w-fit">
+                                <AlertTriangle className="w-3 h-3" /> Not on WhatsApp
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPhoneCustomer({ phone: c.customer_phone!, name: c.customer_name });
+                                  setReplacementMobile('');
+                                }}
+                                className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 hover:underline text-left cursor-pointer"
+                              >
+                                Ask &amp; Update #
+                              </button>
+                            </div>
+                          ) : c.customer_phone ? (
+                            <a
+                              href={`https://wa.me/91${c.customer_phone}?text=${encodeURIComponent(`Hello ${c.customer_name}, thank you for being one of our valued customers!`)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 font-bold text-[10px]"
+                            >
+                              <Phone className="w-3 h-3" /> Greet VIP
+                            </a>
+                          ) : (
+                            <span className="text-[10px] text-slate-400">No Mobile</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         )}

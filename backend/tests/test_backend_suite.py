@@ -244,6 +244,8 @@ class TestStaticSecurityAndCodeQuality(unittest.TestCase):
             self.assertNotIn("cdn.jsdelivr.net", csp)
             self.assertNotIn("apis.google.com", csp)
             self.assertIn("media-src 'self'", csp)
+            self.assertIn("frame-src 'self' blob:", csp)
+            self.assertIn("object-src 'none'", csp)
             self.assertIn("require-trusted-types-for 'script'", csp)
             self.assertEqual(mod.get_content_type("pos_3d.webp"), "image/webp")
             self.assertEqual(mod.get_content_type("hero-ambient.vtt"), "text/vtt; charset=utf-8")

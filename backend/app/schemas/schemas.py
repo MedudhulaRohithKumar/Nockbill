@@ -341,6 +341,10 @@ class ShopSettingsUpdate(BaseModel):
     invoice_show_bank_details: Optional[bool] = None
     invoice_show_batch_expiry: Optional[bool] = None
     invoice_show_hsn: Optional[bool] = None
+    whatsapp_auto_send_invoice: Optional[bool] = None
+    whatsapp_phone_number_id: Optional[str] = None
+    whatsapp_access_token: Optional[str] = None
+    whatsapp_api_version: Optional[str] = None
 
     @model_validator(mode="after")
     def sanitize_settings(self) -> "ShopSettingsUpdate":
@@ -387,6 +391,12 @@ class ShopSettingsUpdate(BaseModel):
             self.invoice_footer_note = sanitize_text(self.invoice_footer_note, 300)
         if self.invoice_signature_label is not None:
             self.invoice_signature_label = sanitize_text(self.invoice_signature_label, 120) or "Authorized Signatory"
+        if self.whatsapp_phone_number_id is not None:
+            self.whatsapp_phone_number_id = sanitize_code(self.whatsapp_phone_number_id, 100) or None
+        if self.whatsapp_access_token is not None:
+            self.whatsapp_access_token = self.whatsapp_access_token.strip()[:500] or None
+        if self.whatsapp_api_version is not None:
+            self.whatsapp_api_version = sanitize_code(self.whatsapp_api_version, 20) or "v21.0"
         return self
 
 class ShopSettingsResponse(BaseModel):
@@ -428,6 +438,10 @@ class ShopSettingsResponse(BaseModel):
     invoice_show_batch_expiry: Optional[bool] = True
     invoice_show_hsn: Optional[bool] = True
     subscription_status: Optional[str] = "ACTIVE"
+    whatsapp_auto_send_invoice: Optional[bool] = True
+    whatsapp_phone_number_id: Optional[str] = None
+    whatsapp_api_version: Optional[str] = "v21.0"
+    whatsapp_token_configured: Optional[bool] = False
 
     class Config:
         from_attributes = True
@@ -1047,6 +1061,12 @@ class SaleResponse(BaseModel):
     total_discount: Optional[Decimal] = Decimal("0")
     round_off: Optional[Decimal] = Decimal("0")
     status: Optional[str] = "Completed"
+    created_by: Optional[int] = None
+    created_by_name: Optional[str] = None
+    created_by_username: Optional[str] = None
+    created_by_role: Optional[str] = None
+    billed_by: Optional[str] = None
+    whatsapp_dispatch: Optional[Dict[str, Any]] = None
     items: List[SaleItemResponse] = []
 
     class Config:
@@ -1419,4 +1439,31 @@ class InvoiceReturnLookupResponse(BaseModel):
     original_payment_method: str
     items: List[ReturnEligibleItem]
     existing_returns_count: int
+
+
+class WhatsAppUnsupportedRequest(BaseModel):
+    phone: str = Field(..., min_length=10, max_length=20)
+    customer_name: Optional[str] = Field(default=None, max_length=200)
+    reason: Optional[str] = Field(default=None, max_length=300)
+    error_code: Optional[str] = Field(default=None, max_length=50)
+
+
+class CustomerPhoneUpdateRequest(BaseModel):
+    old_phone: str = Field(..., min_length=10, max_length=20)
+    new_phone: str = Field(..., min_length=10, max_length=20)
+    customer_name: Optional[str] = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def validate_phones(self) -> "CustomerPhoneUpdateRequest":
+        old_clean = validate_phone(self.old_phone)
+        new_clean = validate_phone(self.new_phone)
+        if not old_clean or len(old_clean) < 10 or not new_clean or len(new_clean) < 10:
+            raise ValueError("Both old and new mobile numbers must be valid 10-digit numbers.")
+        if old_clean == new_clean:
+            raise ValueError("New mobile number must be different from the old number.")
+        self.old_phone = old_clean[-10:]
+        self.new_phone = new_clean[-10:]
+        if self.customer_name is not None:
+            self.customer_name = sanitize_text(self.customer_name, 200)
+        return self
 

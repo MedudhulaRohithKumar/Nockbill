@@ -32,16 +32,32 @@ from app.models.models import (
     SalesReturn,
     ShopSettings,
     User,
+    WhatsAppPhoneStatus,
 )
 from app.reports.ledger_pdfs import generate_structured_table_pdf
+from app.schemas.schemas import CustomerPhoneUpdateRequest, WhatsAppUnsupportedRequest
+from app.services.whatsapp_service import (
+    clear_phone_whatsapp_unsupported,
+    get_phone_whatsapp_status,
+    mark_phone_whatsapp_unsupported,
+    normalize_indian_phone,
+)
 from app.utils.auth import get_current_user, get_user_shop_id, is_owner, require_permission
-from app.utils.helpers import sanitize_code, sanitize_download_filename, sanitize_text, validate_phone
+from app.utils.helpers import (
+    build_pdf_filename,
+    format_bill_issuer,
+    sanitize_code,
+    sanitize_download_filename,
+    sanitize_text,
+    validate_phone,
+)
 from app.utils.idempotency import get_idempotent_replay, resolve_idempotency_key, save_idempotent_response
 
 router = APIRouter(prefix="/api/khata", tags=["Khata, Onboarding & Compliance"])
 
 _DEC_ZERO = Decimal("0.00")
 _REQUIRE_KHATA_ACCESS = require_permission("khata")
+_STATUS_UNSUPPORTED = "UNSUPPORTED"
 
 # Curated Indian Krishi Seva Kendra Master Product Catalog
 MASTER_AGRI_CATALOG: List[dict] = [
@@ -412,6 +428,16 @@ def list_customer_khata(
         entry["total_repaid"] += Decimal(str(rp.amount or 0)).quantize(Decimal("0.01"))
 
     q = (search or "").strip().lower()
+    wa_rows = (
+        db.query(WhatsAppPhoneStatus)
+        .filter(
+            WhatsAppPhoneStatus.shop_id == shop_id,
+            WhatsAppPhoneStatus.status == _STATUS_UNSUPPORTED,
+        )
+        .all()
+    )
+    wa_map = {row.phone: row for row in wa_rows}
+
     results = []
     total_outstanding = _DEC_ZERO
     for item in buckets.values():
@@ -423,12 +449,17 @@ def list_customer_khata(
             if q not in haystack:
                 continue
         total_outstanding += outstanding
+        norm_p = normalize_indian_phone(item["customer_phone"])
+        wa_flag = wa_map.get(norm_p) if norm_p else None
         results.append({
             **item,
             "total_billed": float(item["total_billed"]),
             "total_credit_billed": float(item["total_credit_billed"]),
             "total_repaid": float(item["total_repaid"]),
             "outstanding_balance": float(outstanding),
+            "whatsapp_unsupported": wa_flag is not None,
+            "whatsapp_failure_reason": wa_flag.failure_reason if wa_flag else None,
+            "whatsapp_failed_at": wa_flag.last_failed_at.isoformat() if (wa_flag and wa_flag.last_failed_at) else None,
         })
 
     results.sort(key=lambda r: (-r["outstanding_balance"], -r["total_billed"]))
@@ -559,6 +590,16 @@ def lookup_customer_for_pos(
     clean_phone = "".join(ch for ch in phone if ch.isdigit())[-10:]
     if not clean_phone:
         raise HTTPException(status_code=400, detail="Valid phone digits required.")
+    wa_row = get_phone_whatsapp_status(db, shop_id, clean_phone) if len(clean_phone) == 10 else None
+    is_wa_unsupported = wa_row is not None and wa_row.status == _STATUS_UNSUPPORTED
+    wa_info = {
+        "whatsapp_unsupported": is_wa_unsupported,
+        "whatsapp_failure_reason": wa_row.failure_reason if is_wa_unsupported else None,
+        "whatsapp_failed_at": (
+            wa_row.last_failed_at.isoformat() if (is_wa_unsupported and wa_row.last_failed_at) else None
+        ),
+        "whatsapp_failed_count": int(wa_row.failed_count or 0) if is_wa_unsupported else 0,
+    }
     if len(clean_phone) < 10:
         return {
             "found": False,
@@ -568,11 +609,12 @@ def lookup_customer_for_pos(
             "crops": [],
             _KEY_USED_MOLECULES: [],
             _KEY_RECENT_SALES: [],
+            **wa_info,
         }
 
     sales = (
         db.query(Sale)
-        .options(selectinload(Sale.items))
+        .options(selectinload(Sale.items), selectinload(Sale.creator))
         .filter(Sale.shop_id == shop_id, Sale.customer_phone == clean_phone)
         .order_by(Sale.sale_date.desc())
         .all()
@@ -607,6 +649,7 @@ def lookup_customer_for_pos(
             "crops": [],
             _KEY_USED_MOLECULES: [],
             _KEY_RECENT_SALES: [],
+            **wa_info,
         }
 
     prod_ids = sorted({it.product_id for s in sales for it in (s.items or []) if it.product_id})
@@ -666,6 +709,7 @@ def lookup_customer_for_pos(
     outstanding = max(_DEC_ZERO, total_credit - total_repaid)
     recent_sales = []
     for s in sales[:5]:
+        issuer = format_bill_issuer(getattr(s, "creator", None))
         recent_sales.append({
             "id": s.id,
             "invoice_number": s.invoice_number,
@@ -676,6 +720,8 @@ def lookup_customer_for_pos(
             "upi_paid": float(s.upi_paid or 0),
             "credit_amount": float(s.credit_amount or 0),
             "customer_crops": s.customer_crops,
+            "created_by_role": issuer["created_by_role"],
+            "billed_by": issuer["billed_by"],
             "items": [
                 {
                     "product_id": it.product_id,
@@ -713,6 +759,156 @@ def lookup_customer_for_pos(
         "crops": crops,
         _KEY_USED_MOLECULES: used_molecules,
         _KEY_RECENT_SALES: recent_sales,
+        **wa_info,
+    }
+
+
+@router.get("/whatsapp-unsupported")
+def list_whatsapp_unsupported_numbers(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """List customer numbers flagged as WhatsApp non-supported for follow-up on next store visit."""
+    shop_id = get_user_shop_id(current_user)
+    rows = (
+        db.query(WhatsAppPhoneStatus)
+        .filter(
+            WhatsAppPhoneStatus.shop_id == shop_id,
+            WhatsAppPhoneStatus.status == _STATUS_UNSUPPORTED,
+        )
+        .order_by(WhatsAppPhoneStatus.last_failed_at.desc(), WhatsAppPhoneStatus.updated_at.desc())
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "phone": r.phone,
+            "customer_name": r.customer_name,
+            "status": r.status,
+            "failure_reason": r.failure_reason,
+            "error_code": r.error_code,
+            "failed_count": int(r.failed_count or 1),
+            "last_failed_at": r.last_failed_at.isoformat() if r.last_failed_at else None,
+        }
+        for r in rows
+    ]
+
+
+@router.post("/whatsapp-unsupported")
+def flag_whatsapp_unsupported_number(
+    payload: WhatsAppUnsupportedRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Flag a 10-digit customer mobile number as non-WhatsApp / undeliverable."""
+    shop_id = get_user_shop_id(current_user)
+    try:
+        row = mark_phone_whatsapp_unsupported(
+            db,
+            shop_id=shop_id,
+            phone=payload.phone,
+            customer_name=payload.customer_name,
+            reason=payload.reason,
+            error_code=payload.error_code,
+            updated_by=current_user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    db.commit()
+    db.refresh(row)
+    return {
+        "success": True,
+        "phone": row.phone,
+        "customer_name": row.customer_name,
+        "status": row.status,
+        "failure_reason": row.failure_reason,
+        "failed_count": int(row.failed_count or 1),
+    }
+
+
+@router.delete("/whatsapp-unsupported/{phone}")
+def clear_whatsapp_unsupported_flag(
+    phone: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Clear a non-WhatsApp flag on a mobile number once confirmed active."""
+    shop_id = get_user_shop_id(current_user)
+    clean = normalize_indian_phone(phone)
+    if not clean:
+        raise HTTPException(status_code=400, detail="Valid 10-digit mobile number is required.")
+    row = clear_phone_whatsapp_unsupported(db, shop_id=shop_id, phone=clean, updated_by=current_user.id)
+    if not row:
+        return {"success": True, "phone": clean, "status": "ACTIVE"}
+    db.commit()
+    return {"success": True, "phone": row.phone, "status": row.status}
+
+
+@router.post("/customers/update-phone")
+def replace_customer_phone(
+    payload: CustomerPhoneUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Atomically replace an old (non-WhatsApp / outdated) customer mobile number with a new number
+    across Sales, SalesReturns, and KhataPayments for the current shop.
+    """
+    shop_id = get_user_shop_id(current_user)
+    now = datetime.now(timezone.utc)
+
+    updated_sales = (
+        db.query(Sale)
+        .filter(Sale.shop_id == shop_id, Sale.customer_phone == payload.old_phone)
+        .update({Sale.customer_phone: payload.new_phone}, synchronize_session=False)
+    )
+    updated_returns = (
+        db.query(SalesReturn)
+        .filter(SalesReturn.shop_id == shop_id, SalesReturn.customer_phone == payload.old_phone)
+        .update({SalesReturn.customer_phone: payload.new_phone}, synchronize_session=False)
+    )
+    updated_payments = (
+        db.query(KhataPayment)
+        .filter(
+            KhataPayment.shop_id == shop_id,
+            KhataPayment.ledger_type == "CUSTOMER",
+            KhataPayment.party_phone == payload.old_phone,
+        )
+        .update({KhataPayment.party_phone: payload.new_phone}, synchronize_session=False)
+    )
+
+    old_row = get_phone_whatsapp_status(db, shop_id, payload.old_phone)
+    if old_row is not None:
+        old_row.status = "REPLACED"
+        old_row.replaced_by_phone = payload.new_phone
+        old_row.resolved_at = now
+        old_row.updated_by = current_user.id
+        if payload.customer_name and not old_row.customer_name:
+            old_row.customer_name = payload.customer_name
+
+    clear_phone_whatsapp_unsupported(db, shop_id=shop_id, phone=payload.new_phone, updated_by=current_user.id)
+
+    db.add(
+        AuditLog(
+            user_id=current_user.id,
+            shop_id=shop_id,
+            action=AuditAction.SETTINGS_UPDATE,
+            reference_type="CustomerPhone",
+            description=(
+                f"Replaced customer mobile {payload.old_phone} -> {payload.new_phone} "
+                f"(sales={updated_sales}, returns={updated_returns}, payments={updated_payments})"
+            ),
+        )
+    )
+    db.commit()
+    return {
+        "success": True,
+        "old_phone": payload.old_phone,
+        "new_phone": payload.new_phone,
+        "updated_sales": int(updated_sales or 0),
+        "updated_returns": int(updated_returns or 0),
+        "updated_payments": int(updated_payments or 0),
+        "message": f"Updated mobile number from +91 {payload.old_phone} to +91 {payload.new_phone}.",
     }
 
 
@@ -1313,7 +1509,7 @@ def export_khata_or_compliance_pdf(
             col_widths_mm=[10, 44, 26, 28, 26, 26, 30],
             right_align_cols=[3, 4, 5, 6],
         )
-        fname = "Farmer_Khata_Ledger.pdf"
+        fname = build_pdf_filename("Farmer_Khata_Ledger", shop.shop_name)
     elif doc_tab == "farmer_statement":
         clean_ph = (customer_phone or "").strip()
         clean_nm = (customer_name or "Farmer").strip()
@@ -1349,7 +1545,7 @@ def export_khata_or_compliance_pdf(
             col_widths_mm=[12, 46, 32, 32, 34, 34],
             right_align_cols=[4, 5],
         )
-        fname = f"Farmer_Statement_{clean_ph or clean_nm}.pdf"
+        fname = build_pdf_filename("Farmer_Statement", shop.shop_name, identifier=clean_ph or clean_nm)
     elif doc_tab == "suppliers":
         if not is_owner(current_user):
             raise HTTPException(status_code=403, detail="Owner access required")
@@ -1377,7 +1573,7 @@ def export_khata_or_compliance_pdf(
             col_widths_mm=[10, 56, 34, 30, 30, 30],
             right_align_cols=[3, 4, 5],
         )
-        fname = "Supplier_Payables_Register.pdf"
+        fname = build_pdf_filename("Supplier_Payables_Register", shop.shop_name)
     elif doc_tab == "form_m":
         pesticides = (
             db.query(Product)
@@ -1414,7 +1610,7 @@ def export_khata_or_compliance_pdf(
             right_align_cols=[5, 6],
             footer_notice="Certified Insecticides Act 1968 Form M Stock Register. Expired batches are segregated from counter sale under strict FEFO.",
         )
-        fname = "Form_M_Pesticide_Register.pdf"
+        fname = build_pdf_filename("Form_M_Pesticide_Register", shop.shop_name)
     else:
         comp = get_agri_inspector_compliance_register(db=db, current_user=current_user)
         board = comp.get("stock_cum_price_board") or []
@@ -1449,7 +1645,8 @@ def export_khata_or_compliance_pdf(
             right_align_cols=[5, 6],
             footer_notice="Statutory Notice: Selling above printed MRP is prohibited under the Essential Commodities Act, 1955.",
         )
-        fname = "APMC_Form_O_Price_Board.pdf" if doc_tab == "price_board" else "Form_O_Compliance_Register.pdf"
+        doc_type = "APMC_Form_O_Price_Board" if doc_tab == "price_board" else "Form_O_Compliance_Register"
+        fname = build_pdf_filename(doc_type, shop.shop_name)
 
     clean_fname = sanitize_download_filename(fname, fallback="Statutory_Register.pdf")
     disposition = "inline" if inline else "attachment"

@@ -21,7 +21,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from app.utils.helpers import escape_pdf_text as _esc
+from app.utils.helpers import escape_pdf_text as _esc, format_bill_issuer
 
 _FONT_BOLD = "Helvetica-Bold"
 _FONT_REGULAR = "Helvetica"
@@ -274,10 +274,12 @@ def generate_thermal_invoice_pdf(sale, shop) -> bytes:
     dt_str = sale.sale_date.strftime("%d/%m/%Y %H:%M") if getattr(sale, "sale_date", None) else "-"
     cust = getattr(sale, "customer_name", None) or "Walk-in Farmer"
     pm = sale.payment_method.value if hasattr(sale.payment_method, "value") else str(sale.payment_method or "CASH")
+    issuer_label = format_bill_issuer(getattr(sale, "creator", None))["billed_by"] or "Shop Counter"
 
     elements.append(Paragraph(f"BILL: {_esc(inv_no)}", _pstyle("ThMeta1", 8, bold=True, mono=True)))
     elements.append(Paragraph(f"DATE: {_esc(dt_str)} | {_esc(pm)}", _pstyle("ThMeta2", 7.5, mono=True)))
     elements.append(Paragraph(f"FARMER: {_esc(cust)}", _pstyle("ThMeta3", 7.5, mono=True)))
+    elements.append(Paragraph(f"BILLED BY: {_esc(issuer_label)}", _pstyle("ThMeta4", 7.5, mono=True)))
     elements.append(HRFlowable(width="100%", thickness=0.6, color=_DARK_INK, spaceBefore=2, spaceAfter=3))
 
     rows = [

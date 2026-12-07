@@ -1,12 +1,41 @@
 import api from '../api/client';
 
+export interface PdfViewerPayload {
+  blobUrl: string;
+  filename: string;
+  title?: string;
+}
+
+type PdfViewerListener = (payload: PdfViewerPayload) => void;
+let activeViewerListener: PdfViewerListener | null = null;
+
+/** Subscribe a singleton UI modal (PdfViewerModal) to render PDFs inline inside the app. */
+export function subscribePdfViewer(listener: PdfViewerListener): () => void {
+  activeViewerListener = listener;
+  return () => {
+    if (activeViewerListener === listener) {
+      activeViewerListener = null;
+    }
+  };
+}
+
+export function hasInbuiltPdfViewer(): boolean {
+  return activeViewerListener !== null;
+}
+
+export function openInbuiltPdfViewer(payload: PdfViewerPayload): boolean {
+  if (!activeViewerListener) return false;
+  activeViewerListener(payload);
+  return true;
+}
+
 function extractFilenameFromHeader(disposition?: string | null): string | null {
   if (!disposition) return null;
   const match = /filename="?([^";\r\n]+)"?/i.exec(disposition);
   return match?.[1]?.trim() || null;
 }
 
-async function fetchVerifiedPdfBlob(
+export async function fetchVerifiedPdfBlob(
   apiPath: string,
   fallbackFilename: string,
   params?: Record<string, unknown>
@@ -40,7 +69,17 @@ async function fetchVerifiedPdfBlob(
   };
 }
 
-function triggerAnchorDownload(blobUrl: string, filename: string): void {
+export async function fetchPdfFileForShare(
+  apiPath: string,
+  fallbackFilename: string,
+  params?: Record<string, unknown>
+): Promise<{ file: File; blob: Blob; filename: string }> {
+  const { blob, filename } = await fetchVerifiedPdfBlob(apiPath, fallbackFilename, params);
+  const file = new File([blob], filename, { type: 'application/pdf' });
+  return { file, blob, filename };
+}
+
+export function triggerPdfBlobDownload(blobUrl: string, filename: string): void {
   const link = document.createElement('a');
   link.href = blobUrl;
   link.download = filename;
@@ -52,7 +91,7 @@ function triggerAnchorDownload(blobUrl: string, filename: string): void {
 
 /**
  * Fetch an authenticated ReportLab PDF from the backend, verify its `%PDF-` header,
- * and download it directly to disk without ever invoking `window.print()` on the web screen.
+ * and download it directly to disk without ever calling global screen print.
  */
 export async function downloadPdfFromApi(
   apiPath: string,
@@ -62,30 +101,47 @@ export async function downloadPdfFromApi(
   const { blob, filename } = await fetchVerifiedPdfBlob(apiPath, fallbackFilename, params);
   const blobUrl = window.URL.createObjectURL(blob);
   try {
-    triggerAnchorDownload(blobUrl, filename);
+    triggerPdfBlobDownload(blobUrl, filename);
   } finally {
     window.setTimeout(() => window.URL.revokeObjectURL(blobUrl), 60_000);
   }
 }
 
 /**
- * Fetch an authenticated ReportLab PDF and open it in the browser's standalone PDF viewer tab
- * ready for 1-click printing (falling back to direct file download if popups are blocked).
- * Never prints the live web app UI or uses `document.write()`.
+ * Fetch an authenticated ReportLab PDF and display it inside NockBill's inbuilt PDF Viewer
+ * (which provides Print, Download, and Open in Browser controls).
+ * Falls back to a browser tab / download only when the inbuilt viewer is not mounted.
  */
-export async function openPdfForPrintFromApi(
+export async function previewPdfFromApi(
   apiPath: string,
   fallbackFilename: string,
-  params?: Record<string, unknown>
+  params?: Record<string, unknown>,
+  title?: string
 ): Promise<void> {
   const { blob, filename } = await fetchVerifiedPdfBlob(apiPath, fallbackFilename, {
     ...(params || {}),
     inline: true,
   });
   const blobUrl = window.URL.createObjectURL(blob);
+  const openedInModal = openInbuiltPdfViewer({ blobUrl, filename, title });
+  if (openedInModal) {
+    return;
+  }
   const openedTab = window.open(blobUrl, '_blank', 'noopener');
   if (!openedTab) {
-    triggerAnchorDownload(blobUrl, filename);
+    triggerPdfBlobDownload(blobUrl, filename);
   }
   window.setTimeout(() => window.URL.revokeObjectURL(blobUrl), 120_000);
+}
+
+/**
+ * Print/Preview helper wired to the inbuilt PDF viewer (with browser-tab fallback).
+ */
+export async function openPdfForPrintFromApi(
+  apiPath: string,
+  fallbackFilename: string,
+  params?: Record<string, unknown>,
+  title?: string
+): Promise<void> {
+  await previewPdfFromApi(apiPath, fallbackFilename, params, title);
 }

@@ -56,7 +56,7 @@ import {
   getAllowedVariantUnits,
   getCategoryAttributeBadges,
 } from '../config/inventoryCategories';
-import { downloadPdfFromApi } from '../utils/pdfExport';
+import { previewPdfFromApi } from '../utils/pdfExport';
 
 function toDateInputValue(raw?: string | null): string {
   if (!raw) return '';
@@ -146,7 +146,6 @@ export const InventoryPage: React.FC = () => {
       : 'ALL'
   );
   const [filterType, setFilterType] = useState<'ALL' | 'LOW_STOCK' | 'NEAR_EXPIRY'>('ALL');
-  const [selectedLocation, setSelectedLocation] = useState<string>('all');
   const [isLoading, setIsLoading] = useState(true);
 
   // Debounce search
@@ -156,7 +155,7 @@ export const InventoryPage: React.FC = () => {
     return () => clearTimeout(handle);
   }, [search]);
 
-  const filterKey = `${debouncedSearch}|${selectedCategory}|${filterType}|${selectedLocation}`;
+  const filterKey = `${debouncedSearch}|${selectedCategory}|${filterType}`;
   const [pageState, setPageState] = useState({ key: filterKey, page: 1 });
   const page = pageState.key === filterKey ? pageState.page : 1;
   const setPage = (next: number) => setPageState({ key: filterKey, page: next });
@@ -429,21 +428,12 @@ export const InventoryPage: React.FC = () => {
     void loadCategoryCounts();
   }, []);
 
-  // Filter products by location if location selected
+  // Paginated or alert-filtered product slice
   const filteredProducts = useMemo(() => {
-    let source = alertItems !== null ? alertItems.slice((page - 1) * INVENTORY_PAGE_SIZE, page * INVENTORY_PAGE_SIZE) : pageItems;
-    if (selectedLocation !== 'all') {
-      source = source.filter((p) => {
-        const loc = String(p.category_attributes?.rack_location || p.category_attributes?.storage_bay || '').toLowerCase();
-        if (selectedLocation === 'bay-a') return loc.includes('a') || p.category === 'Fertilizer';
-        if (selectedLocation === 'bay-b') return loc.includes('b') || p.category === 'Fertilizer';
-        if (selectedLocation === 'cold-cellar') return loc.includes('cold') || loc.includes('cellar') || p.category === 'Seeds';
-        if (selectedLocation === 'counter') return loc.includes('counter') || loc.includes('shelf');
-        return true;
-      });
-    }
-    return source;
-  }, [pageItems, alertItems, page, selectedLocation]);
+    return alertItems !== null
+      ? alertItems.slice((page - 1) * INVENTORY_PAGE_SIZE, page * INVENTORY_PAGE_SIZE)
+      : pageItems;
+  }, [pageItems, alertItems, page]);
 
   const totalPages = getTotalPages(pageTotal, INVENTORY_PAGE_SIZE);
   const pageRange = getPageRange(page, pageTotal, INVENTORY_PAGE_SIZE);
@@ -932,7 +922,7 @@ export const InventoryPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `Inventory_Godown_Stock_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `Inventory_Stock_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -956,14 +946,14 @@ export const InventoryPage: React.FC = () => {
               <span>Dashboard</span>
             </button>
             <span className="text-outline-variant text-xs">/</span>
-            <span className="text-[11px] sm:text-body-sm text-on-surface-variant">Warehouse &amp; Godown</span>
+            <span className="text-[11px] sm:text-body-sm text-on-surface-variant">Store Inventory</span>
             <span className="text-outline-variant text-xs">/</span>
             <span className="text-[11px] sm:text-body-sm text-primary font-semibold">Inventory &amp; Stock</span>
           </nav>
 
           <div className="flex flex-wrap items-center gap-2 mt-1 min-w-0">
             <h1 className="text-lg sm:text-2xl font-black text-on-surface tracking-tight font-display break-words leading-tight">
-              Inventory &amp; Godown Stock
+              Inventory &amp; Stock
             </h1>
             <span className="font-label-code text-[10px] sm:text-label-code bg-surface-container-high text-on-surface px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md font-bold uppercase tracking-wider">
               /inventory
@@ -1090,7 +1080,7 @@ export const InventoryPage: React.FC = () => {
                 </span>
                 <MetricInfoTooltip
                   title="Total Stock Valuation"
-                  description="Real-time financial valuation of all products currently stocked across retail counter and warehouse godown bays."
+                  description="Real-time financial valuation of all products currently stocked across your retail store."
                   formula="Sum(Current Stock × Selling Price)"
                 />
               </div>
@@ -1415,27 +1405,8 @@ export const InventoryPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Godown Dropdown Selector & Quick Toggles */}
+        {/* Quick Alert Toggles */}
         <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 sm:gap-space-sm min-w-0">
-          <div className="w-full sm:w-auto flex items-center gap-2 bg-surface-container-low px-3 py-2 rounded-xl text-on-surface border border-outline-variant/30 min-w-0">
-            <Warehouse className="w-4 h-4 sm:w-5 sm:h-5 text-forest-emerald shrink-0" />
-            <label htmlFor="storage-bay-select" className="sr-only">
-              Filter by storage bay
-            </label>
-            <select
-              id="storage-bay-select"
-              aria-label="Filter by storage bay"
-              value={selectedLocation}
-              onChange={(e) => setSelectedLocation(e.target.value)}
-              className="w-full min-w-0 truncate bg-transparent font-title-sm text-xs sm:text-body-sm text-on-surface focus:outline-none cursor-pointer"
-            >
-              <option value="all">All Godown Locations</option>
-              <option value="bay-a">Bay A (Fertilizers)</option>
-              <option value="bay-b">Bay B (DAP/Potash)</option>
-              <option value="cold-cellar">Cold Cellar C1 (Seeds)</option>
-              <option value="counter">Counter Shelf &amp; Displays</option>
-            </select>
-          </div>
 
           <div className="flex items-center gap-1.5 bg-surface-container-low p-1 rounded-xl border border-outline-variant/30">
             <button
@@ -1499,7 +1470,7 @@ export const InventoryPage: React.FC = () => {
             <div className="md:hidden divide-y divide-surface-container-high">
               {filteredProducts.length === 0 ? (
                 <div className="py-10 px-4 text-center text-on-surface-variant text-xs">
-                  {isLoading ? 'Loading live godown inventory...' : 'No products match your search or filter.'}
+                  {isLoading ? 'Loading live store inventory...' : 'No products match your search or filter.'}
                 </div>
               ) : (
                 filteredProducts.map((p) => {
@@ -1628,7 +1599,7 @@ export const InventoryPage: React.FC = () => {
                         {isLoading ? (
                           <div className="flex items-center justify-center gap-2">
                             <span className="w-4 h-4 border-2 border-forest-emerald border-t-transparent rounded-full animate-spin" />
-                            <span>Loading live godown inventory...</span>
+                            <span>Loading live store inventory...</span>
                           </div>
                         ) : (
                           'No products match your search or filter.'
@@ -1648,7 +1619,6 @@ export const InventoryPage: React.FC = () => {
                       const minStock = safeNumber(p.min_stock_level ?? (p as any).minimum_stock ?? 20);
                       const currentStock = safeNumber(p.current_stock);
                       const bufferPct = Math.min(100, Math.max(8, minStock > 0 ? (currentStock / (minStock * 2)) * 100 : 100));
-                      const rackLoc = String(p.category_attributes?.rack_location || p.category_attributes?.storage_bay || 'Main Godown');
 
                       return (
                         <tr
@@ -1680,10 +1650,6 @@ export const InventoryPage: React.FC = () => {
                                     HSN {p.hsn_code}
                                   </span>
                                 )}
-                                <span className="font-label-code text-label-code text-on-surface-variant flex items-center gap-1">
-                                  <Layers className="w-3.5 h-3.5 text-forest-emerald" />
-                                  {rackLoc}
-                                </span>
                               </div>
                             </div>
                           </td>
@@ -1737,9 +1703,6 @@ export const InventoryPage: React.FC = () => {
                                   style={{ width: `${bufferPct}%` }}
                                 />
                               </div>
-                              <span className="font-label-code text-label-code text-on-surface-variant mt-1">
-                                {rackLoc}
-                              </span>
                             </div>
                           </td>
 
@@ -1874,7 +1837,7 @@ export const InventoryPage: React.FC = () => {
                   </span>
                 </div>
                 <p className="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
-                  Every insecticide &amp; chemical compound batch in godown has an active FCO/CIB marketing authorization link on file.
+                  Every insecticide &amp; chemical compound batch in store has an active FCO/CIB marketing authorization link on file.
                 </p>
               </div>
             </div>
@@ -1890,16 +1853,17 @@ export const InventoryPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  void downloadPdfFromApi(
+                  void previewPdfFromApi(
                     '/khata/export/pdf',
                     'Form_O_Compliance_Register.pdf',
-                    { tab: 'compliance' }
+                    { tab: 'compliance' },
+                    'Form O Statutory Compliance Register'
                   ).catch(() => navigate('/khata?tab=compliance'));
                 }}
                 className="px-space-md py-2.5 rounded-xl bg-forest-emerald text-white hover:bg-canopy-deep font-semibold text-xs transition-all flex items-center gap-1.5 shadow-sm active:scale-95"
               >
                 <Download className="w-4 h-4" />
-                <span>Download Form A / Form O PDF</span>
+                <span>View / Download Form O PDF</span>
               </button>
             </div>
           </div>
@@ -1921,7 +1885,7 @@ export const InventoryPage: React.FC = () => {
               </span>
             </div>
             <p className="font-body-sm text-body-sm text-on-surface-variant">
-              Live preview of high-contrast barcode sticker for product packaging &amp; godown pallet scan. Click any table row to switch preview.
+              Live preview of high-contrast barcode sticker for product packaging &amp; counter pallet scan. Click any table row to switch preview.
             </p>
 
             {/* 50x25mm Label Simulator Box */}
@@ -2009,9 +1973,6 @@ export const InventoryPage: React.FC = () => {
                   <div className="flex flex-col text-right">
                     <span>B: {previewProduct?.batch_number || 'UF-982'}</span>
                     <span>EXP: {previewProduct?.expiry_date ? previewProduct.expiry_date.slice(0, 7) : '10/26'}</span>
-                    <span className="font-bold text-[8px] uppercase">
-                      {String(previewProduct?.category_attributes?.rack_location || 'BAY A-01')}
-                    </span>
                   </div>
                 </div>
               </div>
@@ -2034,8 +1995,6 @@ export const InventoryPage: React.FC = () => {
               </button>
             </div>
           </div>
-
-          {/* NOTE: Godown Bay Utilization widget is omitted as ordered by user ("Godown bay utilization not required") */}
 
           {/* Widget 3: Live Quick Audit Checklist */}
           <div className="bg-surface-container-lowest rounded-2xl p-space-md shadow-sm border border-outline-variant/30 flex flex-col gap-space-sm">
@@ -2561,7 +2520,7 @@ export const InventoryPage: React.FC = () => {
                   required
                   value={adjustReason}
                   onChange={(e) => setAdjustReason(e.target.value)}
-                  placeholder="e.g. Monthly godown physical verification"
+                  placeholder="e.g. Monthly stock physical verification"
                   className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 rounded-lg focus:ring-2 focus:ring-forest-emerald focus:outline-none"
                 />
               </div>

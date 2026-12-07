@@ -34,8 +34,8 @@ import {
 } from 'lucide-react';
 import { campaignsApi, khataApi, getErrorMessage } from '../api';
 import { useShop } from '../context/ShopContext';
-import { FarmerSegmentItem, CampaignTemplate, MarketingCampaign } from '../types';
-import { formatCurrency } from '../utils/formatters';
+import { FarmerSegmentItem, CampaignTemplate, MarketingCampaign, WhatsAppUnsupportedEntry } from '../types';
+import { formatCurrency, sanitizePhoneInput, isValidPhone } from '../utils/formatters';
 import { MetricInfoTooltip } from '../components/common/MetricInfoTooltip';
 
 interface MediaAttachmentOption {
@@ -161,12 +161,17 @@ export const MarketingPage: React.FC = () => {
   const [isSavingCampaign, setIsSavingCampaign] = useState<boolean>(false);
   const [activeCampaignId, setActiveCampaignId] = useState<number | null>(null);
 
-  // Modal States
+  // Modal & Non-WhatsApp Phone Management States
   const [showDispatchModal, setShowDispatchModal] = useState<boolean>(false);
   const [showAnalyticsModal, setShowAnalyticsModal] = useState<boolean>(false);
   const [selectedCampaignForAnalytics, setSelectedCampaignForAnalytics] = useState<MarketingCampaign | null>(null);
   const [rosterSearch, setRosterSearch] = useState<string>('');
   const [copiedFarmerPhone, setCopiedFarmerPhone] = useState<string | null>(null);
+  const [unsupportedPhones, setUnsupportedPhones] = useState<WhatsAppUnsupportedEntry[]>([]);
+  const [showUnsupportedPanel, setShowUnsupportedPanel] = useState<boolean>(false);
+  const [editingUnsupportedPhone, setEditingUnsupportedPhone] = useState<{ phone: string; name?: string | null } | null>(null);
+  const [newWaPhoneInput, setNewWaPhoneInput] = useState<string>('');
+  const [isUpdatingWaPhone, setIsUpdatingWaPhone] = useState<boolean>(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -175,15 +180,26 @@ export const MarketingPage: React.FC = () => {
     setTimeout(() => setNotificationMsg(null), 4000);
   };
 
-  // 1. Initial Load: Templates, Saved Campaigns & Khata Metrics
+  const refreshUnsupportedPhones = async () => {
+    try {
+      const list = await khataApi.listWhatsAppUnsupported();
+      setUnsupportedPhones(Array.isArray(list) ? list : []);
+    } catch {
+      // ignore background error
+    }
+  };
+
+  // 1. Initial Load: Templates, Saved Campaigns, Khata Metrics & Non-WhatsApp Numbers
   useEffect(() => {
     const fetchInitial = async () => {
       try {
-        const [tplList, campList, khataSummary] = await Promise.all([
+        const [tplList, campList, khataSummary, unsupportedList] = await Promise.all([
           campaignsApi.getTemplates().catch(() => []),
           campaignsApi.list().catch(() => []),
           khataApi.listCustomers({ only_due: false }).catch(() => ({ total_customers: 0, total_outstanding_udhar: 0, customers: [] })),
+          khataApi.listWhatsAppUnsupported().catch(() => []),
         ]);
+        setUnsupportedPhones(Array.isArray(unsupportedList) ? unsupportedList : []);
 
         // Merge curated templates with any backend templates without duplication
         const existingIds = new Set(CURATED_TEMPLATES.map(t => t.id));
@@ -546,14 +562,158 @@ export const MarketingPage: React.FC = () => {
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 bg-sky-50 border border-sky-200 text-sky-800 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full">
-            <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-            <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
-              Agri-Stack Synced
-            </span>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowUnsupportedPanel((prev) => !prev)}
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full border text-[10px] sm:text-[11px] font-bold cursor-pointer transition ${
+              unsupportedPhones.length > 0
+                ? 'bg-rose-50 border-rose-300 text-rose-800 hover:bg-rose-100'
+                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <AlertTriangle className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+            <span>Non-WhatsApp Queue: {unsupportedPhones.length}</span>
+          </button>
         </div>
       </div>
+
+      {/* Non-WhatsApp Numbers Review & Replacement Panel */}
+      {(showUnsupportedPanel || unsupportedPhones.length > 0) && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-900/60 p-4 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xs sm:text-sm font-black text-rose-900 dark:text-rose-200 flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>WhatsApp Non-Supported Numbers ({unsupportedPhones.length})</span>
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Numbers flagged from undelivered messages. Ask these customers for an active WhatsApp mobile on their next store visit.
+              </p>
+            </div>
+            {showUnsupportedPanel && (
+              <button
+                type="button"
+                onClick={() => setShowUnsupportedPanel(false)}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                Hide
+              </button>
+            )}
+          </div>
+
+          {editingUnsupportedPhone && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const cleanNew = sanitizePhoneInput(newWaPhoneInput);
+                if (cleanNew.length !== 10 || !isValidPhone(cleanNew)) {
+                  showNotification('Enter a valid 10-digit WhatsApp-active number.', 'error');
+                  return;
+                }
+                setIsUpdatingWaPhone(true);
+                try {
+                  await khataApi.updateCustomerPhone({
+                    old_phone: editingUnsupportedPhone.phone,
+                    new_phone: cleanNew,
+                    customer_name: editingUnsupportedPhone.name || undefined,
+                  });
+                  showNotification(`Replaced +91 ${editingUnsupportedPhone.phone} with +91 ${cleanNew}.`);
+                  setEditingUnsupportedPhone(null);
+                  setNewWaPhoneInput('');
+                  await refreshUnsupportedPhones();
+                } catch (err: unknown) {
+                  showNotification(getErrorMessage(err, 'Failed to replace mobile number.'), 'error');
+                } finally {
+                  setIsUpdatingWaPhone(false);
+                }
+              }}
+              className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex flex-wrap items-end gap-2 text-xs"
+            >
+              <div className="flex-1 min-w-[190px]">
+                <label htmlFor="marketing-replace-phone-input" className="block font-bold text-amber-900 dark:text-amber-200 mb-1">
+                  New WhatsApp Number for {editingUnsupportedPhone.name || 'Customer'} (+91 {editingUnsupportedPhone.phone})
+                </label>
+                <input
+                  id="marketing-replace-phone-input"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  required
+                  value={newWaPhoneInput}
+                  onChange={(e) => setNewWaPhoneInput(sanitizePhoneInput(e.target.value))}
+                  placeholder="Enter new 10-digit WhatsApp number"
+                  className="w-full h-9 px-3 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 font-mono text-slate-900 dark:text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isUpdatingWaPhone}
+                className="h-9 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer disabled:opacity-50"
+              >
+                {isUpdatingWaPhone ? 'Saving...' : 'Save New #'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingUnsupportedPhone(null);
+                  setNewWaPhoneInput('');
+                }}
+                className="h-9 px-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+            </form>
+          )}
+
+          {unsupportedPhones.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              All customer mobile numbers currently support WhatsApp delivery.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+              {unsupportedPhones.map((entry) => (
+                <div
+                  key={entry.phone}
+                  className="p-3 rounded-xl bg-rose-50/60 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 dark:text-white truncate">
+                      {entry.customer_name || 'Customer'}
+                    </div>
+                    <div className="font-mono text-[11px] text-rose-800 dark:text-rose-300">+91 {entry.phone}</div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      {entry.failure_reason || 'Undeliverable on WhatsApp'}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingUnsupportedPhone({ phone: entry.phone, name: entry.customer_name });
+                        setNewWaPhoneInput('');
+                      }}
+                      className="px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold cursor-pointer"
+                    >
+                      Change #
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await khataApi.clearWhatsAppUnsupported(entry.phone);
+                        await refreshUnsupportedPhones();
+                        showNotification(`Cleared non-WhatsApp flag for +91 ${entry.phone}.`);
+                      }}
+                      className="px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[10px] font-semibold cursor-pointer"
+                    >
+                      Clear Flag
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Notifications */}
       {error && (
@@ -1553,8 +1713,13 @@ export const MarketingPage: React.FC = () => {
                   return (
                     <div key={f.customer_phone} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs font-bold text-slate-900">{f.customer_name}</span>
+                          {f.whatsapp_unsupported && (
+                            <span className="text-[10px] font-bold bg-rose-100 text-rose-800 px-2 py-0.5 rounded-full flex items-center gap-1">
+                              <AlertTriangle className="w-3 h-3" /> Not on WhatsApp
+                            </span>
+                          )}
                           {isSent && (
                             <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full flex items-center gap-1">
                               <Check className="w-3 h-3" /> Sent
@@ -1572,7 +1737,36 @@ export const MarketingPage: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await khataApi.markWhatsAppUnsupported({
+                                phone: f.customer_phone,
+                                customer_name: f.customer_name,
+                                reason: 'Message undeliverable / non-WhatsApp number',
+                              });
+                              setFarmers((prev) =>
+                                prev.map((row) =>
+                                  row.customer_phone === f.customer_phone
+                                    ? { ...row, whatsapp_unsupported: true, whatsapp_failure_reason: 'Message undeliverable / non-WhatsApp number' }
+                                    : row
+                                )
+                              );
+                              await refreshUnsupportedPhones();
+                              showNotification(`Moved +91 ${f.customer_phone} to Non-WhatsApp list.`, 'info');
+                            } catch {
+                              showNotification('Failed to flag non-WhatsApp number.', 'error');
+                            }
+                          }}
+                          className="px-2 py-1.5 rounded-xl border border-rose-200 hover:bg-rose-50 text-rose-700 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                          title="Flag this number as non-WhatsApp if delivery failed"
+                        >
+                          <AlertTriangle className="w-3 h-3" />
+                          <span>Not Delivered</span>
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => handleCopyMessage(f)}
@@ -1587,7 +1781,9 @@ export const MarketingPage: React.FC = () => {
                           type="button"
                           onClick={() => handleDispatchFarmer(f)}
                           className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs ${
-                            isSent
+                            f.whatsapp_unsupported
+                              ? 'bg-rose-100 text-rose-700 hover:bg-rose-200'
+                              : isSent
                               ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                               : 'bg-emerald-700 hover:bg-emerald-800 text-white'
                           }`}

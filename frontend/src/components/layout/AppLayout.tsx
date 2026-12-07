@@ -30,13 +30,16 @@ import {
   Banknote,
   RefreshCw,
   Sparkles,
-  CreditCard
+  CreditCard,
+  PanelLeftClose,
+  PanelLeftOpen
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useShop } from '../../context/ShopContext';
 import { reportsApi } from '../../api';
 import { StoreNotification } from '../../types';
 import { formatCurrency } from '../../utils/formatters';
+import { PdfViewerModal } from '../common/PdfViewerModal';
 
 interface NavFlyoutItem {
   to: string;
@@ -61,13 +64,27 @@ export const AppLayout: React.FC = () => {
   const location = useLocation();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(() => {
+    if (typeof document !== 'undefined' && document.cookie.includes('sidebar=closed')) {
+      return false;
+    }
+    return true;
+  });
+  const toggleDesktopSidebar = () => {
+    setDesktopSidebarOpen((prev) => {
+      const next = !prev;
+      if (typeof document !== 'undefined') {
+        document.cookie = `sidebar=${next ? 'open' : 'closed'};path=/;max-age=31536000`;
+      }
+      return next;
+    });
+  };
   const [isRefreshingTelemetry, setIsRefreshingTelemetry] = useState(false);
   const [showNotificationToast, setShowNotificationToast] = useState(false);
   const [notifications, setNotifications] = useState<StoreNotification[]>([]);
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>([]);
   const [loadingNotifications, setLoadingNotifications] = useState(true);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
-  const [dismissedFlyoutTo, setDismissedFlyoutTo] = useState<string | null>(null);
   const notificationMenuRef = useRef<HTMLDivElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
@@ -306,7 +323,7 @@ export const AppLayout: React.FC = () => {
         label: 'Inventory & Stock',
         icon: Package,
         badge: hasPermission('inventory_manage') || hasPermission('inventory_refill') ? undefined : 'Read Only',
-        flyoutTitle: 'Inventory & Godown Stock Management',
+        flyoutTitle: 'Inventory & Stock Management',
         flyoutBadge: 'STOCK',
         flyoutItems: [
           { to: '/inventory', label: 'SKU Master & FIFO Batches' },
@@ -334,7 +351,7 @@ export const AppLayout: React.FC = () => {
         to: '/purchases',
         label: 'Inward Purchases',
         icon: ShoppingBag,
-        flyoutTitle: 'Inward / Godown Purchases',
+        flyoutTitle: 'Inward Purchases',
         flyoutBadge: 'GRN',
         flyoutItems: [
           { to: '/purchases', label: 'Inward Delivery Challan Entry' },
@@ -352,6 +369,7 @@ export const AppLayout: React.FC = () => {
           flyoutBadge: 'AUDIT',
           flyoutItems: [
             { to: '/reports', label: 'GSTR-1 & B2C Daily Registers' },
+            { to: '/reports?tab=leaderboard', label: 'Customer Purchase Leaderboard' },
             { to: '/reports?type=form-o', label: 'Form O State Filings' },
             { to: '/reports?type=hsn', label: 'HSN-wise Tax Summary' },
           ],
@@ -419,25 +437,54 @@ export const AppLayout: React.FC = () => {
   return (
     <div className="min-h-screen bg-surface dark:bg-slate-950 font-sans text-on-surface dark:text-slate-100 antialiased flex flex-col transition-colors">
       {/* =========================================================================
-          1. COMPACT VERTICAL ICON RAIL (w-20 / 80px)
+          1. OPENABLE / CLOSABLE LEFT SIDEBAR PANEL (w-60 when open, 0 when closed)
       ========================================================================= */}
       <aside
+        id="desktop-sidebar-nav"
         aria-label="Sidebar Navigation"
-        className="hidden md:flex fixed left-0 top-0 bottom-0 w-20 z-40 bg-surface-container-low dark:bg-slate-900 border-r border-outline-variant/30 dark:border-slate-800 flex-col justify-between py-3.5 select-none transition-colors"
+        aria-hidden={!desktopSidebarOpen}
+        className={`hidden md:flex fixed left-0 top-0 bottom-0 z-40 bg-surface-container-low dark:bg-slate-900 border-outline-variant/30 dark:border-slate-800 flex-col justify-between py-3.5 select-none transition-all duration-200 overflow-hidden ${
+          desktopSidebarOpen
+            ? 'w-60 translate-x-0 border-r shadow-sm'
+            : 'w-0 -translate-x-full border-r-0 pointer-events-none'
+        }`}
       >
-        {/* Top: Sprout Branding Emblem with gentle pulse */}
-        <div className="flex flex-col items-center gap-3">
-          <Link
-            to="/dashboard"
-            title={`${shopNameDisplay} • NockBill Agro ERP`}
-            className="w-11 h-11 bg-primary text-on-primary rounded-xl flex items-center justify-center shadow-md transition-transform hover:scale-105 active:scale-95 group relative"
-          >
-            <Sprout className="w-6 h-6 animate-pulse" />
-            <span className="absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-white" />
-          </Link>
+        <div className="flex flex-col gap-3 min-w-[15rem] overflow-y-auto px-3">
+          {/* Top: Brand Header + Close Sidebar Button */}
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-outline-variant/25 dark:border-slate-800">
+            <Link
+              to="/dashboard"
+              title={`${shopNameDisplay} • NockBill Agro ERP`}
+              className="flex items-center gap-2.5 min-w-0 group"
+            >
+              <div className="w-10 h-10 bg-primary text-on-primary rounded-xl flex items-center justify-center shadow-md transition-transform group-hover:scale-105 shrink-0 relative">
+                <Sprout className="w-5 h-5" />
+                <span className="absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-slate-900" />
+              </div>
+              <div className="min-w-0">
+                <span className="block text-xs font-black text-on-surface dark:text-white truncate">
+                  {shopNameDisplay}
+                </span>
+                <span className="block text-[10px] font-semibold text-primary dark:text-emerald-400">
+                  NockBill Agro ERP
+                </span>
+              </div>
+            </Link>
+            <button
+              type="button"
+              onClick={toggleDesktopSidebar}
+              aria-label="Close Sidebar Navigation"
+              aria-expanded={desktopSidebarOpen}
+              aria-controls="desktop-sidebar-nav"
+              title="Collapse Left Navigation Panel"
+              className="p-1.5 rounded-lg text-on-surface-variant dark:text-slate-400 hover:text-primary dark:hover:text-emerald-400 hover:bg-surface-container-high dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </button>
+          </div>
 
-          {/* Navigation Items with Smart Hover Flyouts */}
-          <nav className="flex flex-col items-center gap-1.5 mt-2 w-full px-2">
+          {/* Navigation Items */}
+          <nav className="flex flex-col gap-1 w-full">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive =
@@ -448,60 +495,49 @@ export const AppLayout: React.FC = () => {
                 (item.to === '/returns' && location.pathname === '/sales-returns');
 
               return (
-                <div
+                <NavLink
                   key={item.to}
-                  onMouseLeave={() => {
-                    if (dismissedFlyoutTo === item.to) {
-                      setDismissedFlyoutTo(null);
-                    }
-                  }}
-                  className="relative group flex items-center justify-center w-full"
+                  to={item.to}
+                  aria-label={item.label}
+                  className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs transition-all duration-150 ${
+                    isActive
+                      ? 'bg-primary text-on-primary shadow-sm font-bold'
+                      : 'text-on-surface-variant dark:text-slate-300 hover:text-primary dark:hover:text-emerald-400 hover:bg-primary-container/20 dark:hover:bg-slate-800 font-semibold'
+                  }`}
                 >
-                  <NavLink
-                    to={item.to}
-                    aria-label={item.label}
-                    className={`w-12 h-12 rounded-xl flex items-center justify-center transition-all duration-200 relative ${
-                      isActive
-                        ? 'bg-primary text-on-primary shadow-sm font-bold'
-                        : 'text-on-surface-variant dark:text-slate-400 hover:text-primary dark:hover:text-emerald-400 hover:bg-primary-container/20 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <Icon className="w-5 h-5 stroke-[2.2]" />
-                  </NavLink>
-
-                  {/* Smart Floating Sub-Category Box */}
-                  {dismissedFlyoutTo !== item.to && (
-                    <div className="absolute left-20 ml-2 top-0 invisible opacity-0 translate-x-2 group-hover:visible group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-200 z-50 w-64 bg-surface-container-lowest/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl shadow-xl border border-outline-variant/30 dark:border-slate-800 p-3 pointer-events-auto">
-                      <div className="flex items-center justify-between pb-2 mb-2 border-b border-surface-container-high dark:border-slate-800">
-                        <div className="flex items-center gap-1.5">
-                          <Icon className="w-4 h-4 text-primary" />
-                          <span className="font-bold text-xs text-on-surface dark:text-white truncate max-w-[140px]">
-                            {item.label}
-                          </span>
-                        </div>
-                        <span className="text-[9px] font-mono font-bold text-primary dark:text-emerald-400 bg-primary-container/20 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded-full uppercase">
-                          {item.flyoutBadge}
-                        </span>
-                      </div>
-
-                      <div className="space-y-1">
-                        {item.flyoutItems.map((sub, sIdx) => (
-                          <Link
-                            key={sIdx}
-                            to={sub.to}
-                            onClick={() => setDismissedFlyoutTo(item.to)}
-                            className="flex items-center justify-between px-2.5 py-1.5 text-xs text-on-surface-variant dark:text-slate-300 hover:text-primary dark:hover:text-emerald-400 hover:bg-primary-container/15 dark:hover:bg-slate-800 rounded-lg transition-colors font-medium"
-                          >
-                            <span className="truncate">{sub.label}</span>
-                          </Link>
-                        ))}
-                      </div>
-                    </div>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon className="w-4 h-4 stroke-[2.2] shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.badge && (
+                    <span
+                      className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-full uppercase shrink-0 ${
+                        isActive
+                          ? 'bg-white/20 text-white'
+                          : 'bg-primary-container/25 dark:bg-emerald-950/60 text-primary dark:text-emerald-400'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
                   )}
-                </div>
+                </NavLink>
               );
             })}
           </nav>
+        </div>
+
+        <div className="px-3 pt-2 border-t border-outline-variant/25 dark:border-slate-800 min-w-[15rem]">
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-critical-rose hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <LogOut className="w-4 h-4" />
+              <span>Lock Counter &amp; Logout</span>
+            </span>
+            <Lock className="w-3.5 h-3.5" />
+          </button>
         </div>
       </aside>
 
@@ -510,10 +546,23 @@ export const AppLayout: React.FC = () => {
       ========================================================================= */}
       <header
         role="banner"
-        className="fixed top-0 left-0 md:left-20 right-0 h-16 z-30 bg-surface/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-outline-variant/30 dark:border-slate-800 pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] sm:px-6 flex items-center justify-between gap-2 sm:gap-4 transition-colors"
+        className={`fixed top-0 left-0 ${desktopSidebarOpen ? 'md:left-60' : 'md:left-0'} right-0 h-16 z-30 bg-surface/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-outline-variant/30 dark:border-slate-800 pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] sm:px-6 flex items-center justify-between gap-2 sm:gap-4 transition-all duration-200`}
       >
-        {/* Left: Mobile Toggle & Store Credentials */}
+        {/* Left: Sidebar/Mobile Toggles & Store Credentials */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          {/* Desktop Open/Close Left Panel Button */}
+          <button
+            type="button"
+            onClick={toggleDesktopSidebar}
+            aria-label={desktopSidebarOpen ? 'Close Sidebar Navigation' : 'Open Sidebar Navigation'}
+            aria-expanded={desktopSidebarOpen}
+            aria-controls="desktop-sidebar-nav"
+            title={desktopSidebarOpen ? 'Close Navigation Sidebar' : 'Open Navigation Sidebar'}
+            className="hidden md:flex items-center justify-center w-9 h-9 rounded-xl border border-outline-variant/30 dark:border-slate-800 bg-surface-container-lowest dark:bg-slate-800 text-on-surface-variant dark:text-slate-300 hover:text-primary dark:hover:text-emerald-400 transition-colors cursor-pointer shrink-0"
+          >
+            {desktopSidebarOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
+          </button>
+
           {/* Mobile hamburger trigger */}
           <button
             type="button"
@@ -832,9 +881,11 @@ export const AppLayout: React.FC = () => {
       {/* =========================================================================
           3. RECLAIMED CANVAS WORKSTATION
       ========================================================================= */}
-      <main className="md:pl-20 md:pt-16 min-h-screen bg-surface dark:bg-slate-950 text-on-surface dark:text-slate-100 flex-1 w-full max-w-full min-w-0 pt-16 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-6 transition-colors">
+      <main className={`${desktopSidebarOpen ? 'md:pl-60' : 'md:pl-0'} md:pt-16 min-h-screen bg-surface dark:bg-slate-950 text-on-surface dark:text-slate-100 flex-1 w-full max-w-full min-w-0 pt-16 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-6 transition-all duration-200`}>
         <Outlet />
       </main>
+
+      <PdfViewerModal />
 
       {/* =========================================================================
           4. MOBILE SLIDE-OVER DRAWER MENU

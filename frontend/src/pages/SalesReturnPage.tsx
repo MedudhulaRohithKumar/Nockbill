@@ -343,7 +343,7 @@ export const SalesReturnPage: React.FC = () => {
                     Credit Note #{completedReturn.return_number} Issued Successfully!
                   </h3>
                   <p className="text-xs text-emerald-800 font-medium">
-                    Stock has been restocked to godown inventory, and refund payout of ₹
+                    Stock has been restocked to store inventory, and refund payout of ₹
                     {formatCurrency(completedReturn.refund_grand_total)} recorded via {completedReturn.refund_payment_method}.
                   </p>
                 </div>

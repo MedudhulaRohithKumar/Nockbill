@@ -53,6 +53,10 @@ COLUMN_MIGRATIONS: List[Tuple[str, str, str]] = [
     ("shop_settings", "subscription_status", "VARCHAR(20) DEFAULT 'ACTIVE'"),
     ("shop_settings", "trial_used", "BOOLEAN DEFAULT FALSE"),
     ("shop_settings", "subscription_expires_at", "TIMESTAMP"),
+    ("shop_settings", "whatsapp_auto_send_invoice", "BOOLEAN DEFAULT TRUE"),
+    ("shop_settings", "whatsapp_phone_number_id", "VARCHAR(100)"),
+    ("shop_settings", "whatsapp_access_token", "TEXT"),
+    ("shop_settings", "whatsapp_api_version", "VARCHAR(20) DEFAULT 'v21.0'"),
     ("products", "trade_name", "VARCHAR(200)"),
     ("products", "category", "VARCHAR(100) DEFAULT 'Fertilizer'"),
     ("products", "batch_number", "VARCHAR(100)"),
@@ -106,6 +110,7 @@ INDEX_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS ix_rate_limit_bucket_created ON rate_limit_events (bucket, created_at)",
     "CREATE INDEX IF NOT EXISTS ix_khata_shop_ledger_phone ON khata_payments (shop_id, ledger_type, party_phone)",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_idempotency_shop_ep_key ON idempotency_records (shop_id, endpoint, idempotency_key)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_wa_phone_status_shop_phone ON whatsapp_phone_statuses (shop_id, phone)",
 ]
 
 _CATEGORY_BACKFILL_SQL = """

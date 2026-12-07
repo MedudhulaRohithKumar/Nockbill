@@ -18,7 +18,7 @@ from app.schemas.schemas import (
 )
 from app.utils.auth import get_current_user, get_user_shop_id, require_permission
 from app.utils.errors import internal_server_error
-from app.utils.helpers import sanitize_download_filename
+from app.utils.helpers import build_pdf_filename
 from app.utils.idempotency import get_idempotent_replay, resolve_idempotency_key, save_idempotent_response
 from app.utils.stock_sync import sync_batch_stock_delta, sync_product_priority_batch, sync_variant_stock
 from app.reports.return_pdf import generate_sales_return_pdf
@@ -520,7 +520,12 @@ def download_sales_return_pdf(
         shop = ShopSettings(shop_name="NockBill Solutions")
 
     pdf_bytes = generate_sales_return_pdf(sales_return, shop)
-    filename = sanitize_download_filename(f"CreditNote_{sales_return.return_number}.pdf", f"CreditNote_{sales_return.id}.pdf")
+    filename = build_pdf_filename(
+        "Credit_Note",
+        shop.shop_name,
+        identifier=sales_return.return_number or str(sales_return.id),
+        generated_on=sales_return.return_date,
+    )
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

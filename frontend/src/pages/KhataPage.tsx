@@ -24,11 +24,13 @@ import { khataApi, getErrorMessage } from '../api';
 import { useShop } from '../context/ShopContext';
 import { useAuth } from '../context/AuthContext';
 import { MetricInfoTooltip } from '../components/common/MetricInfoTooltip';
-import { downloadPdfFromApi } from '../utils/pdfExport';
+import { previewPdfFromApi } from '../utils/pdfExport';
 import {
   formatCurrency,
   safeNumber,
   buildWhatsAppKhataReminderUrl,
+  sanitizePhoneInput,
+  isValidPhone,
 } from '../utils/formatters';
 
 type KhataTab = 'farmers' | 'suppliers' | 'compliance';
@@ -99,6 +101,9 @@ export const KhataPage: React.FC = () => {
   // 1. Farmer Credit Data
   const [totalOutstandingUdhar, setTotalOutstandingUdhar] = useState(0);
   const [customers, setCustomers] = useState<any[]>([]);
+  const [phoneReplaceModal, setPhoneReplaceModal] = useState<{ oldPhone: string; name: string } | null>(null);
+  const [replacementPhone, setReplacementPhone] = useState('');
+  const [updatingPhone, setUpdatingPhone] = useState(false);
 
   // 2. Supplier Payables Data
   const [totalPayable, setTotalPayable] = useState(0);
@@ -345,25 +350,62 @@ export const KhataPage: React.FC = () => {
 
   const handlePrintRegister = () => {
     const pdfTab = activeTab === 'farmers' ? 'farmers' : activeTab === 'suppliers' ? 'suppliers' : 'compliance';
-    void downloadPdfFromApi('/khata/export/pdf', `Khata_${pdfTab}_register.pdf`, { tab: pdfTab })
+    void previewPdfFromApi(
+      '/khata/export/pdf',
+      `Khata_${pdfTab}_register.pdf`,
+      { tab: pdfTab },
+      `Khata ${pdfTab.toUpperCase()} PDF Register`
+    )
       .then(() => {
-        setSuccessMsg('Official PDF register downloaded.');
+        setSuccessMsg('Official PDF register opened in viewer.');
         setTimeout(() => setSuccessMsg(null), 3000);
       })
       .catch(() => setError('Could not generate the PDF register. Please retry.'));
   };
 
   const handlePrintFarmerStatement = (name: string, phone?: string | null) => {
-    void downloadPdfFromApi('/khata/export/pdf', `Farmer_Statement_${phone || name}.pdf`, {
-      tab: 'farmer_statement',
-      customer_name: name,
-      customer_phone: phone || undefined,
-    })
+    void previewPdfFromApi(
+      '/khata/export/pdf',
+      `Farmer_Statement_${phone || name}.pdf`,
+      {
+        tab: 'farmer_statement',
+        customer_name: name,
+        customer_phone: phone || undefined,
+      },
+      `Farmer Statement — ${name}`
+    )
       .then(() => {
-        setSuccessMsg(`Account statement PDF downloaded for ${name}.`);
+        setSuccessMsg(`Account statement PDF opened for ${name}.`);
         setTimeout(() => setSuccessMsg(null), 3000);
       })
       .catch(() => setError('Could not generate the farmer statement PDF. Please retry.'));
+  };
+
+  const handleReplaceFarmerPhone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!phoneReplaceModal) return;
+    const newClean = sanitizePhoneInput(replacementPhone);
+    if (newClean.length !== 10 || !isValidPhone(newClean)) {
+      setError('Enter a valid 10-digit WhatsApp-active mobile number.');
+      return;
+    }
+    setUpdatingPhone(true);
+    try {
+      await khataApi.updateCustomerPhone({
+        old_phone: phoneReplaceModal.oldPhone,
+        new_phone: newClean,
+        customer_name: phoneReplaceModal.name,
+      });
+      setSuccessMsg(`Updated ${phoneReplaceModal.name}'s mobile to +91 ${newClean}.`);
+      setTimeout(() => setSuccessMsg(null), 3500);
+      setPhoneReplaceModal(null);
+      setReplacementPhone('');
+      await loadCustomers();
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Failed to update customer mobile number.'));
+    } finally {
+      setUpdatingPhone(false);
+    }
   };
 
   const currentModule =
@@ -788,6 +830,48 @@ export const KhataPage: React.FC = () => {
             </button>
           </div>
 
+          {/* Inline Replace Phone Bar for Non-WhatsApp Customers */}
+          {phoneReplaceModal && (
+            <form
+              onSubmit={(e) => void handleReplaceFarmerPhone(e)}
+              className="mx-4 mt-3 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 flex flex-wrap items-end gap-3 text-xs"
+            >
+              <div className="flex-1 min-w-[200px]">
+                <label htmlFor="khata-replace-phone-input" className="block font-bold text-amber-900 dark:text-amber-200 mb-1">
+                  New WhatsApp Number for {phoneReplaceModal.name} (replaces +91 {phoneReplaceModal.oldPhone})
+                </label>
+                <input
+                  id="khata-replace-phone-input"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  required
+                  value={replacementPhone}
+                  onChange={(e) => setReplacementPhone(sanitizePhoneInput(e.target.value))}
+                  placeholder="Enter new 10-digit WhatsApp number"
+                  className="w-full h-9 px-3 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 font-mono text-slate-900 dark:text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={updatingPhone}
+                className="h-9 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer disabled:opacity-50"
+              >
+                {updatingPhone ? 'Saving...' : 'Save Mobile'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPhoneReplaceModal(null);
+                  setReplacementPhone('');
+                }}
+                className="h-9 px-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+            </form>
+          )}
+
           {/* Farmer Table Ledger View */}
           <div className="overflow-x-auto w-full">
             <table className="w-full text-left border-collapse text-xs">
@@ -830,8 +914,23 @@ export const KhataPage: React.FC = () => {
                             {initials}
                           </div>
                           <div>
-                            <div className="font-bold text-slate-900 dark:text-white">
-                              {c.customer_name}
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-slate-900 dark:text-white">
+                                {c.customer_name}
+                              </span>
+                              {c.whatsapp_unsupported && c.customer_phone && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPhoneReplaceModal({ oldPhone: c.customer_phone, name: c.customer_name });
+                                    setReplacementPhone('');
+                                  }}
+                                  className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-rose-100 text-rose-800 border border-rose-200 hover:bg-rose-200 cursor-pointer"
+                                  title={c.whatsapp_failure_reason || 'Click to update non-WhatsApp number'}
+                                >
+                                  Not on WhatsApp · Update #
+                                </button>
+                              )}
                             </div>
                             <div className="text-[11px] text-slate-400 dark:text-slate-500 font-mono">
                               {c.customer_phone || 'No phone'}

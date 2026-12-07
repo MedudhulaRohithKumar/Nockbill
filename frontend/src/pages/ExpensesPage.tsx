@@ -264,7 +264,7 @@ export const ExpensesPage: React.FC = () => {
                     options={[
                       { value: 'Transport', label: 'Transport / Freight' },
                       { value: 'Labor', label: 'Labor / Handling' },
-                      { value: 'Rent', label: 'Shop / Godown Rent' },
+                      { value: 'Rent', label: 'Shop / Store Rent' },
                       { value: 'Electricity', label: 'Electricity / Power' },
                       { value: 'Packaging', label: 'Packaging Material' },
                       { value: 'Office', label: 'Office & Stationary' },

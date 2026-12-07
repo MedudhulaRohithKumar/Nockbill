@@ -21,8 +21,9 @@ from app.services.s3_service import (
     build_date_wise_key,
     ReportCategory,
 )
+from app.services.whatsapp_service import send_invoice_pdf_via_whatsapp
 from app.utils.auth import get_current_user, get_user_shop_id
-from app.utils.helpers import sanitize_download_filename
+from app.utils.helpers import build_pdf_filename
 
 router = APIRouter(prefix="/api/invoices", tags=["Invoices"])
 _DEFAULT_SHOP_NAME = "NockBill Solutions"
@@ -39,7 +40,12 @@ def download_invoice_pdf(
     current_user: User = Depends(get_current_user),
 ):
     shop_id = get_user_shop_id(current_user)
-    sale = db.query(Sale).options(selectinload(Sale.items)).filter(Sale.id == sale_id, Sale.shop_id == shop_id).first()
+    sale = (
+        db.query(Sale)
+        .options(selectinload(Sale.items), selectinload(Sale.creator))
+        .filter(Sale.id == sale_id, Sale.shop_id == shop_id)
+        .first()
+    )
     if not sale:
         raise HTTPException(404, "Sale not found")
     shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
@@ -55,7 +61,12 @@ def download_invoice_pdf(
         )
     )
     if use_thermal:
-        filename = sanitize_download_filename(f"ThermalSlip_{sale.invoice_number}.pdf", f"ThermalSlip_{sale.id}.pdf")
+        filename = build_pdf_filename(
+            "Thermal_Slip_80mm",
+            shop.shop_name,
+            identifier=sale.invoice_number or str(sale.id),
+            generated_on=sale.sale_date,
+        )
         disposition = "inline" if inline else "attachment"
         pdf_bytes = generate_thermal_invoice_pdf(sale, shop)
         return StreamingResponse(
@@ -67,7 +78,12 @@ def download_invoice_pdf(
             },
         )
 
-    filename = sanitize_download_filename(f"Invoice_{sale.invoice_number}.pdf", f"Invoice_{sale.id}.pdf")
+    filename = build_pdf_filename(
+        "Tax_Invoice",
+        shop.shop_name,
+        identifier=sale.invoice_number or str(sale.id),
+        generated_on=sale.sale_date,
+    )
     file_date = sale.sale_date or datetime.now(timezone.utc)
     disposition = "inline" if inline else "attachment"
 
@@ -120,14 +136,24 @@ def get_invoice_s3_url(
 ):
     """Generate on-demand S3 presigned URL for an invoice."""
     shop_id = get_user_shop_id(current_user)
-    sale = db.query(Sale).options(selectinload(Sale.items)).filter(Sale.id == sale_id, Sale.shop_id == shop_id).first()
+    sale = (
+        db.query(Sale)
+        .options(selectinload(Sale.items), selectinload(Sale.creator))
+        .filter(Sale.id == sale_id, Sale.shop_id == shop_id)
+        .first()
+    )
     if not sale:
         raise HTTPException(404, "Sale not found")
     shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
     if not shop:
         shop = ShopSettings(shop_name=_DEFAULT_SHOP_NAME)
 
-    filename = sanitize_download_filename(f"Invoice_{sale.invoice_number}.pdf", f"Invoice_{sale.id}.pdf")
+    filename = build_pdf_filename(
+        "Tax_Invoice",
+        shop.shop_name,
+        identifier=sale.invoice_number or str(sale.id),
+        generated_on=sale.sale_date,
+    )
     file_date = sale.sale_date or datetime.now(timezone.utc)
     key = build_date_wise_key(filename, file_date, shop_id=current_user.shop_id, record_id=sale.id)
 
@@ -178,7 +204,12 @@ def download_purchase_pdf(
         shop = ShopSettings(shop_name=_DEFAULT_SHOP_NAME)
 
     inv_name = purchase.invoice_number or f"PO-{purchase.id}"
-    filename = sanitize_download_filename(f"Purchase_{inv_name}.pdf", f"Purchase_{purchase.id}.pdf")
+    filename = build_pdf_filename(
+        "Purchase_Bill",
+        shop.shop_name,
+        identifier=inv_name,
+        generated_on=purchase.purchase_date,
+    )
     file_date = purchase.purchase_date or datetime.now(timezone.utc)
 
     pdf_bytes: Optional[bytes] = None
@@ -235,7 +266,12 @@ def get_purchase_s3_url(
         shop = ShopSettings(shop_name=_DEFAULT_SHOP_NAME)
 
     inv_name = purchase.invoice_number or f"PO-{purchase.id}"
-    filename = sanitize_download_filename(f"Purchase_{inv_name}.pdf", f"Purchase_{purchase.id}.pdf")
+    filename = build_pdf_filename(
+        "Purchase_Bill",
+        shop.shop_name,
+        identifier=inv_name,
+        generated_on=purchase.purchase_date,
+    )
     file_date = purchase.purchase_date or datetime.now(timezone.utc)
     key = build_date_wise_key(filename, file_date, shop_id=current_user.shop_id, record_id=purchase.id)
 
@@ -268,3 +304,26 @@ def get_purchase_s3_url(
         "download_url": presigned_url,
         "expires_in_seconds": settings.s3_presigned_url_expire_seconds,
     }
+
+
+@router.post("/{sale_id}/send-whatsapp")
+def dispatch_invoice_pdf_whatsapp(
+    sale_id: int,
+    force: bool = Query(True, description="Force retry even if previously flagged or auto-send disabled"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Send or retry sending an invoice PDF to the customer's mobile number via WhatsApp."""
+    shop_id = get_user_shop_id(current_user)
+    sale = (
+        db.query(Sale)
+        .options(selectinload(Sale.items), selectinload(Sale.creator))
+        .filter(Sale.id == sale_id, Sale.shop_id == shop_id)
+        .first()
+    )
+    if not sale:
+        raise HTTPException(404, "Sale not found")
+    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
+    if not shop:
+        shop = ShopSettings(id=shop_id, shop_name=_DEFAULT_SHOP_NAME)
+    return send_invoice_pdf_via_whatsapp(db, sale, shop, force=force)

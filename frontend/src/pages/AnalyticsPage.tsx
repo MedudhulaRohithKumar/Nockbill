@@ -24,7 +24,8 @@ import {
   ArrowRight,
   BadgePercent,
   BarChart3,
-  Check
+  Check,
+  Trophy,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -41,7 +42,7 @@ import {
 } from 'recharts';
 import { reportsApi, khataApi, inventoryApi, getErrorMessage } from '../api';
 import { useShop } from '../context/ShopContext';
-import { AnalyticsData, CategoryAnalyticsItem, Product, DashboardSummary } from '../types';
+import { AnalyticsData, CategoryAnalyticsItem, Product, DashboardSummary, CustomerLeaderboardItem } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { MetricInfoTooltip } from '../components/common/MetricInfoTooltip';
 
@@ -61,6 +62,7 @@ export const AnalyticsPage: React.FC = () => {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary | null>(null);
   const [khataCustomers, setKhataCustomers] = useState<KhataCustomerItem[]>([]);
+  const [topCustomers, setTopCustomers] = useState<CustomerLeaderboardItem[]>([]);
   const [nearExpiryProducts, setNearExpiryProducts] = useState<Product[]>([]);
   const [lowStockProducts, setLowStockProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -92,12 +94,13 @@ export const AnalyticsPage: React.FC = () => {
         if (e) params.end_date = e;
       }
 
-      const [analyticsRes, dashRes, khataRes, nearExpiryRes, lowStockRes] = await Promise.all([
+      const [analyticsRes, dashRes, khataRes, nearExpiryRes, lowStockRes, leaderboardRes] = await Promise.all([
         reportsApi.getAnalytics(params).catch(() => null),
         reportsApi.getDashboard().catch(() => null),
         khataApi.listCustomers({ only_due: false }).catch(() => ({ total_customers: 0, total_outstanding_udhar: 0, customers: [] })),
         inventoryApi.getNearExpiry(60).catch(() => []),
         inventoryApi.getLowStock().catch(() => []),
+        reportsApi.getCustomerLeaderboard({ limit: 5 }).catch(() => null),
       ]);
 
       if (analyticsRes) setData(analyticsRes);
@@ -105,6 +108,7 @@ export const AnalyticsPage: React.FC = () => {
       if (khataRes && khataRes.customers) setKhataCustomers(khataRes.customers);
       if (nearExpiryRes) setNearExpiryProducts(nearExpiryRes);
       if (lowStockRes) setLowStockProducts(lowStockRes);
+      if (leaderboardRes?.customers) setTopCustomers(leaderboardRes.customers);
     } catch (err: unknown) {
       setError(getErrorMessage(err, 'Failed to load comprehensive analytics dossier.'));
     } finally {
@@ -701,7 +705,7 @@ export const AnalyticsPage: React.FC = () => {
                 <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Credit &amp; Working Capital</span>
                 <MetricInfoTooltip
                   title="Credit & Working Capital"
-                  description="Working capital health ratio comparing outstanding farmer khata credit against active godown inventory assets."
+                  description="Working capital health ratio comparing outstanding farmer khata credit against active store inventory assets."
                   formula="Total Khata Receivables vs Inward Inventory Valuation"
                   align="right"
                 />
@@ -876,7 +880,7 @@ export const AnalyticsPage: React.FC = () => {
               <p className="text-sm font-black text-slate-900 dark:text-white font-mono mt-0.5">
                 ₹{formatCurrency(dashboardSummary?.total_inventory_value || 0)}
               </p>
-              <span className="text-[10px] font-bold text-sky-700 dark:text-sky-400">Godown Stock</span>
+              <span className="text-[10px] font-bold text-sky-700 dark:text-sky-400">Store Stock</span>
             </div>
           </div>
         </div>
@@ -1270,7 +1274,7 @@ export const AnalyticsPage: React.FC = () => {
               </p>
               <div className="mt-3 p-2 bg-sky-50 dark:bg-sky-950/40 rounded-xl flex items-center gap-2 text-xs text-slate-800 dark:text-slate-200 font-medium border border-sky-100 dark:border-sky-900/40">
                 <Package className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" />
-                <span>Advisory: Maintain certified seed buffers in godown</span>
+                <span>Advisory: Maintain certified seed buffers in store</span>
               </div>
             </div>
             <div className="mt-4 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
@@ -1307,7 +1311,7 @@ export const AnalyticsPage: React.FC = () => {
               </p>
               <div className="mt-3 p-2 bg-rose-50 dark:bg-rose-950/40 rounded-xl flex items-center gap-2 text-xs text-rose-900 dark:text-rose-200 font-medium border border-rose-100 dark:border-rose-900/40">
                 <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                <span>{nearExpiryProducts.length > 0 ? 'Action: Review FIFO lots in godown' : 'Shelf-Life Status: 100% Compliant'}</span>
+                <span>{nearExpiryProducts.length > 0 ? 'Action: Review FIFO lots in store' : 'Shelf-Life Status: 100% Compliant'}</span>
               </div>
             </div>
             <div className="mt-4 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
@@ -1359,6 +1363,67 @@ export const AnalyticsPage: React.FC = () => {
           </div>
 
         </div>
+      </section>
+
+      {/* Section 5: Top Purchasing Customers Leaderboard (VIP Relationship Widget) */}
+      <section className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Trophy className="w-5 h-5 text-amber-500" />
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Top Purchasing Customers Leaderboard
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Prioritize repeat buyers and VIP growers for relationship calls &amp; priority stock allocation
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/reports?tab=leaderboard')}
+            className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>Open Full Leaderboard</span>
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        {topCustomers.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            No ranked customer bills yet. Enter a customer mobile number during billing to track top buyers here.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+            {topCustomers.map((cust) => (
+              <div
+                key={cust.customer_key}
+                className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col justify-between gap-2"
+              >
+                <div>
+                  <div className="flex items-center justify-between text-[10px] font-black uppercase">
+                    <span className="text-amber-700 dark:text-amber-400">Rank #{cust.rank}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300">
+                      {cust.relationship_tier}
+                    </span>
+                  </div>
+                  <div className="font-bold text-xs text-slate-900 dark:text-white mt-1.5 truncate">
+                    {cust.customer_name}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    {cust.customer_phone ? `+91 ${cust.customer_phone}` : 'No Mobile'}
+                  </div>
+                </div>
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex items-baseline justify-between">
+                  <span className="font-mono text-sm font-black text-emerald-700 dark:text-emerald-400">
+                    ₹{formatCurrency(cust.total_spend)}
+                  </span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">{cust.bill_count} bills</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
     </div>

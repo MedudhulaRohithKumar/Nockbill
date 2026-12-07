@@ -97,6 +97,69 @@ export interface ShopSettings {
   invoice_show_bank_details?: boolean;
   invoice_show_batch_expiry?: boolean;
   invoice_show_hsn?: boolean;
+  whatsapp_auto_send_invoice?: boolean;
+  whatsapp_phone_number_id?: string | null;
+  whatsapp_api_version?: string | null;
+  whatsapp_token_configured?: boolean;
+  whatsapp_access_token?: string | null;
+}
+
+export interface WhatsAppDispatchResult {
+  status: string;
+  sent: boolean;
+  whatsapp_unsupported?: boolean;
+  provider?: string;
+  phone?: string;
+  filename?: string;
+  pdf_endpoint?: string;
+  message_id?: string | null;
+  error_code?: string;
+  reason?: string;
+  error?: string;
+  message: string;
+}
+
+export interface WhatsAppUnsupportedEntry {
+  id: number;
+  phone: string;
+  customer_name?: string | null;
+  status: string;
+  failure_reason?: string | null;
+  error_code?: string | null;
+  failed_count: number;
+  last_failed_at?: string | null;
+}
+
+export interface CustomerLeaderboardItem {
+  rank: number;
+  customer_key: string;
+  customer_name: string;
+  customer_phone?: string | null;
+  customer_address?: string | null;
+  bill_count: number;
+  total_spend: number;
+  avg_bill_value: number;
+  outstanding_khata: number;
+  last_purchase_date?: string | null;
+  days_since_last_visit: number;
+  favorite_category: string;
+  top_products: string[];
+  crops: string[];
+  relationship_tier: 'PLATINUM' | 'GOLD' | 'SILVER' | 'REGULAR' | string;
+  whatsapp_unsupported: boolean;
+  whatsapp_failure_reason?: string | null;
+}
+
+export interface CustomerLeaderboardResponse {
+  from_date?: string | null;
+  to_date?: string | null;
+  total_ranked_customers: number;
+  repeat_buyer_count: number;
+  total_leaderboard_revenue: number;
+  top_10_revenue_share_pct: number;
+  top_buyer_name?: string | null;
+  top_buyer_spend: number;
+  customers: CustomerLeaderboardItem[];
 }
 
 export interface ProductBatch {
@@ -370,6 +433,12 @@ export interface Sale {
   eway_bill_date?: string;
   notes?: string;
   status: 'Completed' | 'Cancelled' | 'Refunded' | string;
+  created_by?: number | null;
+  created_by_name?: string | null;
+  created_by_username?: string | null;
+  created_by_role?: 'ADMIN' | 'STAFF' | 'COUNTER' | string;
+  billed_by?: string | null;
+  whatsapp_dispatch?: WhatsAppDispatchResult | null;
   items: SaleItem[];
 }
 
@@ -611,6 +680,8 @@ export interface FarmerSegmentItem {
   last_visit_date?: string;
   preferred_categories: string[];
   pending_khata_balance: number;
+  whatsapp_unsupported?: boolean;
+  whatsapp_failure_reason?: string | null;
 }
 
 export interface SegmentSummaryResponse {
@@ -715,6 +786,8 @@ export interface FarmerLookupSale {
   upi_paid?: number;
   credit_amount?: number;
   customer_crops?: string | null;
+  created_by_role?: string;
+  billed_by?: string | null;
   items: FarmerLookupSaleItem[];
 }
 
@@ -733,6 +806,10 @@ export interface FarmerLookupResponse {
   crops: string[];
   used_molecules: FarmerUsedMolecule[];
   recent_sales: FarmerLookupSale[];
+  whatsapp_unsupported?: boolean;
+  whatsapp_failure_reason?: string | null;
+  whatsapp_failed_at?: string | null;
+  whatsapp_failed_count?: number;
 }
 
 export interface AccountingExportSummary {

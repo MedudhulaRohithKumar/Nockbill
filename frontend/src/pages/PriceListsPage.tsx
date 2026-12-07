@@ -39,7 +39,7 @@ import { useAuth } from '../context/AuthContext';
 import { useShop } from '../context/ShopContext';
 import { MetricInfoTooltip } from '../components/common/MetricInfoTooltip';
 import { safeNumber, safeString, formatCurrency } from '../utils/formatters';
-import { downloadPdfFromApi } from '../utils/pdfExport';
+import { previewPdfFromApi } from '../utils/pdfExport';
 
 const CATEGORIES = [
   'All Categories',
@@ -538,12 +538,15 @@ export const PriceListsPage: React.FC = () => {
     showNotification('success', 'Exported Rate Card CSV successfully.');
   };
 
-  // Official Form O / APMC Stock-cum-Price Board — generated as a standalone backend PDF (never prints the screen)
+  // Official Form O / APMC Stock-cum-Price Board — opens in inbuilt PDF viewer
   const handlePrintFormOPriceBoard = () => {
-    void downloadPdfFromApi('/khata/export/pdf', 'APMC_Form_O_Price_Board.pdf', {
-      tab: 'price_board',
-    })
-      .then(() => showNotification('success', 'Form O Price Board PDF downloaded.'))
+    void previewPdfFromApi(
+      '/khata/export/pdf',
+      'APMC_Form_O_Price_Board.pdf',
+      { tab: 'price_board' },
+      'APMC Form O Retail Price Board'
+    )
+      .then(() => showNotification('success', 'Form O Price Board PDF opened in viewer.'))
       .catch(() => showNotification('error', 'Could not generate the Form O Price Board PDF.'));
   };
 
@@ -1825,7 +1828,7 @@ export const PriceListsPage: React.FC = () => {
               ))}
               {allProducts.length === 0 && (
                 <div className="px-2 py-4 text-center text-on-surface-variant text-[11px]">
-                  No products in godown yet.
+                  No products in inventory yet.
                 </div>
               )}
             </div>

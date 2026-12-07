@@ -59,7 +59,7 @@ import {
   sortBatchesByCategoryRule,
 } from '../config/inventoryCategories';
 import {
-  downloadPdfFromApi,
+  previewPdfFromApi,
   openPdfForPrintFromApi,
 } from '../utils/pdfExport';
 import {
@@ -488,18 +488,20 @@ export const DashboardPage: React.FC = () => {
 
   // ─── FORM O & FORM M STATUTORY PDF EXPORTS ─────────────────────────────────
   const handleDownloadFormO = () => {
-    void downloadPdfFromApi(
+    void previewPdfFromApi(
       '/khata/export/pdf',
       'Form_O_Compliance_Register.pdf',
-      { tab: 'compliance' }
+      { tab: 'compliance' },
+      'Form O Statutory Compliance Register'
     ).catch(() => navigate('/khata?tab=compliance'));
   };
 
   const handleDownloadFormM = () => {
-    void downloadPdfFromApi(
+    void previewPdfFromApi(
       '/khata/export/pdf',
       'Form_M_Pesticide_Register.pdf',
-      { tab: 'form_m' }
+      { tab: 'form_m' },
+      'Form M Pesticide Stock Register'
     ).catch(() => navigate('/khata?tab=compliance'));
   };
 
@@ -629,7 +631,7 @@ export const DashboardPage: React.FC = () => {
                   <span>Stock Valuation</span>
                   <MetricInfoTooltip
                     title="Stock Valuation"
-                    description="Total financial value of all physical inventory stored in the retail outlet and godowns, computed at selling price / MRP."
+                    description="Total financial value of all physical inventory currently held in store stock, computed at selling price / MRP."
                     formula="Stock Valuation = Sum(Current Stock × Selling Price)"
                     tip="Keep valuation balanced to prevent capital lockup in slow-moving chemical batches."
                   />
@@ -792,7 +794,7 @@ export const DashboardPage: React.FC = () => {
                 <span className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">Store Inventory</span>
                 <MetricInfoTooltip
                   title="Store Inventory Status"
-                  description="Total distinct Stock Keeping Units (SKUs), in-stock items, and physical units held across retail counter and godown bays."
+                  description="Total distinct Stock Keeping Units (SKUs), in-stock items, and physical units held in store inventory."
                   formula="Total SKUs = Count(Active Products) | In Stock = Count(Stock > 0)"
                   tip="Maintain reorder thresholds to prevent stockouts during peak Kharif/Rabi sowing periods."
                   align="right"

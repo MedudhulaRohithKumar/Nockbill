@@ -17,7 +17,11 @@ from app.models.models import (
 from app.schemas.schemas import ProductCreate, ProductUpdate, ProductResponse, ProductSearchResult, ProductRefillRequest
 from app.utils.auth import get_current_user, get_user_shop_id, require_permission
 from app.utils.errors import internal_server_error
-from app.utils.helpers import resolve_trade_name, sanitize_download_filename, AGRO_TRADE_NAME_CATALOG
+from app.utils.helpers import (
+    AGRO_TRADE_NAME_CATALOG,
+    build_pdf_filename,
+    resolve_trade_name,
+)
 from app.utils.idempotency import get_idempotent_replay, resolve_idempotency_key, save_idempotent_response
 from app.utils.stock_sync import (
     batch_rotation_sort_key,
@@ -592,9 +596,10 @@ def get_barcode_label_pdf(
     )
 
     clean_name = product.product_name.replace(" ", "_")[:20]
-    filename = sanitize_download_filename(
-        f"Barcode_{clean_name}_{barcode_val}.pdf",
-        fallback=f"Barcode_{product.id}.pdf",
+    filename = build_pdf_filename(
+        "Barcode_Label",
+        shop_name,
+        identifier=f"{clean_name}_{barcode_val}",
     )
     return Response(
         content=pdf_bytes,
@@ -1118,7 +1123,7 @@ def create_product(
         raise HTTPException(
             status_code=409,
             detail={
-                "message": f"Product '{existing.product_name}' by '{existing.company_name or 'N/A'}' already exists! Current Godown Stock: {existing.current_stock} {unit_str}. Please use 'Refill Stock' instead to manage stock under a single barcode.",
+                "message": f"Product '{existing.product_name}' by '{existing.company_name or 'N/A'}' already exists! Current Stock: {existing.current_stock} {unit_str}. Please use 'Refill Stock' instead to manage stock under a single barcode.",
                 "code": "PRODUCT_ALREADY_EXISTS",
                 "existing_product": serialize_product(existing)
             }

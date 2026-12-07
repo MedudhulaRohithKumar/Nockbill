@@ -1,7 +1,8 @@
 import html
 import re
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from xml.sax.saxutils import escape as _xml_escape
 
 
@@ -368,4 +369,99 @@ def sanitize_download_filename(filename: str, fallback: str = "document.pdf") ->
     base = str(filename).replace("\\", "/").rsplit("/", 1)[-1]
     cleaned = _SAFE_FILENAME_RE.sub("_", base).strip("._")
     return cleaned[:120] if cleaned else fallback
+
+
+_IST = timezone(timedelta(hours=5, minutes=30))
+_NON_WORD_SLUG_RE = re.compile(r"[^A-Za-z0-9]+")
+_DATE_FMT_COMPACT = "%Y%m%d"
+_PDF_EXT = ".pdf"
+_ROLE_STAFF = "STAFF"
+
+
+def _slug_part(raw: Optional[str], max_len: int = 28, fallback: str = "") -> str:
+    if not raw:
+        return fallback
+    cleaned = _NON_WORD_SLUG_RE.sub("_", str(raw).strip()).strip("_")
+    if not cleaned:
+        return fallback
+    return cleaned[:max_len].strip("_") or fallback
+
+
+def _to_ist_ymd(val: Any) -> str:
+    """Convert date/datetime/ISO string to compact YYYYMMDD in IST (+05:30)."""
+    if val is None:
+        return datetime.now(_IST).strftime(_DATE_FMT_COMPACT)
+    if isinstance(val, datetime):
+        dt = val.replace(tzinfo=timezone.utc) if val.tzinfo is None else val
+        return dt.astimezone(_IST).strftime(_DATE_FMT_COMPACT)
+    if isinstance(val, date):
+        return val.strftime(_DATE_FMT_COMPACT)
+    raw = str(val).strip()
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", raw)
+    if m:
+        return f"{m.group(1)}{m.group(2)}{m.group(3)}"
+    return datetime.now(_IST).strftime(_DATE_FMT_COMPACT)
+
+
+def format_bill_issuer(creator: Any) -> Dict[str, Optional[str]]:
+    """
+    Resolve standardized issuer metadata (Admin vs Staff) from a Sale's creator User.
+    Returns created_by_name, created_by_username, created_by_role ('ADMIN'|'STAFF'|'COUNTER'),
+    and display label billed_by (e.g., 'Alice Owner (Admin)' or 'Ravi Cashier (Staff)').
+    """
+    if creator is None:
+        return {
+            "created_by_name": None,
+            "created_by_username": None,
+            "created_by_role": "COUNTER",
+            "billed_by": "Shop Counter",
+        }
+    raw_role = getattr(creator, "role", None)
+    role_val = (raw_role.value if hasattr(raw_role, "value") else str(raw_role or "")).strip().upper()
+    role_code = "ADMIN" if role_val == "OWNER" else (_ROLE_STAFF if role_val == _ROLE_STAFF else "COUNTER")
+    role_label = "Admin" if role_code == "ADMIN" else ("Staff" if role_code == _ROLE_STAFF else "Counter")
+    name_val = (getattr(creator, "name", None) or "").strip() or (getattr(creator, "username", None) or "").strip() or role_label
+    username_val = (getattr(creator, "username", None) or "").strip() or None
+    return {
+        "created_by_name": name_val,
+        "created_by_username": username_val,
+        "created_by_role": role_code,
+        "billed_by": f"{name_val} ({role_label})",
+    }
+
+
+def build_pdf_filename(
+    document_type: str,
+    shop_name: Optional[str] = None,
+    identifier: Optional[str] = None,
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+    generated_on: Any = None,
+) -> str:
+    """
+    Build a consistent, audit-ready PDF filename across all NockBill reports and documents:
+      {ShopSlug}_{DocumentType}[_{Identifier}][_{FromDate}_to_{ToDate}]_{YYYYMMDD}.pdf
+    """
+    parts: List[str] = [
+        _slug_part(shop_name, max_len=24, fallback="NockBill"),
+        _slug_part(document_type, max_len=36, fallback="Report"),
+    ]
+    if identifier:
+        id_slug = _slug_part(identifier, max_len=28, fallback="")
+        if id_slug:
+            parts.append(id_slug)
+
+    if from_date and to_date:
+        parts.append(f"{from_date.strftime(_DATE_FMT_COMPACT)}_to_{to_date.strftime(_DATE_FMT_COMPACT)}")
+    elif from_date:
+        parts.append(from_date.strftime(_DATE_FMT_COMPACT))
+    elif to_date:
+        parts.append(to_date.strftime(_DATE_FMT_COMPACT))
+
+    parts.append(_to_ist_ymd(generated_on))
+    raw_name = "_".join(parts) + _PDF_EXT
+    cleaned = sanitize_download_filename(raw_name, fallback="NockBill_Report.pdf")
+    if not cleaned.lower().endswith(_PDF_EXT):
+        cleaned = f"{cleaned[:115]}{_PDF_EXT}"
+    return cleaned
 

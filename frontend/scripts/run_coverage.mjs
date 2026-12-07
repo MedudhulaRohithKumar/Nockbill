@@ -252,7 +252,7 @@ async function runFrontendSuite() {
     billingPosTsx.includes('bill_discount_percent') &&
       billingPosTsx.includes('bill_discount_amount') &&
       billingPosTsx.includes('discount_mode') &&
-      billingPosTsx.includes('10-digit farmer mobile number'),
+      billingPosTsx.includes('10-digit mobile number'),
     'BillingPage must support per-item and overall bill %/Rs discounts and mandatory Khata mobile check'
   );
   assert.ok(
@@ -316,10 +316,10 @@ async function runFrontendSuite() {
   assert.ok(
     inventoryTsx.includes('overflow-x-hidden') &&
       inventoryTsx.includes('md:hidden divide-y') &&
-      inventoryTsx.includes('All Godown Locations') &&
+      !inventoryTsx.includes('All Godown Locations') &&
       marketingTsx.includes('overflow-x-hidden') &&
       marketingTsx.includes('text-base sm:text-2xl'),
-    'InventoryPage and MarketingPage must prevent horizontal overflow and scale typography cleanly on mobile'
+    'InventoryPage and MarketingPage must prevent horizontal overflow, omit godown UI, and scale typography cleanly on mobile'
   );
   totalAssertions += 3;
   console.log('✓ [Test 3k] Dashboard toast notifications, staff module RBAC, & mobile Inventory/Broadcast UI verified');
@@ -432,6 +432,68 @@ async function runFrontendSuite() {
   );
   totalAssertions += 2;
   console.log('✓ [Test 3o] GST-Slab-Wise Product & Category Sales Report UI verified');
+
+  // Test 3p: Bill Issuer (Admin vs Staff) attribution in InvoiceReceiptModal & ReportsPage
+  assert.ok(
+    receiptModalTsx.includes('sale.billed_by') && receiptModalTsx.includes('Billed By:'),
+    'InvoiceReceiptModal must display which user (Admin/Staff) issued the bill'
+  );
+  assert.ok(
+    reportsPageTsx.includes('salesIssuerFilter') &&
+      reportsPageTsx.includes('htmlFor="sales-issuer-filter"') &&
+      reportsPageTsx.includes('<th className="py-3 px-4">Billed By</th>'),
+    'ReportsPage Sales Register must render Billed By column and accessible issuer filter'
+  );
+  totalAssertions += 2;
+  console.log('✓ [Test 3p] Bill Issuer Attribution (Admin vs. Staff) UI verified');
+
+  // Test 3q: Customer Leaderboard, Mobile Recommended POS, WhatsApp Auto-PDF & Non-WA Queue,
+  // Inbuilt PDF Viewer Modal, Collapsible Left Sidebar, & Godown Removal
+  const pdfViewerTsx = fs.readFileSync(path.join(SRC_DIR, 'components/common/PdfViewerModal.tsx'), 'utf8');
+  const pdfExportTs = fs.readFileSync(path.join(SRC_DIR, 'utils/pdfExport.ts'), 'utf8');
+  const purchasesTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/PurchasesPage.tsx'), 'utf8');
+
+  assert.ok(
+    reportsPageTsx.includes('Customer Leaderboard') &&
+      reportsPageTsx.includes('getCustomerLeaderboard') &&
+      analyticsTsx.includes('Top Purchasing Customers Leaderboard'),
+    'ReportsPage and AnalyticsPage must expose the Customer Purchase Leaderboard'
+  );
+  assert.ok(
+    billingTsx.includes('Mobile Recommended') &&
+      !billingTsx.includes('Walk-in (No Mobile)') &&
+      billingTsx.includes('Mobile Required (Khata)') &&
+      billingTsx.includes('waUnsupportedInfo') &&
+      billingTsx.includes('pos-replace-phone-input'),
+    'BillingPage must enforce Mobile Recommended / Khata Required and alert on non-WhatsApp numbers'
+  );
+  assert.ok(
+    pdfViewerTsx.includes('Open in Browser') &&
+      pdfViewerTsx.includes('<iframe') &&
+      !pdfViewerTsx.includes('window.print(') &&
+      pdfExportTs.includes('previewPdfFromApi') &&
+      appLayoutTsx.includes('<PdfViewerModal />'),
+    'Inbuilt PdfViewerModal with Open in Browser and AppLayout mounting must be active'
+  );
+  assert.ok(
+    appLayoutTsx.includes('desktopSidebarOpen') &&
+      appLayoutTsx.includes('PanelLeftOpen') &&
+      appLayoutTsx.includes('PanelLeftClose') &&
+      appLayoutTsx.includes('aria-controls="desktop-sidebar-nav"'),
+    'AppLayout desktop left panel must be openable and closable'
+  );
+  assert.ok(
+    !purchasesTsx.includes('Destination Godown') &&
+      !purchasesTsx.includes('Godown Storage Capacity') &&
+      !inventoryTsx.includes('All Godown Locations') &&
+      !inventoryTsx.includes('Main Godown') &&
+      settingsTsx.includes('whatsapp_auto_send_invoice') &&
+      marketingTsx.includes('Non-WhatsApp Queue') &&
+      khataTsx.includes('Not on WhatsApp'),
+    'Godown UI must be removed and WhatsApp auto-invoice/unsupported management present'
+  );
+  totalAssertions += 5;
+  console.log('✓ [Test 3q] Leaderboard, Mobile Recommended POS, WhatsApp Auto-PDF, Non-WA Manager, PDF Viewer, Collapsible Sidebar & Godown Removal verified');
 
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;

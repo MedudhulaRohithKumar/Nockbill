@@ -150,6 +150,16 @@ const SETTINGS_DIRECTORY: SettingsDirectoryEntry[] = [
     keywords: ['upi', 'vpa', 'qr', 'gpay', 'phonepe', 'paytm', 'standee', 'payment'],
   },
   {
+    id: 'whatsapp-auto-invoice',
+    title: 'WhatsApp Auto-Invoice PDF (Meta Cloud API)',
+    description: 'Auto-send PDF invoices to customer mobile numbers via WhatsApp and track unsupported numbers.',
+    tab: 'bank',
+    tabLabel: 'Bank & UPI',
+    sectionId: 'section-whatsapp-auto',
+    focusInputId: 'whatsapp_phone_number_id',
+    keywords: ['whatsapp', 'auto', 'invoice', 'pdf', 'meta', 'cloud', 'token', 'phone id'],
+  },
+  {
     id: 'staff-access',
     title: 'Staff Cashiers & Role Permissions',
     description: 'Add cashier accounts, edit operator details, or revoke POS access.',
@@ -518,8 +528,9 @@ export const SettingsPage: React.FC = () => {
   };
 
   const handleExportBackup = () => {
+    const { whatsapp_access_token: _omittedToken, ...safeSettings } = formData;
     const backupData = {
-      store_settings: formData,
+      store_settings: safeSettings,
       export_timestamp: new Date().toISOString(),
     };
     const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
@@ -1544,8 +1555,95 @@ export const SettingsPage: React.FC = () => {
               className="w-full px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold flex items-center justify-center gap-2"
             >
               <Printer className="w-4 h-4 text-emerald-600" />
-              <span>Download Counter UPI Standee PDF</span>
+              <span>View / Download Counter UPI Standee PDF</span>
             </button>
+          </div>
+
+          {/* WhatsApp Auto-Invoice PDF (Meta Cloud API) */}
+          <div
+            id="section-whatsapp-auto"
+            className={`lg:col-span-3 bg-white dark:bg-slate-900 rounded-2xl border p-5 space-y-4 shadow-xs ${sectionHighlightClass('section-whatsapp-auto')}`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-black text-slate-900 dark:text-white">
+                  WhatsApp Auto-Invoice PDF Delivery
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Automatically send Tax Invoice PDFs when billing a customer mobile. Connect Meta WhatsApp Cloud API for zero-click server delivery.
+                </p>
+              </div>
+              {formData.whatsapp_token_configured && (
+                <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                  Meta Token Configured ✓
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+              <div className="sm:col-span-2 lg:col-span-4">
+                <label
+                  htmlFor="whatsapp_auto_send_invoice"
+                  className="inline-flex items-center gap-2.5 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
+                >
+                  <input
+                    id="whatsapp_auto_send_invoice"
+                    type="checkbox"
+                    checked={formData.whatsapp_auto_send_invoice !== false}
+                    onChange={(e) => handleInputChange('whatsapp_auto_send_invoice', e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                  />
+                  <span>Auto-send Invoice PDF on WhatsApp whenever customer mobile number is entered at POS</span>
+                </label>
+              </div>
+
+              <div>
+                <label htmlFor="whatsapp_phone_number_id" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Meta Phone Number ID
+                </label>
+                <input
+                  id="whatsapp_phone_number_id"
+                  type="text"
+                  value={formData.whatsapp_phone_number_id || ''}
+                  onChange={(e) => handleInputChange('whatsapp_phone_number_id', e.target.value.trim())}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  placeholder="e.g. 104298765432100"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="whatsapp_api_version" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Graph API Version
+                </label>
+                <input
+                  id="whatsapp_api_version"
+                  type="text"
+                  value={formData.whatsapp_api_version || 'v21.0'}
+                  onChange={(e) => handleInputChange('whatsapp_api_version', e.target.value.trim())}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  placeholder="v21.0"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label htmlFor="whatsapp_access_token" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Meta Permanent Access Token (Write-Only)
+                </label>
+                <input
+                  id="whatsapp_access_token"
+                  type="password"
+                  autoComplete="new-password"
+                  value={formData.whatsapp_access_token || ''}
+                  onChange={(e) => handleInputChange('whatsapp_access_token', e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  placeholder={
+                    formData.whatsapp_token_configured
+                      ? '•••••••••••• (leave blank to keep stored token)'
+                      : 'Paste Meta Cloud API Bearer token (optional)'
+                  }
+                />
+              </div>
+            </div>
           </div>
         </div>
       )}

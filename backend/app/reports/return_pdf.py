@@ -194,7 +194,7 @@ def generate_sales_return_pdf(sales_return, shop) -> bytes:
     # ── Terms & Authorized Signatory ──────────────────────────
     footer_data = [
         [
-            Paragraph("<b>Stock Verification &amp; Refund Note:</b><br/>1. Goods received back in verified, seal/usable condition.<br/>2. Physical inventory updated in store godown.<br/>3. Payment refunded as recorded above.", _header_style(7, bold=False, color=colors.dimgrey, align=TA_LEFT)),
+            Paragraph("<b>Stock Verification &amp; Refund Note:</b><br/>1. Goods received back in verified, seal/usable condition.<br/>2. Physical inventory updated in store stock.<br/>3. Payment refunded as recorded above.", _header_style(7, bold=False, color=colors.dimgrey, align=TA_LEFT)),
             Paragraph(f"For <b>{_esc(shop.shop_name or 'NockBill Solutions')}</b><br/><br/><br/><b>Receiver / Authorized Signatory</b>", _header_style(8, bold=False, color=DARK_TEXT, align=TA_RIGHT)),
         ]
     ]

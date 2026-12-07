@@ -10,7 +10,7 @@ import re
 from typing import Dict, List, Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
@@ -25,6 +25,12 @@ from app.models.models import (
     SalesReturn,
     ShopSettings,
     User,
+    WhatsAppPhoneStatus,
+)
+from app.services.whatsapp_service import (
+    is_meta_non_whatsapp_error,
+    mark_phone_whatsapp_unsupported,
+    normalize_indian_phone,
 )
 from app.utils.auth import get_current_user, get_user_shop_id, require_permission
 from app.utils.helpers import sanitize_text, validate_phone
@@ -106,6 +112,8 @@ class FarmerSegmentItem(BaseModel):
     preferred_categories: List[str] = Field(default_factory=list)
     pending_khata_balance: Decimal = Decimal("0.00")
     whatsapp_url: Optional[str] = None
+    whatsapp_unsupported: bool = False
+    whatsapp_failure_reason: Optional[str] = None
 
 
 class SegmentSummaryResponse(BaseModel):
@@ -276,6 +284,16 @@ def get_farmer_segments(
     all_villages = set()
     matching_farmers: List[FarmerSegmentItem] = []
 
+    wa_status_rows = (
+        db.query(WhatsAppPhoneStatus)
+        .filter(
+            WhatsAppPhoneStatus.shop_id == shop_id,
+            WhatsAppPhoneStatus.status == "UNSUPPORTED",
+        )
+        .all()
+    )
+    wa_unsupported_map = {row.phone: row for row in wa_status_rows}
+
     cat_filter = (category or "").strip().lower()
     vill_filter = (village or "").strip().lower()
 
@@ -312,6 +330,7 @@ def get_farmer_segments(
         if khata_filter == "WITH_UDHAR" and net_balance <= 0:
             continue
 
+        wa_flag = wa_unsupported_map.get(phone)
         matching_farmers.append(
             FarmerSegmentItem(
                 customer_name=f["customer_name"],
@@ -323,6 +342,8 @@ def get_farmer_segments(
                 last_visit_date=f["last_visit_date"],
                 preferred_categories=cat_list,
                 pending_khata_balance=net_balance.quantize(Decimal("0.01")),
+                whatsapp_unsupported=wa_flag is not None,
+                whatsapp_failure_reason=wa_flag.failure_reason if wa_flag else None,
             )
         )
 
@@ -399,6 +420,63 @@ def increment_sent_count(
     db.commit()
     db.refresh(campaign)
     return campaign
+
+
+@router.post("/whatsapp-delivery-status")
+def record_whatsapp_delivery_status(
+    payload: dict = Body(...),
+    current_user: User = Depends(_REQUIRE_WHATSAPP_ACCESS),
+    db: Session = Depends(get_db),
+):
+    """
+    Record WhatsApp delivery status (Meta webhook statuses array or single manual report).
+    Flags non-WhatsApp / undeliverable numbers for update on the customer's next visit.
+    """
+    shop_id = get_user_shop_id(current_user)
+    flagged: List[dict] = []
+
+    statuses = payload.get("statuses") if isinstance(payload, dict) else None
+    if isinstance(statuses, list):
+        for entry in statuses:
+            if not isinstance(entry, dict):
+                continue
+            if str(entry.get("status") or "").lower() != "failed":
+                continue
+            recip_phone = normalize_indian_phone(entry.get("recipient_id"))
+            if not recip_phone:
+                continue
+            errors = entry.get("errors") if isinstance(entry.get("errors"), list) else []
+            first_err = errors[0] if errors and isinstance(errors[0], dict) else {}
+            code = str(first_err.get("code") or "")
+            reason = str(first_err.get("message") or first_err.get("title") or "Message undeliverable")
+            if is_meta_non_whatsapp_error(code, reason) or code:
+                row = mark_phone_whatsapp_unsupported(
+                    db,
+                    shop_id=shop_id,
+                    phone=recip_phone,
+                    reason=reason,
+                    error_code=code or None,
+                    updated_by=current_user.id,
+                )
+                flagged.append({"phone": row.phone, "reason": row.failure_reason, "error_code": row.error_code})
+    else:
+        raw_phone = payload.get("phone") if isinstance(payload, dict) else None
+        delivered = bool(payload.get("delivered", True)) if isinstance(payload, dict) else True
+        if raw_phone and not delivered:
+            row = mark_phone_whatsapp_unsupported(
+                db,
+                shop_id=shop_id,
+                phone=str(raw_phone),
+                customer_name=payload.get("customer_name"),
+                reason=payload.get("reason") or "Marked undeliverable / non-WhatsApp by counter",
+                error_code=payload.get("error_code"),
+                updated_by=current_user.id,
+            )
+            flagged.append({"phone": row.phone, "reason": row.failure_reason, "error_code": row.error_code})
+
+    if flagged:
+        db.commit()
+    return {"flagged_count": len(flagged), "flagged": flagged}
 
 
 def _extract_village(address: str) -> Optional[str]:

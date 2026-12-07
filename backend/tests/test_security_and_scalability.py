@@ -4296,6 +4296,332 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertEqual(pdf_res.status_code, 200, pdf_res.text)
         self.assertTrue(pdf_res.content.startswith(b"%PDF-"))
 
+    # ── Bill Issuer Attribution (Admin vs. Staff) & Standardized PDF Filenames ─
+    def test_bill_issuer_attribution_and_standard_pdf_naming_convention(self):
+        # 1. Seed a Shop A product & record bills by both Admin (Owner) and Staff
+        prod_res = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Urea 45kg Issuer Test",
+                "company_name": "IFFCO",
+                "category": "Fertilizer",
+                "unit": "Bags",
+                "purchase_price": "240.00",
+                "selling_price": "300.00",
+                "gst_rate": "5",
+                "current_stock": "20",
+                "hsn_code": "31021000",
+                "batch_number": "ISSUER-BAT-1",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(prod_res.status_code, (200, 201), prod_res.text)
+        prod_id = prod_res.json()["id"]
+
+        admin_sale = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Admin Billed Farmer",
+                "payment_method": "CASH",
+                "items": [{"product_id": prod_id, "product_name": "Urea 45kg Issuer Test", "quantity": 1, "price": 300.00, "gst_rate": 5}],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(admin_sale.status_code, (200, 201), admin_sale.text)
+        a_json = admin_sale.json()
+        self.assertEqual(a_json["created_by_role"], "ADMIN")
+        self.assertIn("(Admin)", a_json["billed_by"])
+        self.assertEqual(a_json["created_by_username"], "owner_a")
+
+        staff_sale = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Staff Billed Farmer",
+                "payment_method": "UPI",
+                "items": [{"product_id": prod_id, "product_name": "Urea 45kg Issuer Test", "quantity": 2, "price": 300.00, "gst_rate": 5}],
+            },
+            headers=self.staff_a_headers,
+        )
+        self.assertIn(staff_sale.status_code, (200, 201), staff_sale.text)
+        s_json = staff_sale.json()
+        self.assertEqual(s_json["created_by_role"], "STAFF")
+        self.assertIn("(Staff)", s_json["billed_by"])
+        self.assertEqual(s_json["created_by_username"], "staff_a")
+        staff_user_id = s_json["created_by"]
+        self.assertIsNotNone(staff_user_id)
+
+        # 2. Verify GET /api/sales, created_by filter, GET /api/sales/{id}, and dashboard return issuer
+        all_sales = self.client.get("/api/sales", headers=self.owner_a_headers)
+        self.assertEqual(all_sales.status_code, 200)
+        by_inv = {s["invoice_number"]: s for s in all_sales.json()}
+        self.assertEqual(by_inv[a_json["invoice_number"]]["created_by_role"], "ADMIN")
+        self.assertEqual(by_inv[s_json["invoice_number"]]["created_by_role"], "STAFF")
+
+        staff_only = self.client.get(
+            "/api/sales",
+            params={"created_by": staff_user_id},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(staff_only.status_code, 200)
+        self.assertTrue(all(s["created_by"] == staff_user_id for s in staff_only.json()))
+        self.assertIn(s_json["invoice_number"], [s["invoice_number"] for s in staff_only.json()])
+        self.assertNotIn(a_json["invoice_number"], [s["invoice_number"] for s in staff_only.json()])
+
+        single_sale = self.client.get(f"/api/sales/{s_json['id']}", headers=self.owner_a_headers)
+        self.assertEqual(single_sale.status_code, 200)
+        self.assertEqual(single_sale.json()["billed_by"], s_json["billed_by"])
+
+        dash = self.client.get("/api/reports/dashboard", headers=self.owner_a_headers)
+        self.assertEqual(dash.status_code, 200)
+        self.assertTrue(all("billed_by" in rs for rs in dash.json()["recent_sales"]))
+
+        # 3. Verify standardized PDF naming convention across every PDF endpoint:
+        #    {ShopSlug}_{DocumentType}[_{IdentifierOrPeriod}]_{YYYYMMDD}.pdf
+        today_ymd = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y%m%d")
+        today_iso = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+        period_params = {"from_date": today_iso, "to_date": today_iso}
+
+        expected_pdf_checks = [
+            (f"/api/invoices/{s_json['id']}/pdf", None, f"_Tax_Invoice_.*_{today_ymd}\\.pdf$"),
+            (f"/api/invoices/{s_json['id']}/pdf", {"format": "thermal"}, f"_Thermal_Slip_80mm_.*_{today_ymd}\\.pdf$"),
+            (f"/api/products/{prod_id}/barcode-label.pdf", None, f"_Barcode_Label_.*_{today_ymd}\\.pdf$"),
+            ("/api/reports/export/pdf", {**period_params, "report_type": "sales"}, f"_Sales_Register_{today_ymd}_to_{today_ymd}_{today_ymd}\\.pdf$"),
+            ("/api/reports/export/pdf", {**period_params, "report_type": "purchases"}, f"_Purchases_Register_{today_ymd}_to_{today_ymd}_{today_ymd}\\.pdf$"),
+            ("/api/reports/export/pdf", {**period_params, "report_type": "gst"}, f"_GST_GSTR1_Summary_{today_ymd}_to_{today_ymd}_{today_ymd}\\.pdf$"),
+            ("/api/reports/export/pdf", {**period_params, "report_type": "gst_products", "gst_rate": 5}, f"_GST_Products_5pct_{today_ymd}_to_{today_ymd}_{today_ymd}\\.pdf$"),
+            ("/api/reports/export/pdf", {"report_type": "stock"}, f"_Stock_Valuation_Report_{today_ymd}\\.pdf$"),
+            ("/api/reports/export/pdf", {**period_params, "report_type": "pnl"}, f"_Profit_Loss_Statement_{today_ymd}_to_{today_ymd}_{today_ymd}\\.pdf$"),
+            ("/api/khata/export/pdf", {"tab": "farmers"}, f"_Farmer_Khata_Ledger_{today_ymd}\\.pdf$"),
+            ("/api/khata/export/pdf", {"tab": "compliance"}, f"_Form_O_Compliance_Register_{today_ymd}\\.pdf$"),
+            ("/api/settings/test-slip.pdf", None, f"_ESC_POS_80mm_Test_Slip_{today_ymd}\\.pdf$"),
+            ("/api/settings/upi-standee.pdf", None, f"_Merchant_UPI_Standee_{today_ymd}\\.pdf$"),
+        ]
+
+        import re as _re
+        for path, params, pattern in expected_pdf_checks:
+            resp = self.client.get(path, params=params, headers=self.owner_a_headers)
+            self.assertEqual(resp.status_code, 200, f"{path} failed: {resp.text}")
+            self.assertTrue(resp.content.startswith(b"%PDF-"), f"{path} did not return valid PDF")
+            disp = resp.headers.get("content-disposition", "")
+            self.assertNotIn("\n", disp)
+            self.assertNotIn("\r", disp)
+            m = _re.search(r'filename="([^"]+)"', disp)
+            self.assertIsNotNone(m, f"{path} missing Content-Disposition filename: {disp}")
+            self.assertRegex(m.group(1), pattern, f"{path} filename {m.group(1)} mismatch against {pattern}")
+
+    def test_customer_leaderboard_whatsapp_auto_pdf_and_unsupported_phone_flow(self):
+        """
+        Verify Customer Leaderboard ranking + PDF, automatic WhatsApp PDF invoice dispatch
+        on sale creation (and retry), auto-flagging of non-WhatsApp mobile numbers on
+        delivery failure, phone replacement across sales/khata, and token redaction.
+        """
+        from unittest.mock import patch
+
+        # Create product & two customers (VIP buyer + second buyer)
+        prod_resp = self.client.post(
+            "/api/products",
+            json={
+                "product_name": "Coragen 150ml",
+                "company_name": "FMC",
+                "category": "Pesticide",
+                "unit": "Bottles",
+                "hsn_code": "3808",
+                "gst_rate": 18,
+                "purchase_price": 1200,
+                "selling_price": 1600,
+                "mrp": 1700,
+                "current_stock": 50,
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(prod_resp.status_code, (200, 201), prod_resp.text)
+        prod_id = prod_resp.json()["id"]
+
+        vip_phone = "9811223344"
+        bad_wa_phone = "9822334455"
+        new_good_phone = "9833445566"
+
+        # 1. Shop without Meta Cloud API credentials returns READY_CLIENT_SHARE without false non-WA flag
+        s_vip = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Suresh VIP Patil",
+                "customer_phone": vip_phone,
+                "payment_method": "UPI",
+                "items": [{"product_id": prod_id, "product_name": "Coragen 150ml", "quantity": 15, "price": 1600, "gst_rate": 18}],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(s_vip.status_code, (200, 201), s_vip.text)
+        wa_unconf = s_vip.json().get("whatsapp_dispatch")
+        self.assertEqual(wa_unconf["status"], "READY_CLIENT_SHARE")
+        self.assertFalse(wa_unconf.get("whatsapp_unsupported"))
+
+        # 2. Configure Meta Cloud API on Shop A and ensure token is write-only on GET
+        cfg_resp = self.client.put(
+            "/api/settings",
+            json={
+                "whatsapp_auto_send_invoice": True,
+                "whatsapp_phone_number_id": "104298765432100",
+                "whatsapp_api_version": "v21.0",
+                "whatsapp_access_token": "EAAG-TEST-SECRET-TOKEN-123",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(cfg_resp.status_code, 200)
+        cfg_body = cfg_resp.json()
+        self.assertTrue(cfg_body.get("whatsapp_token_configured"))
+        self.assertNotIn("whatsapp_access_token", cfg_body)
+        get_cfg = self.client.get("/api/settings", headers=self.owner_a_headers)
+        self.assertEqual(get_cfg.status_code, 200)
+        self.assertNotIn("EAAG-TEST-SECRET-TOKEN-123", get_cfg.text)
+
+        class _FakeResp:
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self._payload = payload
+                self.text = str(payload)
+
+            def json(self):
+                return self._payload
+
+        def _make_wa_client_cls(post_fn):
+            class _FakeWaClient:
+                def __init__(self, *args, **kwargs):
+                    pass
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, exc_type, exc, tb):
+                    return False
+
+                def post(self, url, **kwargs):
+                    return post_fn(self, url, **kwargs)
+
+            return _FakeWaClient
+
+        # 3a. Mock Meta Cloud API success -> auto-sends PDF invoice on bill creation
+        def _mock_success(self, url, **kwargs):
+            if url.endswith("/media"):
+                return _FakeResp(200, {"id": "media_pdf_001"})
+            return _FakeResp(200, {"messages": [{"id": "wamid.HBgMOK"}]})
+
+        with patch("app.services.whatsapp_service.httpx.Client", _make_wa_client_cls(_mock_success)):
+            s_ok = self.client.post(
+                "/api/sales",
+                json={
+                    "customer_name": "Suresh VIP Patil",
+                    "customer_phone": vip_phone,
+                    "payment_method": "CASH",
+                    "items": [{"product_id": prod_id, "product_name": "Coragen 150ml", "quantity": 5, "price": 1600, "gst_rate": 18}],
+                },
+                headers=self.owner_a_headers,
+            )
+        self.assertIn(s_ok.status_code, (200, 201), s_ok.text)
+        self.assertEqual(s_ok.json()["whatsapp_dispatch"]["status"], "SENT")
+        self.assertTrue(s_ok.json()["whatsapp_dispatch"]["sent"])
+
+        # 3b. Mock Meta non-WhatsApp error 131026 -> marks customer mobile as UNSUPPORTED
+        def _mock_non_wa(self, url, **kwargs):
+            if url.endswith("/media"):
+                return _FakeResp(200, {"id": "media_pdf_002"})
+            return _FakeResp(
+                400,
+                {
+                    "error": {
+                        "code": 131026,
+                        "message": "Message undeliverable",
+                        "error_data": {"details": "Recipient phone is not registered on WhatsApp"},
+                    }
+                },
+            )
+
+        with patch("app.services.whatsapp_service.httpx.Client", _make_wa_client_cls(_mock_non_wa)):
+            s_bad = self.client.post(
+                "/api/sales",
+                json={
+                    "customer_name": "Kishan NoWA",
+                    "customer_phone": bad_wa_phone,
+                    "payment_method": "CREDIT",
+                    "items": [{"product_id": prod_id, "product_name": "Coragen 150ml", "quantity": 2, "price": 1600, "gst_rate": 18}],
+                },
+                headers=self.owner_a_headers,
+            )
+        self.assertIn(s_bad.status_code, (200, 201), s_bad.text)
+        bad_dispatch = s_bad.json()["whatsapp_dispatch"]
+        self.assertEqual(bad_dispatch["status"], "FAILED_UNSUPPORTED")
+        self.assertTrue(bad_dispatch["whatsapp_unsupported"])
+        bad_sale_id = s_bad.json()["id"]
+
+        # 4. Lookup on next visit warns cashier, and another bill skips WA automatically
+        lookup = self.client.get(
+            "/api/khata/customers/lookup",
+            params={"phone": bad_wa_phone},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(lookup.status_code, 200)
+        self.assertTrue(lookup.json()["whatsapp_unsupported"])
+
+        s_skip = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Kishan NoWA",
+                "customer_phone": bad_wa_phone,
+                "payment_method": "CASH",
+                "items": [{"product_id": prod_id, "product_name": "Coragen 150ml", "quantity": 1, "price": 1600, "gst_rate": 18}],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(s_skip.status_code, (200, 201), s_skip.text)
+        self.assertEqual(s_skip.json()["whatsapp_dispatch"]["status"], "SKIPPED_UNSUPPORTED")
+
+        # 5. Customer Leaderboard ranks VIP #1 above second buyer and supports PDF export
+        lb_resp = self.client.get("/api/reports/customer-leaderboard", headers=self.owner_a_headers)
+        self.assertEqual(lb_resp.status_code, 200)
+        lb = lb_resp.json()
+        self.assertEqual(lb["top_buyer_name"], "Suresh VIP Patil")
+        self.assertEqual(lb["customers"][0]["rank"], 1)
+        self.assertEqual(lb["customers"][0]["relationship_tier"], "GOLD")
+        kishan_row = next(c for c in lb["customers"] if c["customer_phone"] == bad_wa_phone)
+        self.assertTrue(kishan_row["whatsapp_unsupported"])
+
+        lb_pdf = self.client.get(
+            "/api/reports/export/pdf",
+            params={"report_type": "customer_leaderboard"},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(lb_pdf.status_code, 200)
+        self.assertTrue(lb_pdf.content.startswith(b"%PDF-"))
+        self.assertIn("_Customer_Leaderboard_", lb_pdf.headers.get("content-disposition", ""))
+
+        # Multi-tenant isolation check: Shop B owner cannot see Shop A leaderboard buyers
+        lb_b = self.client.get("/api/reports/customer-leaderboard", headers=self.owner_b_headers)
+        self.assertEqual(lb_b.status_code, 200)
+        self.assertEqual(lb_b.json()["total_ranked_customers"], 0)
+
+        # 6. Replace customer's non-WhatsApp phone -> updates historical sales and retries WhatsApp PDF
+        upd_resp = self.client.post(
+            "/api/khata/customers/update-phone",
+            json={
+                "old_phone": bad_wa_phone,
+                "new_phone": new_good_phone,
+                "customer_name": "Kishan NoWA",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(upd_resp.status_code, 200)
+        self.assertEqual(upd_resp.json()["updated_sales"], 2)
+
+        with patch("app.services.whatsapp_service.httpx.Client", _make_wa_client_cls(_mock_success)):
+            retry_wa = self.client.post(
+                f"/api/invoices/{bad_sale_id}/send-whatsapp",
+                headers=self.owner_a_headers,
+            )
+        self.assertEqual(retry_wa.status_code, 200)
+        self.assertTrue(retry_wa.json()["sent"])
+        self.assertEqual(retry_wa.json()["phone"], new_good_phone)
+
 
 if __name__ == "__main__":
     unittest.main()

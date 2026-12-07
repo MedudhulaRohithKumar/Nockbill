@@ -163,6 +163,10 @@ class ShopSettings(Base):
     subscription_status = Column(String(20), default="ACTIVE")
     trial_used = Column(Boolean, default=False, nullable=False)
     subscription_expires_at = Column(DateTime, nullable=True)
+    whatsapp_auto_send_invoice = Column(Boolean, default=True)
+    whatsapp_phone_number_id = Column(String(100), nullable=True)
+    whatsapp_access_token = Column(Text, nullable=True)
+    whatsapp_api_version = Column(String(20), default="v21.0")
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 
 
@@ -304,6 +308,7 @@ class Sale(Base):
     items = relationship("SaleItem", back_populates="sale", cascade="all, delete-orphan")
     returns = relationship("SalesReturn", back_populates="sale", cascade="all, delete-orphan")
     gst_transactions = relationship("GstTransaction", back_populates="sale")
+    creator = relationship("User")
 
     __table_args__ = (
         Index("ix_sale_shop_date", "shop_id", "sale_date"),
@@ -622,6 +627,33 @@ class IdempotencyRecord(Base):
 
     __table_args__ = (
         Index("uq_idempotency_shop_ep_key", "shop_id", "endpoint", "idempotency_key", unique=True),
+    )
+
+
+class WhatsAppPhoneStatus(Base):
+    """
+    Tenant-scoped tracking of phone numbers that failed WhatsApp delivery (non-WhatsApp / invalid).
+    Allows counter staff to alert customers on their next visit and update their mobile number.
+    """
+    __tablename__ = "whatsapp_phone_statuses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    shop_id = Column(Integer, ForeignKey("shop_settings.id"), nullable=False, index=True)
+    phone = Column(String(20), nullable=False, index=True)
+    customer_name = Column(String(200), nullable=True)
+    status = Column(String(30), nullable=False, default="UNSUPPORTED", index=True)  # UNSUPPORTED | ACTIVE | REPLACED
+    failure_reason = Column(String(300), nullable=True)
+    error_code = Column(String(50), nullable=True)
+    failed_count = Column(Integer, nullable=False, default=1)
+    last_failed_at = Column(DateTime, nullable=True)
+    replaced_by_phone = Column(String(20), nullable=True)
+    resolved_at = Column(DateTime, nullable=True)
+    updated_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+
+    __table_args__ = (
+        Index("uq_wa_phone_status_shop_phone", "shop_id", "phone", unique=True),
     )
 
 

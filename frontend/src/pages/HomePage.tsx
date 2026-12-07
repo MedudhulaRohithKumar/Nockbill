@@ -92,7 +92,7 @@ export const STACKED_CARDS: StackedCard[] = [
         badge: 'Auto-Restock',
         badgeColor: 'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/80 dark:text-rose-300 dark:border-rose-700/60',
         summary: 'Instant original invoice lookup, partial bag returns, inventory auto-restock, and farmer refund notes.',
-        detail: 'Enables smooth customer returns of unused seed or fertilizer bags with batch verification, automatically restoring godown stock and adjusting the farmer credit ledger.',
+        detail: 'Enables smooth customer returns of unused seed or fertilizer bags with batch verification, automatically restoring store stock and adjusting the farmer credit ledger.',
       },
     ],
   },

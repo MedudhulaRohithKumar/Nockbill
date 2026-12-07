@@ -126,6 +126,10 @@ export const BillingPage: React.FC = () => {
   const [isFarmerEditing, setIsFarmerEditing] = useState(false);
   const [isWalkIn, setIsWalkIn] = useState(true);
   const [isSearchingFarmer, setIsSearchingFarmer] = useState(false);
+  const [waUnsupportedInfo, setWaUnsupportedInfo] = useState<{ phone: string; reason: string } | null>(null);
+  const [showReplacePhoneForm, setShowReplacePhoneForm] = useState(false);
+  const [replacementPhoneInput, setReplacementPhoneInput] = useState('');
+  const [isUpdatingPhone, setIsUpdatingPhone] = useState(false);
   const [isHistorySidebarOpen, setIsHistorySidebarOpen] = useState(false);
   const [parkedBills, setParkedBills] = useState<ParkedBill[]>([]);
 
@@ -232,6 +236,9 @@ export const BillingPage: React.FC = () => {
     if (val === customerPhone) return;
     setCustomerPhone(val);
     setCustomerLookup(null);
+    setWaUnsupportedInfo(null);
+    setShowReplacePhoneForm(false);
+    setReplacementPhoneInput('');
     setCustomerName('');
     setCustomerAddress('');
     setCustomerAadhar('');
@@ -241,10 +248,44 @@ export const BillingPage: React.FC = () => {
     setIsWalkIn(val.length === 0);
   };
 
+  const handleReplaceUnsupportedPhone = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const oldClean = sanitizePhoneInput(waUnsupportedInfo?.phone || customerPhone);
+    const newClean = sanitizePhoneInput(replacementPhoneInput);
+    if (newClean.length !== 10 || !isValidPhone(newClean)) {
+      setErrorMsg('Please enter a valid 10-digit WhatsApp-active mobile number.');
+      return;
+    }
+    if (newClean === oldClean) {
+      setErrorMsg('New mobile number must differ from the flagged number.');
+      return;
+    }
+    setIsUpdatingPhone(true);
+    setErrorMsg(null);
+    try {
+      await khataApi.updateCustomerPhone({
+        old_phone: oldClean,
+        new_phone: newClean,
+        customer_name: customerName.trim() || undefined,
+      });
+      setWaUnsupportedInfo(null);
+      setShowReplacePhoneForm(false);
+      setReplacementPhoneInput('');
+      setCustomerPhone(newClean);
+      setIsWalkIn(false);
+      showToast(`Updated customer mobile to +91 ${newClean} (WhatsApp enabled).`, 'success');
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err, 'Failed to update customer mobile number.'));
+    } finally {
+      setIsUpdatingPhone(false);
+    }
+  };
+
   useEffect(() => {
     const cleanDigits = sanitizePhoneInput(customerPhone);
     if (cleanDigits.length !== 10) {
       setCustomerLookup(null);
+      setWaUnsupportedInfo(null);
       setIsSearchingFarmer(false);
       return;
     }
@@ -258,6 +299,14 @@ export const BillingPage: React.FC = () => {
       .then((res) => {
         if (!active) return;
         setIsSearchingFarmer(false);
+        if (res?.whatsapp_unsupported) {
+          setWaUnsupportedInfo({
+            phone: cleanDigits,
+            reason: res.whatsapp_failure_reason || 'Previously undeliverable on WhatsApp',
+          });
+        } else {
+          setWaUnsupportedInfo(null);
+        }
         if (res && res.found) {
           setCustomerLookup(res);
           setIsWalkIn(false);
@@ -678,6 +727,9 @@ export const BillingPage: React.FC = () => {
     setIsFarmerEditing(false);
     setIsHistorySidebarOpen(false);
     setIsWalkIn(true);
+    setWaUnsupportedInfo(null);
+    setShowReplacePhoneForm(false);
+    setReplacementPhoneInput('');
     setErrorMsg(null);
     setCashTendered('');
     setSplitCash('');
@@ -700,7 +752,7 @@ export const BillingPage: React.FC = () => {
     id: `park-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     label:
       customerName.trim() ||
-      (customerPhone ? `+91 ${customerPhone}` : `Walk-in #${parkedBills.length + 1}`),
+      (customerPhone ? `+91 ${customerPhone}` : `Counter Cart #${parkedBills.length + 1}`),
     parkedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
     cart,
     customerPhone,
@@ -773,26 +825,6 @@ export const BillingPage: React.FC = () => {
   const splitTotalAllocated = Math.round((parsedSplitCash + parsedSplitUpi + parsedSplitCredit) * 100) / 100;
   const hasKhataCredit =
     selectedTender === 'Credit' || (selectedTender === 'Split' && parsedSplitCredit > 0);
-
-  const handleWalkInToggle = () => {
-    if (hasKhataCredit) {
-      setErrorMsg('Farmer mobile number is mandatory for Khata (Credit) bills. Switch to Cash or UPI for Walk-in billing.');
-      document.getElementById('farmer-mobile-input')?.focus();
-      return;
-    }
-    setIsWalkIn(true);
-    setCustomerName('');
-    setCustomerPhone('');
-    setCustomerAddress('');
-    setCustomerAadhar('');
-    setCustomerGstin('');
-    setCustomerCrops([]);
-    setCustomerLookup(null);
-    setIsFarmerEditing(false);
-    setIsHistorySidebarOpen(false);
-    setErrorMsg(null);
-    handleSelectTender(selectedTender === 'UPI' ? 'UPI' : selectedTender === 'Split' ? 'Split' : 'Cash');
-  };
 
   const handleSelectTender = (tender: PaymentType) => {
     setSelectedTender(tender);
@@ -989,13 +1021,13 @@ export const BillingPage: React.FC = () => {
     if (requiresMobile && (cleanPhone.length !== 10 || !isValidPhone(cleanPhone))) {
       setIsWalkIn(false);
       setErrorMsg(
-        'A valid 10-digit farmer mobile number is mandatory before completing a Khata (Credit) bill or partial Khata split. Use Cash or UPI for Walk-in customers.'
+        'Mobile number is required for Khata (Credit) billing. Enter a valid 10-digit mobile number to proceed.'
       );
       document.getElementById('farmer-mobile-input')?.focus();
       return;
     }
     if (!requiresMobile && !isWalkIn && cleanPhone.length > 0 && (cleanPhone.length < 10 || !isValidPhone(cleanPhone))) {
-      setErrorMsg('Please enter a valid 10-digit farmer mobile number or switch to Walk-in (No Mobile).');
+      setErrorMsg('Please enter a valid 10-digit mobile number or clear the mobile field to skip.');
       document.getElementById('farmer-mobile-input')?.focus();
       return;
     }
@@ -1078,6 +1110,14 @@ export const BillingPage: React.FC = () => {
 
     try {
       const response = await salesApi.create(salePayload);
+      const wa = response.whatsapp_dispatch;
+      if (wa?.sent) {
+        showToast(`Invoice #${response.invoice_number} PDF auto-sent via WhatsApp to +91 ${wa.phone}.`, 'success');
+      } else if (wa?.whatsapp_unsupported) {
+        showToast(wa.message, 'warning');
+      } else if (wa?.status === 'READY_CLIENT_SHARE' && autoSendWhatsApp && wa.phone) {
+        showToast(`Invoice PDF prepared for WhatsApp (+91 ${wa.phone}). Tap WhatsApp PDF on the receipt to send.`, 'info');
+      }
       setSavedSale(response);
       setIsReceiptOpen(true);
       clearBill();
@@ -1378,7 +1418,7 @@ export const BillingPage: React.FC = () => {
                     </div>
                     <div className="flex-1 relative">
                       <label htmlFor="farmer-mobile-input" className="sr-only">
-                        Farmer Mobile Number {hasKhataCredit ? '(Required for Khata)' : '(Optional for Cash/UPI)'}
+                        Customer Mobile Number {hasKhataCredit ? '(Required for Khata)' : '(Mobile Recommended)'}
                       </label>
                       <input
                         id="farmer-mobile-input"
@@ -1393,8 +1433,8 @@ export const BillingPage: React.FC = () => {
                         onChange={(e) => handleFarmerPhoneChange(e.target.value)}
                         placeholder={
                           hasKhataCredit
-                            ? 'Enter 10-Digit Farmer Mobile * (Mandatory for Khata)...'
-                            : 'Enter 10-Digit Farmer Mobile (Optional for Cash / UPI)...'
+                            ? 'Enter 10-Digit Mobile * (Required for Khata)...'
+                            : 'Enter 10-Digit Mobile Number (Mobile Recommended)...'
                         }
                         className={`w-full h-9 px-3 rounded-xl bg-surface-container-low text-xs sm:text-sm font-mono text-on-surface placeholder:text-on-surface-variant/60 focus:bg-sprout-tint focus:ring-2 focus:outline-none ${
                           hasKhataCredit && customerPhone.length < 10
@@ -1409,30 +1449,15 @@ export const BillingPage: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {hasKhataCredit && (
+                    {hasKhataCredit ? (
                       <span className="text-[10px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300/70 dark:border-amber-800 px-2.5 py-1 rounded-full shrink-0">
-                        * Mandatory for Khata
+                        * Mobile Required (Khata)
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 px-2.5 py-1 rounded-full shrink-0">
+                        Mobile Recommended
                       </span>
                     )}
-                    <button
-                      type="button"
-                      disabled={hasKhataCredit}
-                      title={
-                        hasKhataCredit
-                          ? 'Mobile number is mandatory for Khata bills'
-                          : 'Bill Cash or UPI customer without mobile number'
-                      }
-                      onClick={handleWalkInToggle}
-                      className={`text-xs px-3 py-2 rounded-xl font-bold transition-all border ${
-                        hasKhataCredit
-                          ? 'opacity-45 cursor-not-allowed bg-surface-container-low text-on-surface-variant border-surface-container'
-                          : isWalkIn
-                          ? 'bg-forest-emerald text-on-primary border-forest-emerald shadow-xs cursor-pointer'
-                          : 'bg-surface-container-low text-on-surface-variant border-surface-container hover:bg-surface-container cursor-pointer'
-                      }`}
-                    >
-                      Walk-in (No Mobile)
-                    </button>
                     {customerLookup?.found && (
                       <button
                         type="button"
@@ -1449,14 +1474,70 @@ export const BillingPage: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Non-WhatsApp Number Alert + Inline Replacement Form */}
+                {waUnsupportedInfo && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 p-3 text-xs text-rose-900 dark:text-rose-200 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                        <span>
+                          <strong>Not on WhatsApp (+91 {waUnsupportedInfo.phone}):</strong>{' '}
+                          {waUnsupportedInfo.reason}. Ask customer to provide an active WhatsApp number.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowReplacePhoneForm((prev) => !prev)}
+                        className="px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold cursor-pointer shrink-0"
+                      >
+                        {showReplacePhoneForm ? 'Cancel' : 'Update Mobile Number'}
+                      </button>
+                    </div>
+                    {showReplacePhoneForm && (
+                      <form onSubmit={handleReplaceUnsupportedPhone} className="flex flex-wrap items-end gap-2 pt-1">
+                        <div className="flex-1 min-w-[180px]">
+                          <label htmlFor="pos-replace-phone-input" className="block text-[10px] font-bold uppercase mb-1">
+                            New WhatsApp-Active 10-Digit Mobile *
+                          </label>
+                          <input
+                            id="pos-replace-phone-input"
+                            type="tel"
+                            inputMode="numeric"
+                            maxLength={10}
+                            required
+                            value={replacementPhoneInput}
+                            onChange={(e) => setReplacementPhoneInput(sanitizePhoneInput(e.target.value))}
+                            placeholder="Enter new 10-digit WhatsApp number"
+                            className="w-full h-9 px-3 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={isUpdatingPhone}
+                          className="h-9 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          {isUpdatingPhone ? 'Updating...' : 'Save & Replace'}
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                )}
+
                 {/* Farmer Profile / New Number Details Flow */}
                 {isWalkIn ? (
-                  <div className="flex items-center justify-between py-1 px-1 text-xs text-on-surface-variant">
+                  <div className="flex flex-wrap items-center justify-between gap-2 py-1 px-1 text-xs text-on-surface-variant">
                     <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-outline-variant" />
-                      <span className="font-bold text-on-surface">Walk-in Cash Customer</span>
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                      <span className="font-bold text-on-surface">Counter Customer · Mobile Recommended</span>
                       <span className="text-outline-variant">•</span>
-                      <span>Enter a 10-digit mobile number above to look up or register a farmer</span>
+                      <span>
+                        {hasKhataCredit
+                          ? 'Mobile number is required for Khata (Credit) billing'
+                          : 'Enter mobile to auto-send PDF invoice on WhatsApp, track loyalty tier & past bills'}
+                      </span>
                     </div>
                     <span className="text-[11px] font-mono text-outline">Counter POS</span>
                   </div>

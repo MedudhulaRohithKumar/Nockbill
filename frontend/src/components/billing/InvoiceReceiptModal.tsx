@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Printer, Download, X, CheckCircle, Share2, QrCode, Truck } from 'lucide-react';
-import { Sale, ShopSettings, InvoiceTemplateId } from '../../types';
-import { salesApi, settingsApi } from '../../api';
-import { downloadPdfFromApi, openPdfForPrintFromApi } from '../../utils/pdfExport';
+import { Printer, Download, X, CheckCircle, Share2, QrCode, Truck, AlertTriangle, Send } from 'lucide-react';
+import { Sale, ShopSettings, InvoiceTemplateId, WhatsAppDispatchResult } from '../../types';
+import { khataApi, salesApi, settingsApi } from '../../api';
+import { downloadPdfFromApi, openPdfForPrintFromApi, fetchPdfFileForShare } from '../../utils/pdfExport';
 import { safeNumber, formatCurrency, buildWhatsAppInvoiceUrl } from '../../utils/formatters';
 import { EWayBillModal } from './EWayBillModal';
 
@@ -383,6 +383,20 @@ export const InvoiceDocumentView: React.FC<InvoiceDocumentViewProps> = ({ sale, 
             </span>
           </div>
           <p className="text-[11px] text-slate-500">Status: {sale.status || 'Completed'}</p>
+          {sale.billed_by && (
+            <p className="text-[11px] text-slate-600 mt-0.5">
+              Billed By:{' '}
+              <span
+                className={`inline-block font-bold px-1.5 py-0.5 rounded text-[10px] border ${
+                  (sale.created_by_role || '').toUpperCase() === 'ADMIN'
+                    ? 'bg-purple-50 text-purple-700 border-purple-200'
+                    : 'bg-sky-50 text-sky-700 border-sky-200'
+                }`}
+              >
+                {sale.billed_by}
+              </span>
+            </p>
+          )}
           {sale.eway_bill_no && (
             <p className="text-[11px] font-mono text-emerald-800 font-bold mt-0.5">
               E-Way Bill: {sale.eway_bill_no}
@@ -633,12 +647,88 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({
     }
   };
 
-  const handleShareWhatsApp = () => {
+  const [isEWayOpen, setIsEWayOpen] = useState(false);
+  const [waState, setWaState] = useState<WhatsAppDispatchResult | null>(sale.whatsapp_dispatch || null);
+  const [waBusy, setWaBusy] = useState(false);
+
+  useEffect(() => {
+    setWaState(sale.whatsapp_dispatch || null);
+  }, [sale.id, sale.whatsapp_dispatch]);
+
+  const handleShareWhatsApp = async () => {
+    const cleanPhone = (sale.customer_phone || '').replace(/\D/g, '').slice(-10);
     const waUrl = buildWhatsAppInvoiceUrl(sale.customer_phone, sale, settings);
-    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    if (!cleanPhone) {
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+
+    setWaBusy(true);
+    try {
+      const dispatch = await salesApi.sendWhatsAppInvoice(sale.id, true);
+      setWaState(dispatch);
+      if (dispatch.sent || dispatch.whatsapp_unsupported) {
+        return;
+      }
+      // Client fallback when Meta Cloud API is not configured: prepare verified PDF file & open WhatsApp
+      const fallbackFilename = dispatch.filename || `Invoice_${sale.invoice_number || sale.id}.pdf`;
+      try {
+        const { file, blob } = await fetchPdfFileForShare(`/invoices/${sale.id}/pdf`, fallbackFilename, {
+          regenerate: true,
+        });
+        if (
+          typeof navigator !== 'undefined' &&
+          typeof navigator.share === 'function' &&
+          navigator.canShare?.({ files: [file] })
+        ) {
+          await navigator.share({
+            files: [file],
+            title: `Tax Invoice #${sale.invoice_number}`,
+            text: `Invoice #${sale.invoice_number} from ${settings.shop_name}`,
+          });
+          return;
+        }
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fallbackFilename;
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.setTimeout(() => window.URL.revokeObjectURL(url), 60_000);
+      } catch {
+        // Proceed to text chat fallback even if blob fetch fails
+      }
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
+    } catch {
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
+    } finally {
+      setWaBusy(false);
+    }
   };
 
-  const [isEWayOpen, setIsEWayOpen] = useState(false);
+  const handleMarkNotOnWhatsApp = async () => {
+    const cleanPhone = (sale.customer_phone || '').replace(/\D/g, '').slice(-10);
+    if (!cleanPhone) return;
+    setWaBusy(true);
+    try {
+      await khataApi.markWhatsAppUnsupported({
+        phone: cleanPhone,
+        customer_name: sale.customer_name,
+        reason: 'Message not delivered / customer phone has no WhatsApp',
+      });
+      setWaState({
+        status: 'FAILED_UNSUPPORTED',
+        sent: false,
+        whatsapp_unsupported: true,
+        phone: cleanPhone,
+        message: `+91 ${cleanPhone} saved to Non-WhatsApp list for update on next visit.`,
+      });
+    } finally {
+      setWaBusy(false);
+    }
+  };
 
   return (
     <div
@@ -659,11 +749,12 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
-              onClick={handleShareWhatsApp}
-              className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-2.5 sm:px-3 py-1.5 rounded-lg flex items-center gap-1 text-[11px] sm:text-xs shadow transition-colors active:scale-95"
+              disabled={waBusy}
+              onClick={() => void handleShareWhatsApp()}
+              className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-semibold px-2.5 sm:px-3 py-1.5 rounded-lg flex items-center gap-1 text-[11px] sm:text-xs shadow transition-colors active:scale-95 cursor-pointer"
             >
               <Share2 className="w-3.5 h-3.5" />
-              <span>WhatsApp Bill</span>
+              <span>{waBusy ? 'Sending...' : 'WhatsApp PDF'}</span>
             </button>
             <button
               type="button"
@@ -703,6 +794,44 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* WhatsApp Auto-Invoice PDF Delivery Status Banner */}
+        {sale.customer_phone && (
+          <div
+            className={`no-print px-4 py-2 text-[11px] border-b flex flex-wrap items-center justify-between gap-2 ${
+              waState?.whatsapp_unsupported
+                ? 'bg-rose-50 border-rose-200 text-rose-900'
+                : waState?.sent
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-sky-50 border-sky-200 text-sky-900'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              {waState?.whatsapp_unsupported ? (
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              ) : (
+                <Send className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              )}
+              <span className="truncate font-medium">
+                {waState?.message ||
+                  `WhatsApp Invoice PDF ready for +91 ${sale.customer_phone}.`}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {!waState?.whatsapp_unsupported && (
+                <button
+                  type="button"
+                  disabled={waBusy}
+                  onClick={() => void handleMarkNotOnWhatsApp()}
+                  className="px-2 py-0.5 rounded bg-white/80 hover:bg-white border border-current/25 text-[10px] font-bold cursor-pointer"
+                  title="Move this customer mobile to Non-WhatsApp list if message is undeliverable"
+                >
+                  Not on WhatsApp?
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Printable Invoice Container */}
         <div className="overflow-y-auto p-4 sm:p-8 bg-white text-slate-900 text-xs" id="printable-invoice">

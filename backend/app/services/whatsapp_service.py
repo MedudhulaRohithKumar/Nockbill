@@ -1,0 +1,376 @@
+"""
+WhatsApp Invoice PDF Auto-Dispatch & Non-WhatsApp Number Tracking Service.
+
+Sends generated A4/Thermal invoice PDFs automatically via Meta WhatsApp Cloud API
+when configured for the shop, or provides structured READY_CLIENT_SHARE metadata for
+counter click-to-chat dispatch. Automatically flags recipient phone numbers into
+`whatsapp_phone_statuses` ONLY on explicit recipient non-WhatsApp / undeliverable errors
+or manual staff reporting so the cashier can update the customer's number next visit.
+"""
+from datetime import datetime, timezone
+from decimal import Decimal
+import logging
+from typing import Any, Dict, Optional
+
+import httpx
+from sqlalchemy.orm import Session
+
+from app.config.settings import settings
+from app.models.models import Sale, ShopSettings, WhatsAppPhoneStatus
+from app.reports.invoice_pdf import generate_invoice_pdf
+from app.utils.helpers import build_pdf_filename, sanitize_text
+
+logger = logging.getLogger(__name__)
+
+_STATUS_UNSUPPORTED = "UNSUPPORTED"
+_STATUS_ACTIVE = "ACTIVE"
+_STATUS_REPLACED = "REPLACED"
+_KEY_WA_UNSUPPORTED = "whatsapp_unsupported"
+_KEY_FILENAME = "filename"
+_MIME_PDF = "application/pdf"
+_DEFAULT_WA_VERSION = "v21.0"
+_META_GRAPH_BASE = "https://graph.facebook.com"
+_META_NON_WA_CODES = {"131026", "131021", "131051"}
+_NON_WA_TEXT_HINTS = (
+    "not a valid whatsapp",
+    "not on whatsapp",
+    "undeliverable",
+    "not registered on whatsapp",
+    "message undeliverable",
+)
+
+
+def normalize_indian_phone(raw: Optional[str]) -> str:
+    """Normalize a phone input to a 10-digit Indian mobile string, or '' if fewer than 10 digits."""
+    digits = "".join(ch for ch in str(raw or "") if ch.isdigit())
+    if len(digits) < 10:
+        return ""
+    return digits[-10:]
+
+
+def get_phone_whatsapp_status(
+    db: Session,
+    shop_id: int,
+    phone: Optional[str],
+) -> Optional[WhatsAppPhoneStatus]:
+    """Fetch tenant-scoped WhatsApp phone status record if present."""
+    clean_phone = normalize_indian_phone(phone)
+    if not clean_phone:
+        return None
+    return (
+        db.query(WhatsAppPhoneStatus)
+        .filter(
+            WhatsAppPhoneStatus.shop_id == shop_id,
+            WhatsAppPhoneStatus.phone == clean_phone,
+        )
+        .first()
+    )
+
+
+def mark_phone_whatsapp_unsupported(
+    db: Session,
+    shop_id: int,
+    phone: str,
+    customer_name: Optional[str] = None,
+    reason: Optional[str] = None,
+    error_code: Optional[str] = None,
+    updated_by: Optional[int] = None,
+) -> WhatsAppPhoneStatus:
+    """Upsert a customer mobile number into the shop's WhatsApp non-supported list."""
+    clean_phone = normalize_indian_phone(phone)
+    if not clean_phone:
+        raise ValueError("Valid 10-digit mobile number is required.")
+
+    now = datetime.now(timezone.utc)
+    clean_reason = sanitize_text(reason, 280) or "Number is not registered or undeliverable on WhatsApp"
+    clean_name = sanitize_text(customer_name, 180) if customer_name else None
+    clean_code = sanitize_text(error_code, 40) if error_code else None
+
+    row = get_phone_whatsapp_status(db, shop_id, clean_phone)
+    if row is None:
+        row = WhatsAppPhoneStatus(
+            shop_id=shop_id,
+            phone=clean_phone,
+            customer_name=clean_name,
+            status=_STATUS_UNSUPPORTED,
+            failure_reason=clean_reason,
+            error_code=clean_code,
+            failed_count=1,
+            last_failed_at=now,
+            replaced_by_phone=None,
+            resolved_at=None,
+            updated_by=updated_by,
+        )
+        db.add(row)
+    else:
+        row.status = _STATUS_UNSUPPORTED
+        if clean_name:
+            row.customer_name = clean_name
+        row.failure_reason = clean_reason
+        if clean_code:
+            row.error_code = clean_code
+        row.failed_count = int(row.failed_count or 0) + 1
+        row.last_failed_at = now
+        row.replaced_by_phone = None
+        row.resolved_at = None
+        row.updated_by = updated_by
+    db.flush()
+    return row
+
+
+def clear_phone_whatsapp_unsupported(
+    db: Session,
+    shop_id: int,
+    phone: str,
+    updated_by: Optional[int] = None,
+) -> Optional[WhatsAppPhoneStatus]:
+    """Clear a non-WhatsApp flag so future bills attempt WhatsApp delivery again."""
+    row = get_phone_whatsapp_status(db, shop_id, phone)
+    if row is None:
+        return None
+    row.status = _STATUS_ACTIVE
+    row.resolved_at = datetime.now(timezone.utc)
+    row.updated_by = updated_by
+    db.flush()
+    return row
+
+
+def is_meta_non_whatsapp_error(error_code: Any, error_message: str) -> bool:
+    """Return True strictly for recipient non-WhatsApp / undeliverable errors, never auth or 5xx errors."""
+    code_str = str(error_code or "").strip()
+    if code_str in _META_NON_WA_CODES:
+        return True
+    msg_lower = (error_message or "").lower()
+    return any(hint in msg_lower for hint in _NON_WA_TEXT_HINTS)
+
+
+def _extract_meta_error(resp: httpx.Response) -> tuple[str, str]:
+    """Parse Meta Graph API error JSON cleanly into (code, message)."""
+    try:
+        data = resp.json()
+        err = data.get("error") if isinstance(data, dict) else None
+        if isinstance(err, dict):
+            code = str(err.get("code") or resp.status_code)
+            err_data = err.get("error_data") if isinstance(err.get("error_data"), dict) else {}
+            details = err_data.get("details") or err.get("message") or resp.text
+            return code, str(details)[:280]
+    except Exception:
+        pass
+    return str(resp.status_code), (resp.text or f"HTTP {resp.status_code}")[:280]
+
+
+def send_invoice_pdf_via_whatsapp(
+    db: Session,
+    sale: Sale,
+    shop: ShopSettings,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """
+    Generate the invoice PDF and send it via WhatsApp Cloud API if configured.
+    Never raises: returns a structured status dictionary suitable for API responses.
+    """
+    clean_phone = normalize_indian_phone(getattr(sale, "customer_phone", None))
+    if not clean_phone:
+        return {
+            "status": "NO_PHONE",
+            "sent": False,
+            _KEY_WA_UNSUPPORTED: False,
+            "message": "No customer mobile number on invoice.",
+        }
+
+    existing_status = get_phone_whatsapp_status(db, sale.shop_id, clean_phone)
+    if existing_status is not None and existing_status.status == _STATUS_UNSUPPORTED and not force:
+        return {
+            "status": "SKIPPED_UNSUPPORTED",
+            "sent": False,
+            _KEY_WA_UNSUPPORTED: True,
+            "phone": clean_phone,
+            "reason": existing_status.failure_reason,
+            "message": f"+91 {clean_phone} is flagged as non-WhatsApp. Ask customer for an active WhatsApp number.",
+        }
+
+    auto_enabled = getattr(shop, "whatsapp_auto_send_invoice", True)
+    if auto_enabled is False and not force:
+        return {
+            "status": "DISABLED",
+            "sent": False,
+            _KEY_WA_UNSUPPORTED: False,
+            "phone": clean_phone,
+            "message": "Automatic WhatsApp invoice PDF dispatch is disabled in settings.",
+        }
+
+    filename = build_pdf_filename(
+        "Tax_Invoice",
+        getattr(shop, "shop_name", None),
+        identifier=sale.invoice_number or str(sale.id),
+        generated_on=sale.sale_date,
+    )
+
+    phone_number_id = (
+        getattr(shop, "whatsapp_phone_number_id", None) or settings.whatsapp_phone_number_id or ""
+    ).strip()
+    access_token = (
+        getattr(shop, "whatsapp_access_token", None) or settings.whatsapp_access_token or ""
+    ).strip()
+    api_version = (
+        getattr(shop, "whatsapp_api_version", None) or settings.whatsapp_api_version or _DEFAULT_WA_VERSION
+    ).strip() or _DEFAULT_WA_VERSION
+
+    if not phone_number_id or not access_token:
+        return {
+            "status": "READY_CLIENT_SHARE",
+            "sent": False,
+            _KEY_WA_UNSUPPORTED: False,
+            "provider": "CLIENT_FALLBACK",
+            "phone": clean_phone,
+            _KEY_FILENAME: filename,
+            "pdf_endpoint": f"/api/invoices/{sale.id}/pdf",
+            "message": f"Invoice PDF ({filename}) ready to share on WhatsApp to +91 {clean_phone}.",
+        }
+
+    try:
+        pdf_bytes = generate_invoice_pdf(sale, shop)
+        headers = {"Authorization": f"Bearer {access_token}"}
+        media_url = f"{_META_GRAPH_BASE}/{api_version}/{phone_number_id}/media"
+        msg_url = f"{_META_GRAPH_BASE}/{api_version}/{phone_number_id}/messages"
+        total_str = f"{Decimal(str(sale.grand_total or 0)):,.2f}"
+        caption = (
+            f"Tax Invoice #{sale.invoice_number} from {getattr(shop, 'shop_name', None) or 'NockBill Store'} "
+            f"| Total: Rs.{total_str}"
+        )
+
+        with httpx.Client(timeout=8.0) as client:
+            media_resp = client.post(
+                media_url,
+                headers=headers,
+                data={"messaging_product": "whatsapp", "type": _MIME_PDF},
+                files={"file": (filename, pdf_bytes, _MIME_PDF)},
+            )
+            if media_resp.status_code >= 400:
+                code, reason = _extract_meta_error(media_resp)
+                if is_meta_non_whatsapp_error(code, reason):
+                    mark_phone_whatsapp_unsupported(
+                        db,
+                        shop_id=sale.shop_id,
+                        phone=clean_phone,
+                        customer_name=getattr(sale, "customer_name", None),
+                        reason=reason,
+                        error_code=code,
+                        updated_by=getattr(sale, "created_by", None),
+                    )
+                    db.commit()
+                    return {
+                        "status": "FAILED_UNSUPPORTED",
+                        "sent": False,
+                        _KEY_WA_UNSUPPORTED: True,
+                        "phone": clean_phone,
+                        _KEY_FILENAME: filename,
+                        "error_code": code,
+                        "reason": reason,
+                        "message": f"WhatsApp delivery failed: +91 {clean_phone} does not support WhatsApp and was flagged.",
+                    }
+                return {
+                    "status": "FAILED_RETRYABLE",
+                    "sent": False,
+                    _KEY_WA_UNSUPPORTED: False,
+                    "phone": clean_phone,
+                    _KEY_FILENAME: filename,
+                    "error_code": code,
+                    "error": reason,
+                    "message": "WhatsApp Cloud API media upload failed temporarily.",
+                }
+
+            media_json = media_resp.json()
+            media_id = media_json.get("id") if isinstance(media_json, dict) else None
+            if not media_id:
+                return {
+                    "status": "FAILED_RETRYABLE",
+                    "sent": False,
+                    _KEY_WA_UNSUPPORTED: False,
+                    "phone": clean_phone,
+                    _KEY_FILENAME: filename,
+                    "error": "Missing WhatsApp media id from Cloud API.",
+                    "message": "WhatsApp Cloud API did not return a media id.",
+                }
+
+            msg_resp = client.post(
+                msg_url,
+                headers={**headers, "Content-Type": "application/json"},
+                json={
+                    "messaging_product": "whatsapp",
+                    "to": f"91{clean_phone}",
+                    "type": "document",
+                    "document": {
+                        "id": media_id,
+                        _KEY_FILENAME: filename,
+                        "caption": caption,
+                    },
+                },
+            )
+            if msg_resp.status_code >= 400:
+                code, reason = _extract_meta_error(msg_resp)
+                if is_meta_non_whatsapp_error(code, reason):
+                    mark_phone_whatsapp_unsupported(
+                        db,
+                        shop_id=sale.shop_id,
+                        phone=clean_phone,
+                        customer_name=getattr(sale, "customer_name", None),
+                        reason=reason,
+                        error_code=code,
+                        updated_by=getattr(sale, "created_by", None),
+                    )
+                    db.commit()
+                    return {
+                        "status": "FAILED_UNSUPPORTED",
+                        "sent": False,
+                        _KEY_WA_UNSUPPORTED: True,
+                        "phone": clean_phone,
+                        _KEY_FILENAME: filename,
+                        "error_code": code,
+                        "reason": reason,
+                        "message": f"WhatsApp delivery failed: +91 {clean_phone} does not support WhatsApp and was flagged.",
+                    }
+                return {
+                    "status": "FAILED_RETRYABLE",
+                    "sent": False,
+                    _KEY_WA_UNSUPPORTED: False,
+                    "phone": clean_phone,
+                    _KEY_FILENAME: filename,
+                    "error_code": code,
+                    "error": reason,
+                    "message": "WhatsApp Cloud API message dispatch failed temporarily.",
+                }
+
+            if existing_status is not None and existing_status.status == _STATUS_UNSUPPORTED:
+                clear_phone_whatsapp_unsupported(
+                    db,
+                    shop_id=sale.shop_id,
+                    phone=clean_phone,
+                    updated_by=getattr(sale, "created_by", None),
+                )
+                db.commit()
+
+            msg_json = msg_resp.json()
+            messages = msg_json.get("messages") if isinstance(msg_json, dict) else None
+            msg_id = messages[0].get("id") if isinstance(messages, list) and messages else None
+            return {
+                "status": "SENT",
+                "sent": True,
+                _KEY_WA_UNSUPPORTED: False,
+                "provider": "META_CLOUD_API",
+                "phone": clean_phone,
+                _KEY_FILENAME: filename,
+                "message_id": msg_id,
+                "message": f"Invoice PDF sent automatically on WhatsApp to +91 {clean_phone}.",
+            }
+    except Exception as exc:
+        logger.warning("WhatsApp invoice dispatch exception for sale %s: %s", sale.id, exc)
+        return {
+            "status": "FAILED_RETRYABLE",
+            "sent": False,
+            _KEY_WA_UNSUPPORTED: False,
+            "phone": clean_phone,
+            _KEY_FILENAME: filename,
+            "error": str(exc)[:200],
+            "message": "WhatsApp delivery encountered a temporary network issue.",
+        }
