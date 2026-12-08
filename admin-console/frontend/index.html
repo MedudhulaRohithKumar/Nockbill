@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>NockBill Platform Owner Control Plane</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div id="login-screen" class="login-shell">
+      <div class="login-card">
+        <div class="brand-row">
+          <div class="brand-badge">NB</div>
+          <div>
+            <h1>NockBill Owner Portal</h1>
+            <p class="muted">Isolated Control Plane • Company Owner Access Only</p>
+          </div>
+        </div>
+
+        <div class="security-banner">
+          Strict Single-Owner Access • HttpOnly Strict Session • TOTP MFA • Immutable Audit Trail
+        </div>
+
+        <form id="owner-login-form" class="form-stack">
+          <div class="field">
+            <label for="owner-email">Owner Email</label>
+            <input id="owner-email" type="email" required autocomplete="username" placeholder="owner@nockbill.com" />
+          </div>
+          <div class="field">
+            <label for="owner-password">Master Password</label>
+            <input id="owner-password" type="password" required autocomplete="current-password" placeholder="••••••••••••" />
+          </div>
+          <div class="field">
+            <label for="owner-totp">Authenticator Code (6-Digit TOTP)</label>
+            <input id="owner-totp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="123456" />
+          </div>
+          <p id="login-error" class="error-box hidden"></p>
+          <button type="submit" id="login-submit-btn" class="btn btn-primary btn-full">
+            Unlock Owner Control Plane
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <div id="portal-screen" class="portal-shell hidden">
+      <header class="topbar">
+        <div class="brand-row">
+          <div class="brand-badge">NB</div>
+          <div>
+            <strong>NockBill Platform Owner Portal</strong>
+            <span id="owner-identity-pill" class="pill pill-green">Owner Verified</span>
+          </div>
+        </div>
+        <nav class="nav-tabs" aria-label="Owner Portal Sections">
+          <button type="button" class="tab-btn active" data-tab="tickets">Support Inbox</button>
+          <button type="button" class="tab-btn" data-tab="shops">Customer Shops &amp; Plans</button>
+          <button type="button" class="tab-btn" data-tab="audit">Security Audit Log</button>
+        </nav>
+        <div class="topbar-actions">
+          <button type="button" id="refresh-all-btn" class="btn btn-secondary">Refresh</button>
+          <button type="button" id="logout-btn" class="btn btn-danger">Lock &amp; Sign Out</button>
+        </div>
+      </header>
+
+      <section id="kpi-strip" class="kpi-grid"></section>
+
+      <main class="main-content">
+        <!-- Support Tickets Workspace -->
+        <section id="tab-tickets" class="tab-panel">
+          <div class="toolbar">
+            <div class="field-inline">
+              <label for="ticket-search" class="sr-only">Search tickets</label>
+              <input id="ticket-search" type="search" placeholder="Search ticket #, subject, shop name, or customer phone..." />
+            </div>
+            <div class="field-inline">
+              <label for="ticket-status-filter" class="sr-only">Status filter</label>
+              <select id="ticket-status-filter">
+                <option value="ALL">All Statuses</option>
+                <option value="OPEN">Open</option>
+                <option value="IN_PROGRESS">In Progress</option>
+                <option value="WAITING_ON_CUSTOMER">Waiting on Customer</option>
+                <option value="RESOLVED">Resolved</option>
+                <option value="CLOSED">Closed</option>
+              </select>
+            </div>
+            <div class="field-inline">
+              <label for="ticket-priority-filter" class="sr-only">Priority filter</label>
+              <select id="ticket-priority-filter">
+                <option value="ALL">All Priorities</option>
+                <option value="URGENT">Urgent</option>
+                <option value="HIGH">High</option>
+                <option value="MEDIUM">Medium</option>
+                <option value="LOW">Low</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="split-layout">
+            <div id="ticket-list" class="ticket-list card"></div>
+            <div id="ticket-detail" class="ticket-detail card">
+              <p class="muted">Select a support ticket on the left to inspect shop context, connect via WhatsApp/Call, and reply.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Customer Shops & Subscriptions Workspace -->
+        <section id="tab-shops" class="tab-panel hidden">
+          <div class="toolbar">
+            <div class="field-inline">
+              <label for="shop-search" class="sr-only">Search customer shops</label>
+              <input id="shop-search" type="search" placeholder="Search shop name, proprietor, phone, city, or GSTIN..." />
+            </div>
+          </div>
+          <div class="split-layout">
+            <div id="shops-list" class="card"></div>
+            <div id="shop-manage-panel" class="card">
+              <h3>Manage Shop Subscription (Step-Up MFA Required)</h3>
+              <p class="muted" id="selected-shop-caption">Select a customer shop on the left to update plan status.</p>
+              <form id="subscription-form" class="form-stack hidden">
+                <div class="field">
+                  <label for="sub-status-select">Subscription Status</label>
+                  <select id="sub-status-select">
+                    <option value="ACTIVE">ACTIVE</option>
+                    <option value="TRIAL">TRIAL</option>
+                    <option value="PENDING">PENDING</option>
+                    <option value="EXPIRED">EXPIRED</option>
+                    <option value="SUSPENDED">SUSPENDED</option>
+                    <option value="CANCELLED">CANCELLED</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="sub-reason-input">Mandatory Audit Reason</label>
+                  <input id="sub-reason-input" type="text" required minlength="4" placeholder="e.g., Verified UPI annual renewal or billing hold" />
+                </div>
+                <div class="field">
+                  <label for="sub-totp-input">Fresh Authenticator TOTP Code (Step-Up)</label>
+                  <input id="sub-totp-input" type="text" inputmode="numeric" maxlength="6" placeholder="123456" />
+                </div>
+                <p id="sub-feedback" class="muted"></p>
+                <button type="submit" class="btn btn-primary">Apply Audited Plan Change</button>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- Security Audit Log Workspace -->
+        <section id="tab-audit" class="tab-panel hidden">
+          <div class="card">
+            <h3>Immutable Platform Owner Security Audit Log</h3>
+            <div id="audit-list" class="audit-list"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

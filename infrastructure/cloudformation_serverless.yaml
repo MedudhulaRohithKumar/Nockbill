@@ -892,6 +892,26 @@ Outputs:
     Description: Amazon RDS PostgreSQL Endpoint
     Value: !GetAtt PostgreSqlInstance.Endpoint.Address
 
+  RdsPort:
+    Description: Amazon RDS PostgreSQL Port
+    Value: !GetAtt PostgreSqlInstance.Endpoint.Port
+
+  PostgreSqlSecretArn:
+    Description: Secrets Manager ARN for RDS PostgreSQL Credentials
+    Value: !Ref PostgreSqlSecret
+
+  PrivateSubnet1Id:
+    Description: Private Subnet 1 ID for VPC Lambda Attachment
+    Value: !Ref PrivateSubnet1
+
+  PrivateSubnet2Id:
+    Description: Private Subnet 2 ID for VPC Lambda Attachment
+    Value: !Ref PrivateSubnet2
+
+  LambdaSecurityGroupId:
+    Description: Security Group ID allowed to connect to RDS PostgreSQL
+    Value: !Ref LambdaSecurityGroup
+
   SalesInvoicesBucketName:
     Description: S3 Bucket storing Sales Invoices
     Value: !Ref SalesInvoicesBucket

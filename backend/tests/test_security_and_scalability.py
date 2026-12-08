@@ -4954,6 +4954,287 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         cross_ai = self.client.post(f"/api/farmers/{farmer_phone}/ai-insights", headers=self.owner_b_headers)
         self.assertEqual(cross_ai.status_code, 404)
 
+    def test_support_tickets_and_isolated_owner_admin_portal_flow(self):
+        admin_backend_dir = str(REPO_ROOT / "admin-console" / "backend")
+        if admin_backend_dir not in sys.path:
+            sys.path.insert(0, admin_backend_dir)
+
+        from admin_config import AdminSettings
+        from admin_main import create_admin_app
+        from admin_security import (
+            generate_totp_code,
+            generate_totp_secret,
+            hash_owner_password,
+            reset_all_lockouts,
+        )
+
+        reset_all_lockouts()
+        totp_secret = generate_totp_secret()
+        owner_pw = "UltraSecureOwnerPass!2026"
+        edge_secret = "edge-verify-secret-xyz-9988"
+
+        admin_cfg = AdminSettings(
+            admin_environment="development",
+            database_url=f"sqlite:///{self.db_path}",
+            admin_jwt_secret="isolated-owner-admin-portal-jwt-secret-key-64chars-minimum!!",
+            admin_owner_email="founder@nockbill.com",
+            admin_owner_name="Founder Owner",
+            admin_owner_password_hash=hash_owner_password(owner_pw),
+            admin_totp_secret=totp_secret,
+            admin_edge_access_secret=edge_secret,
+            admin_allowed_ips="127.0.0.1,testclient",
+        )
+        admin_app = create_admin_app(cfg=admin_cfg, session_factory=self.TestingSessionLocal)
+        admin_client = TestClient(admin_app)
+
+        # 1. Customer Shop A raises a support ticket from Support tile
+        create_res = self.client.post(
+            "/api/support/tickets",
+            json={
+                "subject": "Need WhatsApp invoice setup assistance",
+                "description": "Our counter staff wants automated PDF WhatsApp billing enabled on our till.",
+                "category": "WHATSAPP",
+                "priority": "HIGH",
+                "requester_phone": "9876501234",
+                "preferred_contact": "WHATSAPP",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(create_res.status_code, 201, create_res.text)
+        ticket = create_res.json()
+        ticket_id = ticket["id"]
+        self.assertTrue(ticket["ticket_number"].startswith("SUP-"))
+        self.assertEqual(ticket["status"], "OPEN")
+
+        # Strict tenant isolation: Shop B cannot read or reply to Shop A ticket
+        b_read = self.client.get(f"/api/support/tickets/{ticket_id}", headers=self.owner_b_headers)
+        self.assertEqual(b_read.status_code, 404)
+
+        # 2. Separate Owner Admin Portal security gates: missing edge secret -> 403; unauthenticated -> 401
+        no_edge = admin_client.get("/admin-api/tickets")
+        self.assertEqual(no_edge.status_code, 403)
+
+        edge_headers = {"X-Admin-Edge-Secret": edge_secret}
+        disallowed_ip = admin_client.get(
+            "/admin-api/tickets",
+            headers={**edge_headers, "X-Forwarded-For": "203.0.113.55"},
+        )
+        self.assertEqual(disallowed_ip.status_code, 403)
+
+        unauth = admin_client.get("/admin-api/tickets", headers=edge_headers)
+        self.assertEqual(unauth.status_code, 401)
+
+        # Customer Shop A JWT from customer app is REJECTED by isolated admin portal
+        cust_jwt_rejected = admin_client.get(
+            "/admin-api/tickets",
+            headers={**edge_headers, **self.owner_a_headers},
+        )
+        self.assertEqual(cust_jwt_rejected.status_code, 401)
+
+        # Wrong TOTP / password triggers brute-force lockout after 3 failures (429)
+        for _ in range(3):
+            bad_login = admin_client.post(
+                "/admin-api/auth/login",
+                json={"email": "founder@nockbill.com", "password": owner_pw, "totp_code": "000000"},
+                headers=edge_headers,
+            )
+            self.assertEqual(bad_login.status_code, 401)
+
+        locked_login = admin_client.post(
+            "/admin-api/auth/login",
+            json={
+                "email": "founder@nockbill.com",
+                "password": owner_pw,
+                "totp_code": generate_totp_code(totp_secret),
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(locked_login.status_code, 429)
+        reset_all_lockouts()
+
+        # 3. Valid Owner login with bcrypt password + live RFC 6238 TOTP sets strict cookie
+        ok_login = admin_client.post(
+            "/admin-api/auth/login",
+            json={
+                "email": "founder@nockbill.com",
+                "password": owner_pw,
+                "totp_code": generate_totp_code(totp_secret),
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(ok_login.status_code, 200, ok_login.text)
+        self.assertTrue(ok_login.json()["authenticated"])
+        self.assertIn("nockbill-owner-admin-portal", admin_client.get("/admin-api/health", headers=edge_headers).json()["service"])
+
+        # 4. Owner lists tickets, views dossier + WhatsApp connect link, adds private note & public reply
+        admin_list = admin_client.get("/admin-api/tickets", headers=edge_headers)
+        self.assertEqual(admin_list.status_code, 200)
+        self.assertTrue(any(t["id"] == ticket_id for t in admin_list.json()["tickets"]))
+
+        admin_detail = admin_client.get(f"/admin-api/tickets/{ticket_id}", headers=edge_headers)
+        self.assertEqual(admin_detail.status_code, 200)
+        detail_json = admin_detail.json()
+        self.assertIn("https://wa.me/919876501234?text=", detail_json["whatsapp_connect_url"])
+        self.assertIn("shop_dossier", detail_json)
+
+        note_res = admin_client.post(
+            f"/admin-api/tickets/{ticket_id}/reply",
+            json={"message": "Internal check: verify Meta token expiry.", "is_internal_note": True},
+            headers=edge_headers,
+        )
+        self.assertEqual(note_res.status_code, 200)
+
+        reply_res = admin_client.post(
+            f"/admin-api/tickets/{ticket_id}/reply",
+            json={
+                "message": "Hi team, we reviewed your account—please check WhatsApp Cloud API in Settings.",
+                "is_internal_note": False,
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(reply_res.status_code, 200)
+        self.assertEqual(reply_res.json()["status"], "WAITING_ON_CUSTOMER")
+
+        # 5. Customer fetches ticket: sees Owner reply, NEVER sees private internal note, replies & resolves
+        cust_view = self.client.get(f"/api/support/tickets/{ticket_id}", headers=self.owner_a_headers)
+        self.assertEqual(cust_view.status_code, 200)
+        msg_texts = [m["message"] for m in cust_view.json()["messages"]]
+        self.assertIn("Hi team, we reviewed your account—please check WhatsApp Cloud API in Settings.", msg_texts)
+        self.assertNotIn("Internal check: verify Meta token expiry.", msg_texts)
+
+        cust_reply = self.client.post(
+            f"/api/support/tickets/{ticket_id}/messages",
+            json={"message": "Tested now and it works, thank you!"},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(cust_reply.status_code, 200)
+        self.assertEqual(cust_reply.json()["status"], "OPEN")
+
+        cust_resolve = self.client.patch(
+            f"/api/support/tickets/{ticket_id}/resolve",
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(cust_resolve.status_code, 200)
+        self.assertEqual(cust_resolve.json()["status"], "RESOLVED")
+
+        # 6. Step-up TOTP gate for shop subscription update + immutable PlatformAuditLog verification
+        shops_res = admin_client.get("/admin-api/shops", headers=edge_headers)
+        self.assertEqual(shops_res.status_code, 200)
+        shop_a_id = detail_json["shop_id"]
+
+        bad_stepup = admin_client.patch(
+            f"/admin-api/shops/{shop_a_id}/subscription",
+            json={"subscription_status": "ACTIVE", "reason": "Annual renewal verified", "totp_code": "111111"},
+            headers=edge_headers,
+        )
+        self.assertEqual(bad_stepup.status_code, 403)
+
+        ok_stepup = admin_client.patch(
+            f"/admin-api/shops/{shop_a_id}/subscription",
+            json={
+                "subscription_status": "ACTIVE",
+                "reason": "Annual renewal verified via UPI",
+                "totp_code": generate_totp_code(totp_secret),
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(ok_stepup.status_code, 200, ok_stepup.text)
+        self.assertEqual(ok_stepup.json()["subscription_status"], "ACTIVE")
+
+        audit_res = admin_client.get("/admin-api/audit-logs", headers=edge_headers)
+        self.assertEqual(audit_res.status_code, 200)
+        actions = [log["action"] for log in audit_res.json()["logs"]]
+        self.assertIn("OWNER_LOGIN", actions)
+        self.assertIn("TICKET_INTERNAL_NOTE", actions)
+        self.assertIn("TICKET_REPLY", actions)
+        self.assertIn("SHOP_SUBSCRIPTION_UPDATE", actions)
+
+        reset_all_lockouts()
+
+    def test_admin_portal_aws_secrets_manager_and_cloudformation_security(self):
+        import yaml
+
+        admin_backend_dir = str(REPO_ROOT / "admin-console" / "backend")
+        if admin_backend_dir not in sys.path:
+            sys.path.insert(0, admin_backend_dir)
+
+        from admin_config import AdminSettings
+        from admin_security import generate_totp_secret, hash_owner_password
+
+        owner_pw_hash = hash_owner_password("OwnerAwsProdPass!2026")
+        totp_sec = generate_totp_secret()
+
+        class _FakeSecretsClient:
+            def get_secret_value(self, SecretId):
+                mapping = {
+                    "arn:aws:secretsmanager:ap-south-1:123:secret:db": json.dumps(
+                        {"username": "kisan_admin", "password": "pg-strong-password"}
+                    ),
+                    "arn:aws:secretsmanager:ap-south-1:123:secret:jwt": json.dumps(
+                        {"secret": "admin-portal-jwt-signing-secret-minimum-32-chars-ok"}
+                    ),
+                    "arn:aws:secretsmanager:ap-south-1:123:secret:edge": json.dumps(
+                        {"secret": "edge-header-secret-from-secrets-manager-xyz"}
+                    ),
+                    "arn:aws:secretsmanager:ap-south-1:123:secret:owner": json.dumps(
+                        {
+                            "email": "aws-owner@nockbill.com",
+                            "name": "NockBill Founder",
+                            "password_hash": owner_pw_hash,
+                            "totp_secret": totp_sec,
+                        }
+                    ),
+                }
+                return {"SecretString": mapping[SecretId]}
+
+        with patch("app.config.secrets._secrets_client", return_value=_FakeSecretsClient()):
+            cfg = AdminSettings(
+                admin_environment="production",
+                admin_db_secret_arn="arn:aws:secretsmanager:ap-south-1:123:secret:db",
+                admin_db_host="rds.internal.ap-south-1.rds.amazonaws.com",
+                admin_db_port=5432,
+                admin_db_name="kisan_seva_db",
+                admin_jwt_secret_arn="arn:aws:secretsmanager:ap-south-1:123:secret:jwt",
+                admin_edge_access_secret_arn="arn:aws:secretsmanager:ap-south-1:123:secret:edge",
+                admin_owner_secret_arn="arn:aws:secretsmanager:ap-south-1:123:secret:owner",
+            )
+            cfg.validate_runtime_security()
+
+        self.assertIn("postgresql+psycopg2://kisan_admin:pg-strong-password@rds.internal", cfg.database_url)
+        self.assertEqual(cfg.admin_owner_email, "aws-owner@nockbill.com")
+        self.assertEqual(cfg.admin_edge_access_secret, "edge-header-secret-from-secrets-manager-xyz")
+        self.assertEqual(cfg.admin_totp_secret, totp_sec)
+        self.assertFalse(cfg.debug)
+
+        # Verify AWS CloudFormation, Lambda Dockerfile, and GitHub Actions hardening invariants
+        cf_text = (REPO_ROOT / "infrastructure" / "cloudformation_admin_portal.yaml").read_text(encoding="utf-8")
+        self.assertIn("AdminPortalDistribution", cf_text)
+        self.assertIn("X-Admin-Edge-Secret", cf_text)
+        self.assertIn("AdminOwnerCredentialsSecret", cf_text)
+        self.assertIn("PublicAccessBlockConfiguration", cf_text)
+        self.assertIn("Logging:", cf_text)
+        self.assertIn("SSEAlgorithm: AES256", cf_text)
+        self.assertIn("ADMIN_DB_SECRET_ARN:", cf_text)
+        self.assertNotIn(" DB_SECRET_ARN:", cf_text)  # Admin Lambda uses isolated ADMIN_DB_SECRET_ARN
+
+        class _CfnLoader(yaml.SafeLoader):
+            pass
+
+        _CfnLoader.add_multi_constructor("!", lambda loader, suffix, node: None)
+        parsed_cf = yaml.load(cf_text, Loader=_CfnLoader)
+        self.assertIn("Resources", parsed_cf)
+        self.assertIn("Outputs", parsed_cf)
+
+        dockerfile_text = (REPO_ROOT / "admin-console" / "Dockerfile.lambda").read_text(encoding="utf-8")
+        self.assertIn("FROM python:3.13.18-slim", dockerfile_text)
+        self.assertIn("awslambdaric==3.0.0", dockerfile_text)
+        self.assertIn("USER appuser", dockerfile_text)
+
+        wf_text = (REPO_ROOT / ".github" / "workflows" / "deploy-admin-portal.yml").read_text(encoding="utf-8")
+        self.assertIn('curl --proto "=https"', wf_text)
+        self.assertIn("cloudformation_admin_portal.yaml", wf_text)
+        self.assertIn("nockbill-admin-portal-${ENV_NAME}", wf_text)
+
 
 if __name__ == "__main__":
     unittest.main()

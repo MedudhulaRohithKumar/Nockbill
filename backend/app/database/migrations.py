@@ -111,6 +111,9 @@ INDEX_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS ix_khata_shop_ledger_phone ON khata_payments (shop_id, ledger_type, party_phone)",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_idempotency_shop_ep_key ON idempotency_records (shop_id, endpoint, idempotency_key)",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_wa_phone_status_shop_phone ON whatsapp_phone_statuses (shop_id, phone)",
+    "CREATE INDEX IF NOT EXISTS ix_support_ticket_shop_status ON support_tickets (shop_id, status)",
+    "CREATE INDEX IF NOT EXISTS ix_support_ticket_msg_ticket ON support_ticket_messages (ticket_id)",
+    "CREATE INDEX IF NOT EXISTS ix_platform_audit_created ON platform_audit_logs (created_at)",
 ]
 
 _CATEGORY_BACKFILL_SQL = """

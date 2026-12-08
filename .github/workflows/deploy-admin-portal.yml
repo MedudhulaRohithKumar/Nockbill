@@ -1,0 +1,167 @@
+name: Deploy NockBill Owner Admin Portal to AWS
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target Environment matching ks-serverless stack (prod/dev/staging)'
+        required: true
+        default: 'prod'
+        type: choice
+        options:
+          - prod
+          - staging
+          - dev
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-admin-portal:
+    name: Build & Deploy Isolated Owner Admin Portal
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: '3.13'
+
+      - name: Set up AWS SAM CLI
+        run: |
+          curl --proto "=https" -fsSL https://github.com/aws/aws-sam-cli/releases/latest/download/aws-sam-cli-linux-x86_64.zip -o aws-sam-cli.zip
+          unzip -q aws-sam-cli.zip -d sam-installation
+          sudo ./sam-installation/install --update
+          rm -rf aws-sam-cli.zip sam-installation
+          sam --version
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+
+      - name: Validate Admin Portal SAM Template
+        run: |
+          sam validate --lint --template-file infrastructure/cloudformation_admin_portal.yaml
+
+      - name: Resolve Shared VPC & RDS Parameters from Main Stack
+        env:
+          ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+        run: |
+          MAIN_STACK="ks-serverless-${ENV_NAME}"
+          get_output() {
+            aws cloudformation describe-stacks \
+              --stack-name "${MAIN_STACK}" \
+              --region "${AWS_REGION}" \
+              --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue | [0]" \
+              --output text 2>/dev/null || echo ""
+          }
+          get_res() {
+            aws cloudformation describe-stack-resource \
+              --stack-name "${MAIN_STACK}" \
+              --region "${AWS_REGION}" \
+              --logical-resource-id "$1" \
+              --query "StackResourceDetail.PhysicalResourceId" \
+              --output text 2>/dev/null || echo ""
+          }
+
+          SUBNET1=$(get_output PrivateSubnet1Id)
+          [ -z "${SUBNET1}" ] || [ "${SUBNET1}" = "None" ] && SUBNET1=$(get_res PrivateSubnet1)
+          SUBNET2=$(get_output PrivateSubnet2Id)
+          [ -z "${SUBNET2}" ] || [ "${SUBNET2}" = "None" ] && SUBNET2=$(get_res PrivateSubnet2)
+          SG_ID=$(get_output LambdaSecurityGroupId)
+          [ -z "${SG_ID}" ] || [ "${SG_ID}" = "None" ] && SG_ID=$(get_res LambdaSecurityGroup)
+          DB_SECRET=$(get_output PostgreSqlSecretArn)
+          [ -z "${DB_SECRET}" ] || [ "${DB_SECRET}" = "None" ] && DB_SECRET=$(get_res PostgreSqlSecret)
+          RDS_HOST=$(get_output RdsEndpoint)
+          RDS_PORT=$(get_output RdsPort)
+          [ -z "${RDS_PORT}" ] || [ "${RDS_PORT}" = "None" ] && RDS_PORT="5432"
+
+          for VAR_NAME in SUBNET1 SUBNET2 SG_ID DB_SECRET RDS_HOST; do
+            eval "VAL=\$$VAR_NAME"
+            if [ -z "${VAL}" ] || [ "${VAL}" = "None" ]; then
+              echo "ERROR: Could not resolve ${VAR_NAME} from stack ${MAIN_STACK}. Deploy ks-serverless-${ENV_NAME} first." >&2
+              exit 1
+            fi
+          done
+
+          {
+            echo "PRIVATE_SUBNET_1=${SUBNET1}"
+            echo "PRIVATE_SUBNET_2=${SUBNET2}"
+            echo "LAMBDA_SG_ID=${SG_ID}"
+            echo "DB_SECRET_ARN=${DB_SECRET}"
+            echo "RDS_ENDPOINT=${RDS_HOST}"
+            echo "RDS_PORT=${RDS_PORT}"
+          } >> "$GITHUB_ENV"
+
+      - name: Build Admin Portal Lambda Image
+        run: |
+          sam build --template-file infrastructure/cloudformation_admin_portal.yaml
+
+      - name: Deploy Isolated Owner Admin Portal
+        env:
+          ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+          OWNER_EMAIL: ${{ secrets.ADMIN_OWNER_EMAIL }}
+          OWNER_NAME: ${{ vars.ADMIN_OWNER_NAME || 'Platform Owner' }}
+          OWNER_HASH: ${{ secrets.ADMIN_OWNER_PASSWORD_HASH }}
+          OWNER_TOTP: ${{ secrets.ADMIN_TOTP_SECRET }}
+          ALLOWED_IPS: ${{ vars.ADMIN_ALLOWED_IPS || '' }}
+          CUSTOM_DOMAIN: ${{ vars.ADMIN_CUSTOM_DOMAIN || '' }}
+          ACM_CERT_ARN: ${{ secrets.ADMIN_ACM_CERT_ARN || '' }}
+          WAF_ACL_ARN: ${{ vars.ADMIN_WAF_ACL_ARN || '' }}
+        run: |
+          if [ -z "${OWNER_EMAIL}" ] || [ -z "${OWNER_HASH}" ] || [ -z "${OWNER_TOTP}" ]; then
+            echo "ERROR: Configure ADMIN_OWNER_EMAIL, ADMIN_OWNER_PASSWORD_HASH, and ADMIN_TOTP_SECRET in GitHub Secrets." >&2
+            exit 1
+          fi
+
+          PARAM_OVERRIDES=(
+            "Environment=${ENV_NAME}"
+            "PrivateSubnet1Id=${PRIVATE_SUBNET_1}"
+            "PrivateSubnet2Id=${PRIVATE_SUBNET_2}"
+            "LambdaSecurityGroupId=${LAMBDA_SG_ID}"
+            "PostgreSqlSecretArn=${DB_SECRET_ARN}"
+            "RdsEndpoint=${RDS_ENDPOINT}"
+            "RdsPort=${RDS_PORT}"
+            "AdminOwnerEmail=${OWNER_EMAIL}"
+            "AdminOwnerName=${OWNER_NAME}"
+            "AdminOwnerPasswordHash=${OWNER_HASH}"
+            "AdminTotpSecret=${OWNER_TOTP}"
+          )
+          if [ -n "${ALLOWED_IPS}" ]; then
+            PARAM_OVERRIDES+=("AdminAllowedIps=${ALLOWED_IPS}")
+          fi
+          if [ -n "${CUSTOM_DOMAIN}" ] && [ -n "${ACM_CERT_ARN}" ]; then
+            PARAM_OVERRIDES+=("AdminCustomDomain=${CUSTOM_DOMAIN}" "AcmCertificateArn=${ACM_CERT_ARN}")
+          fi
+          if [ -n "${WAF_ACL_ARN}" ]; then
+            PARAM_OVERRIDES+=("WebAclId=${WAF_ACL_ARN}")
+          fi
+
+          sam deploy \
+            --template-file .aws-sam/build/template.yaml \
+            --stack-name "nockbill-admin-portal-${ENV_NAME}" \
+            --region "${AWS_REGION}" \
+            --resolve-s3 \
+            --resolve-image-repos \
+            --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides "${PARAM_OVERRIDES[@]}"
+
+      - name: Print Owner Portal URL
+        env:
+          ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+        run: |
+          aws cloudformation describe-stacks \
+            --stack-name "nockbill-admin-portal-${ENV_NAME}" \
+            --region "${AWS_REGION}" \
+            --query "Stacks[0].Outputs[*].[OutputKey,OutputValue]" \
+            --output table

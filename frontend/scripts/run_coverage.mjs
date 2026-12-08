@@ -530,6 +530,32 @@ async function runFrontendSuite() {
   totalAssertions += 1;
   console.log('✓ [Test 3r] Farmers Info tile, hover preview, search, AI predictions & WhatsApp verified');
 
+  // Test 3s: Customer Support Tile + Isolated Owner Admin Portal Security Invariants
+  const supportTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/SupportPage.tsx'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(FRONTEND_DIR, '..', 'admin-console/frontend/app.js'), 'utf8');
+  const adminSecPy = fs.readFileSync(path.join(FRONTEND_DIR, '..', 'admin-console/backend/admin_security.py'), 'utf8');
+  const adminMainPy = fs.readFileSync(path.join(FRONTEND_DIR, '..', 'admin-console/backend/admin_main.py'), 'utf8');
+  assert.ok(
+    appLayoutTsx.includes("to: '/support'") &&
+      appLayoutTsx.includes("label: 'Support'") &&
+      appTsx.includes('path="/support"') &&
+      apiIndexTs.includes('export const supportApi') &&
+      supportTsx.includes('Raise Support Ticket') &&
+      supportTsx.includes('support-reply-input'),
+    'Customer Support tile, route, API client, and SupportPage UI must be wired'
+  );
+  assert.ok(
+    !adminJs.includes('localStorage') &&
+      !adminJs.includes('sessionStorage') &&
+      !adminJs.includes('innerHTML') &&
+      adminSecPy.includes('verify_totp_code') &&
+      adminSecPy.includes('Content-Security-Policy') &&
+      !adminMainPy.includes('/auth/register'),
+    'Isolated admin-console must avoid Web Storage tokens/innerHTML XSS and enforce TOTP + CSP'
+  );
+  totalAssertions += 2;
+  console.log('✓ [Test 3s] Customer Support tile & Isolated Owner Admin Portal security verified');
+
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;
   console.log(`✓ [Test 3c] Executed frontend TypeScript runtime unit tests (${runtimeAssertions} assertions passed)`);

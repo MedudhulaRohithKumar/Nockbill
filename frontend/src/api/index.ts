@@ -1,7 +1,7 @@
 import api from './client';
 import { buildRegisterPayload, GeneratedCredentials } from '../utils/registerPayload';
 import { INVENTORY_PAGE_SIZE, MAX_PRODUCTS_LIMIT, parseTotalCount } from '../utils/pagination';
-import { Product, Sale, Purchase, Expense, ShopSettings, OCRCandidate, DashboardSummary, RefillRecommendation, AnalyticsData, InvoiceReturnLookup, SalesReturn, SalesReturnCreatePayload, PriceList, IamUser, AgriDoctorCrop, AgriDoctorAdvisory, PublicAgriQuestionResponse, AgriDoctorDiagnosisResponse, SegmentSummaryResponse, CampaignTemplate, MarketingCampaign, EWayBillGeneratePayload, EWayBillGenerateResponse, StoreNotificationsResponse, FarmerLookupResponse, AccountingExportSummary, GstProductsReportResponse, CustomerLeaderboardResponse, WhatsAppDispatchResult, WhatsAppUnsupportedEntry, FarmersDirectoryResponse, FarmerAiInsightsResponse, FarmerWhatsAppSendResponse } from '../types';
+import { Product, Sale, Purchase, Expense, ShopSettings, OCRCandidate, DashboardSummary, RefillRecommendation, AnalyticsData, InvoiceReturnLookup, SalesReturn, SalesReturnCreatePayload, PriceList, IamUser, AgriDoctorCrop, AgriDoctorAdvisory, PublicAgriQuestionResponse, AgriDoctorDiagnosisResponse, SegmentSummaryResponse, CampaignTemplate, MarketingCampaign, EWayBillGeneratePayload, EWayBillGenerateResponse, StoreNotificationsResponse, FarmerLookupResponse, AccountingExportSummary, GstProductsReportResponse, CustomerLeaderboardResponse, WhatsAppDispatchResult, WhatsAppUnsupportedEntry, FarmersDirectoryResponse, FarmerAiInsightsResponse, FarmerWhatsAppSendResponse, SupportTicket, SupportTicketListResponse, SupportTicketCreatePayload } from '../types';
 
 export type RegisterPayload = ReturnType<typeof buildRegisterPayload>;
 
@@ -929,6 +929,32 @@ export const farmersApi = {
     const res = await api.post<FarmerWhatsAppSendResponse>(
       `/farmers/${encodeURIComponent(farmerKey)}/whatsapp`,
       payload
+    );
+    return res.data;
+  },
+};
+
+export const supportApi = {
+  list: async (params?: { status?: string; search?: string }) => {
+    const res = await api.get<SupportTicketListResponse>('/support/tickets', { params });
+    return res.data;
+  },
+  create: async (payload: SupportTicketCreatePayload) => {
+    const res = await api.post<SupportTicket>('/support/tickets', payload);
+    return res.data;
+  },
+  get: async (ticketId: number) => {
+    const res = await api.get<SupportTicket>(`/support/tickets/${ticketId}`);
+    return res.data;
+  },
+  reply: async (ticketId: number, message: string) => {
+    const res = await api.post<SupportTicket>(`/support/tickets/${ticketId}/messages`, { message });
+    return res.data;
+  },
+  resolve: async (ticketId: number, note?: string) => {
+    const res = await api.patch<SupportTicket>(
+      `/support/tickets/${ticketId}/resolve`,
+      note ? { note } : {}
     );
     return res.data;
   },

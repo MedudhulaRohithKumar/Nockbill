@@ -33,7 +33,8 @@ import {
   CreditCard,
   PanelLeftClose,
   PanelLeftOpen,
-  Trophy
+  Trophy,
+  LifeBuoy
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useShop } from '../../context/ShopContext';
@@ -421,6 +422,18 @@ export const AppLayout: React.FC = () => {
         },
       );
     }
+    items.push({
+      to: '/support',
+      label: 'Support',
+      icon: LifeBuoy,
+      badge: 'Help',
+      flyoutTitle: 'NockBill Help & Support Desk',
+      flyoutBadge: 'TICKETS',
+      flyoutItems: [
+        { to: '/support', label: 'Raise Support Ticket' },
+        { to: '/support', label: 'Track Owner Replies & Status' },
+      ],
+    });
     if (isOwner) {
       items.push({
         to: '/settings',

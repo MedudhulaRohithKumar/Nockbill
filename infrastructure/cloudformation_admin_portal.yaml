@@ -1,0 +1,314 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  NockBill Platform Owner Control Plane (Isolated Admin Portal):
+  Dedicated Lambda Container + Secrets Manager Credentials + CloudFront Distribution
+  with Edge Access Secret, TOTP MFA, and Private VPC Connection to NockBill RDS PostgreSQL.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: prod
+    AllowedValues: [dev, staging, prod]
+    Description: Deployment environment matching the main ks-serverless stack
+
+  PrivateSubnet1Id:
+    Type: String
+    Description: Private Subnet 1 ID from ks-serverless VPC
+
+  PrivateSubnet2Id:
+    Type: String
+    Description: Private Subnet 2 ID from ks-serverless VPC
+
+  LambdaSecurityGroupId:
+    Type: String
+    Description: VPC Security Group ID permitted to reach RDS PostgreSQL
+
+  PostgreSqlSecretArn:
+    Type: String
+    Description: Secrets Manager ARN of the NockBill RDS PostgreSQL credentials secret
+
+  RdsEndpoint:
+    Type: String
+    Description: Amazon RDS PostgreSQL endpoint hostname
+
+  RdsPort:
+    Type: String
+    Default: '5432'
+    Description: Amazon RDS PostgreSQL port
+
+  DbName:
+    Type: String
+    Default: kisan_seva_db
+    Description: PostgreSQL database name
+
+  AdminOwnerEmail:
+    Type: String
+    Description: Exclusive company owner email address for the Admin Portal
+
+  AdminOwnerName:
+    Type: String
+    Default: Platform Owner
+    Description: Display name shown in Owner Portal replies and audit logs
+
+  AdminOwnerPasswordHash:
+    Type: String
+    NoEcho: true
+    MinLength: 20
+    Description: Bcrypt hash of the owner master password (stored only in AWS Secrets Manager)
+
+  AdminTotpSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+    Description: Base32 RFC 6238 Authenticator TOTP secret (stored only in AWS Secrets Manager)
+
+  AdminAllowedIps:
+    Type: String
+    Default: ""
+    Description: Optional comma-separated IP allowlist checked via X-Forwarded-For inside Owner Portal
+
+  AdminSessionMinutes:
+    Type: Number
+    Default: 30
+    MinValue: 5
+    MaxValue: 120
+    Description: Owner session timeout in minutes
+
+  AdminCustomDomain:
+    Type: String
+    Default: ""
+    Description: Optional isolated domain alias (e.g. ops.nockbill.com)
+
+  AcmCertificateArn:
+    Type: String
+    Default: ""
+    Description: Optional us-east-1 ACM certificate ARN required when AdminCustomDomain is set
+
+  WebAclId:
+    Type: String
+    Default: ""
+    Description: Optional us-east-1 AWS WAFv2 WebACL ARN (e.g. strict owner IP allowlist at CloudFront edge)
+
+Conditions:
+  HasCustomDomain: !And
+    - !Not [!Equals [!Ref AdminCustomDomain, ""]]
+    - !Not [!Equals [!Ref AcmCertificateArn, ""]]
+  HasWebAcl: !Not [!Equals [!Ref WebAclId, ""]]
+
+Resources:
+  # ============================================================================
+  # 1. ISOLATED SECRETS MANAGER SECRETS (Zero Shared Keys with Customer Stack)
+  # ============================================================================
+  AdminJwtSigningSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub nockbill/admin-portal/${Environment}/jwt-secret
+      Description: Dedicated JWT signing key for the isolated NockBill Owner Admin Portal
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: secret
+        PasswordLength: 64
+        ExcludePunctuation: false
+        ExcludeCharacters: "\"'\\/@"
+
+  AdminEdgeAccessSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub nockbill/admin-portal/${Environment}/edge-access-secret
+      Description: Secret header X-Admin-Edge-Secret shared strictly between CloudFront and Admin Lambda
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: secret
+        PasswordLength: 48
+        ExcludePunctuation: true
+
+  AdminOwnerCredentialsSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub nockbill/admin-portal/${Environment}/owner-credentials
+      Description: Single-owner bcrypt password hash and RFC 6238 TOTP secret for NockBill Owner Portal
+      SecretString: !Sub |
+        {"email":"${AdminOwnerEmail}","name":"${AdminOwnerName}","password_hash":"${AdminOwnerPasswordHash}","totp_secret":"${AdminTotpSecret}"}
+
+  # ============================================================================
+  # 2. LEAST-PRIVILEGE IAM ROLE & ISOLATED ADMIN LAMBDA
+  # ============================================================================
+  AdminPortalLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub nockbill-admin-portal-role-${Environment}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
+      Policies:
+        - PolicyName: OwnerPortalSecretsReadPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref PostgreSqlSecretArn
+                  - !Ref AdminJwtSigningSecret
+                  - !Ref AdminEdgeAccessSecret
+                  - !Ref AdminOwnerCredentialsSecret
+
+  AdminPortalFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub nockbill-admin-portal-${Environment}
+      PackageType: Image
+      MemorySize: 512
+      Timeout: 30
+      Role: !GetAtt AdminPortalLambdaRole.Arn
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref LambdaSecurityGroupId
+        SubnetIds:
+          - !Ref PrivateSubnet1Id
+          - !Ref PrivateSubnet2Id
+      Environment:
+        Variables:
+          ADMIN_ENVIRONMENT: production
+          ADMIN_DB_SECRET_ARN: !Ref PostgreSqlSecretArn
+          ADMIN_DB_HOST: !Ref RdsEndpoint
+          ADMIN_DB_PORT: !Ref RdsPort
+          ADMIN_DB_NAME: !Ref DbName
+          ADMIN_JWT_SECRET_ARN: !Ref AdminJwtSigningSecret
+          ADMIN_EDGE_ACCESS_SECRET_ARN: !Ref AdminEdgeAccessSecret
+          ADMIN_OWNER_SECRET_ARN: !Ref AdminOwnerCredentialsSecret
+          ADMIN_ALLOWED_IPS: !Ref AdminAllowedIps
+          ADMIN_SESSION_MINUTES: !Ref AdminSessionMinutes
+          AWS_REGION_NAME: !Ref AWS::Region
+      FunctionUrlConfig:
+        AuthType: NONE
+    Metadata:
+      DockerTag: latest
+      DockerContext: ..
+      Dockerfile: admin-console/Dockerfile.lambda
+
+  # ============================================================================
+  # 3. DEDICATED CLOUDFRONT ACCESS LOGS & HARDENED EDGE DISTRIBUTION
+  # ============================================================================
+  AdminPortalAccessLogsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub nockbill-admin-cf-logs-${AWS::AccountId}-${Environment}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerPreferred
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldAdminAccessLogs
+            Status: Enabled
+            ExpirationInDays: 90
+
+  AdminSecurityHeadersPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub NockBillOwnerPortalHeaders-${Environment}
+        Comment: Strict security headers and CSP for NockBill Platform Owner Portal
+        SecurityHeadersConfig:
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            IncludeSubdomains: true
+            Preload: true
+            Override: true
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            FrameOption: DENY
+            Override: true
+          ReferrerPolicy:
+            ReferrerPolicy: no-referrer
+            Override: true
+          ContentSecurityPolicy:
+            ContentSecurityPolicy: "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';"
+            Override: true
+        RemoveHeadersConfig:
+          Items:
+            - Header: Server
+            - Header: X-Powered-By
+
+  AdminPortalDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub Isolated NockBill Platform Owner Control Plane (${Environment})
+        Logging:
+          Bucket: !GetAtt AdminPortalAccessLogsBucket.RegionalDomainName
+          Prefix: admin-portal-access/
+          IncludeCookies: false
+        Aliases: !If
+          - HasCustomDomain
+          - - !Ref AdminCustomDomain
+          - !Ref AWS::NoValue
+        WebACLId: !If [HasWebAcl, !Ref WebAclId, !Ref AWS::NoValue]
+        ViewerCertificate: !If
+          - HasCustomDomain
+          - AcmCertificateArn: !Ref AcmCertificateArn
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - CloudFrontDefaultCertificate: true
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: AdminLambdaOrigin
+            DomainName: !Select [2, !Split ['/', !GetAtt AdminPortalFunctionUrl.FunctionUrl]]
+            OriginCustomHeaders:
+              - HeaderName: X-Admin-Edge-Secret
+                HeaderValue: !Sub '{{resolve:secretsmanager:${AdminEdgeAccessSecret}:SecretString:secret}}'
+            CustomOriginConfig:
+              HTTPSPort: 443
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols:
+                - TLSv1.2
+        DefaultCacheBehavior:
+          TargetOriginId: AdminLambdaOrigin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          # CachingDisabled + AllViewerExceptHostHeader preserve cookies, IPs, and auth headers cleanly
+          CachePolicyId: 4135ea2d-6df8-47a0-a0da-92f2a2a5f3b5
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+          ResponseHeadersPolicyId: !Ref AdminSecurityHeadersPolicy
+
+Outputs:
+  AdminPortalCloudFrontUrl:
+    Description: Primary HTTPS CloudFront URL for the Isolated Owner Admin Portal
+    Value: !Sub https://${AdminPortalDistribution.DomainName}
+
+  AdminPortalCustomUrl:
+    Description: Custom Domain URL if configured, otherwise CloudFront URL
+    Value: !If
+      - HasCustomDomain
+      - !Sub https://${AdminCustomDomain}
+      - !Sub https://${AdminPortalDistribution.DomainName}
+
+  AdminPortalFunctionArn:
+    Description: ARN of the Isolated Owner Admin Portal Lambda Function
+    Value: !GetAtt AdminPortalFunction.Arn
+
+  AdminOwnerCredentialsSecretArn:
+    Description: Secrets Manager ARN holding Owner Email, Password Hash, and TOTP Secret
+    Value: !Ref AdminOwnerCredentialsSecret

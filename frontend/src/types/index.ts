@@ -1026,4 +1026,50 @@ export interface FarmerWhatsAppSendResponse {
   message: string;
 }
 
+export interface SupportTicketMessage {
+  id: number;
+  ticket_id: number;
+  sender_type: 'CUSTOMER' | 'PLATFORM_ADMIN';
+  sender_name: string;
+  message: string;
+  created_at?: string | null;
+}
+
+export interface SupportTicket {
+  id: number;
+  ticket_number: string;
+  shop_id: number;
+  requester_name: string;
+  requester_phone?: string | null;
+  requester_email?: string | null;
+  preferred_contact: string;
+  category: string;
+  priority: string;
+  status: string;
+  subject: string;
+  description: string;
+  unread_by_customer: boolean;
+  last_message_at?: string | null;
+  resolved_at?: string | null;
+  created_at?: string | null;
+  message_count: number;
+  messages: SupportTicketMessage[];
+}
+
+export interface SupportTicketListResponse {
+  total: number;
+  open_count: number;
+  unread_replies_count: number;
+  tickets: SupportTicket[];
+}
+
+export interface SupportTicketCreatePayload {
+  subject: string;
+  description: string;
+  category: string;
+  priority: string;
+  requester_phone?: string;
+  preferred_contact: string;
+}
+
 

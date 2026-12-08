@@ -657,3 +657,72 @@ class WhatsAppPhoneStatus(Base):
     )
 
 
+class SupportTicket(Base):
+    """Customer-raised support requests shared with the isolated NockBill Owner Control Plane."""
+    __tablename__ = "support_tickets"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ticket_number = Column(String(40), unique=True, nullable=False, index=True)
+    shop_id = Column(Integer, ForeignKey("shop_settings.id"), nullable=False, index=True)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    requester_name = Column(String(200), nullable=False)
+    requester_phone = Column(String(25), nullable=True)
+    requester_email = Column(String(150), nullable=True)
+    preferred_contact = Column(String(20), nullable=False, default="WHATSAPP")
+    category = Column(String(40), nullable=False, default="BILLING")
+    priority = Column(String(20), nullable=False, default="MEDIUM")
+    status = Column(String(30), nullable=False, default="OPEN", index=True)
+    subject = Column(String(200), nullable=False)
+    description = Column(Text, nullable=False)
+    unread_by_admin = Column(Boolean, nullable=False, default=True)
+    unread_by_customer = Column(Boolean, nullable=False, default=False)
+    last_message_at = Column(DateTime, default=_utc_now, nullable=False, index=True)
+    resolved_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+
+    messages = relationship(
+        "SupportTicketMessage",
+        back_populates="ticket",
+        cascade="all, delete-orphan",
+        order_by="SupportTicketMessage.created_at.asc()",
+    )
+
+    __table_args__ = (
+        Index("ix_support_ticket_shop_status", "shop_id", "status"),
+    )
+
+
+class SupportTicketMessage(Base):
+    """Conversation thread entries between a shop customer and the Platform Owner."""
+    __tablename__ = "support_ticket_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ticket_id = Column(Integer, ForeignKey("support_tickets.id", ondelete="CASCADE"), nullable=False, index=True)
+    shop_id = Column(Integer, ForeignKey("shop_settings.id"), nullable=False, index=True)
+    sender_type = Column(String(20), nullable=False)  # CUSTOMER | PLATFORM_ADMIN
+    sender_name = Column(String(150), nullable=False)
+    message = Column(Text, nullable=False)
+    is_internal_note = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+
+    ticket = relationship("SupportTicket", back_populates="messages")
+
+
+class PlatformAuditLog(Base):
+    """Immutable audit log for every Platform Owner action in the separate Admin Portal."""
+    __tablename__ = "platform_audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    admin_identity = Column(String(150), nullable=False)
+    action = Column(String(80), nullable=False, index=True)
+    target_type = Column(String(60), nullable=False)
+    target_id = Column(String(80), nullable=True)
+    shop_id = Column(Integer, nullable=True, index=True)
+    ip_address = Column(String(64), nullable=True)
+    reason = Column(String(300), nullable=True)
+    details = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False, index=True)
+
+
+

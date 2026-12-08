@@ -25,6 +25,7 @@ const PriceListsPage = lazy(() => import('./pages/PriceListsPage').then(m => ({ 
 const KhataPage = lazy(() => import('./pages/KhataPage').then(m => ({ default: m.KhataPage })));
 const MarketingPage = lazy(() => import('./pages/MarketingPage').then(m => ({ default: m.MarketingPage })));
 const FarmersInfoPage = lazy(() => import('./pages/FarmersInfoPage').then(m => ({ default: m.FarmersInfoPage })));
+const SupportPage = lazy(() => import('./pages/SupportPage').then(m => ({ default: m.SupportPage })));
 
 const RouteLoading: React.FC = () => (
   <OrbitalLoader
@@ -158,6 +159,10 @@ const ROUTE_META: Record<string, { title: string; description: string }> = {
     title: 'Store Settings & Staff Access — NockBill Solutions',
     description: 'Configure store profile, statutory licenses, custom invoice templates, and staff RBAC permissions.',
   },
+  '/support': {
+    title: 'Support Desk — NockBill Solutions',
+    description: 'Raise a support request or chat directly with NockBill platform support team.',
+  },
 };
 
 const RouteMetaSync: React.FC = () => {
@@ -213,6 +218,7 @@ export const App: React.FC = () => {
                   <Route path="/expenses" element={<Navigate to="/dashboard" replace />} />
                   <Route path="/reports" element={<PermissionRoute permission="reports"><ReportsPage /></PermissionRoute>} />
                   <Route path="/analytics" element={<PermissionRoute permission="reports"><AnalyticsPage /></PermissionRoute>} />
+                  <Route path="/support" element={<ErrorBoundary><SupportPage /></ErrorBoundary>} />
                   <Route path="/settings" element={<PermissionRoute ownerOnly><SettingsPage /></PermissionRoute>} />
                 </Route>
 

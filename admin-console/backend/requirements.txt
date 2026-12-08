@@ -1,0 +1,12 @@
+fastapi==0.165.0
+starlette==1.10.0
+uvicorn[standard]==0.54.0
+sqlalchemy==2.1.9
+psycopg2-binary==2.9.13
+pyjwt[crypto]==2.15.1
+cryptography==50.0.2
+bcrypt==5.0.0
+pydantic==2.14.4
+pydantic-settings==2.16.3
+boto3==1.44.9
+mangum==0.22.0
