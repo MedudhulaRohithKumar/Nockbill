@@ -528,6 +528,8 @@ export const reportsApi = {
     to_date?: string;
     sort_by?: 'total_spend' | 'bill_count' | 'avg_bill_value' | 'recent';
     limit?: number;
+    offset?: number;
+    search?: string;
   }): Promise<CustomerLeaderboardResponse> => {
     const res = await api.get<CustomerLeaderboardResponse>('/reports/customer-leaderboard', { params });
     return res.data;
@@ -949,13 +951,6 @@ export const supportApi = {
   },
   reply: async (ticketId: number, message: string) => {
     const res = await api.post<SupportTicket>(`/support/tickets/${ticketId}/messages`, { message });
-    return res.data;
-  },
-  resolve: async (ticketId: number, note?: string) => {
-    const res = await api.patch<SupportTicket>(
-      `/support/tickets/${ticketId}/resolve`,
-      note ? { note } : {}
-    );
     return res.data;
   },
 };

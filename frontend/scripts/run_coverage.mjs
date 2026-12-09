@@ -453,11 +453,16 @@ async function runFrontendSuite() {
   const pdfExportTs = fs.readFileSync(path.join(SRC_DIR, 'utils/pdfExport.ts'), 'utf8');
   const purchasesTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/PurchasesPage.tsx'), 'utf8');
 
+  const leaderboardTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/LeaderboardPage.tsx'), 'utf8');
   assert.ok(
-    reportsPageTsx.includes('Customer Leaderboard') &&
-      reportsPageTsx.includes('getCustomerLeaderboard') &&
-      analyticsTsx.includes('Top Purchasing Customers Leaderboard'),
-    'ReportsPage and AnalyticsPage must expose the Customer Purchase Leaderboard'
+    appTsx.includes('path="/leaderboard"') &&
+      leaderboardTsx.includes('Customer Leaderboard') &&
+      leaderboardTsx.includes('getCustomerLeaderboard') &&
+      leaderboardTsx.includes('leaderboard-page-size') &&
+      !reportsPageTsx.includes("activeTab === 'leaderboard'") &&
+      analyticsTsx.includes('Top Purchasing Customers Leaderboard') &&
+      analyticsTsx.includes("navigate('/leaderboard')"),
+    'Leaderboard must be a standalone /leaderboard page decoupled from ReportsPage with AnalyticsPage link updated'
   );
   assert.ok(
     billingTsx.includes('Mobile Recommended') &&
@@ -486,10 +491,11 @@ async function runFrontendSuite() {
       appLayoutTsx.includes('md:left-20') &&
       appLayoutTsx.includes('md:pl-20') &&
       appLayoutTsx.includes('aria-controls="desktop-sidebar-nav"') &&
-      appLayoutTsx.includes("to: '/reports?tab=leaderboard'") &&
+      appLayoutTsx.includes("to: '/leaderboard'") &&
       appLayoutTsx.includes("label: 'Leaderboard'") &&
+      !appLayoutTsx.includes("to: '/reports?tab=leaderboard'") &&
       appLayoutTsx.includes('Trophy'),
-    'AppLayout desktop left panel must collapse to w-20 icon rail, expand to w-60 with labels, and show a separate Leaderboard tile'
+    'AppLayout desktop left panel must collapse to w-20 icon rail, expand to w-60 with labels, and link Leaderboard to /leaderboard'
   );
   assert.ok(
     !purchasesTsx.includes('Destination Godown') &&
@@ -514,18 +520,26 @@ async function runFrontendSuite() {
 
   // Test 3r: Dedicated Farmers Info Tile, Hover All-Info Preview, Search, AI Purchase Predictions & WhatsApp Dispatch
   const farmersTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/FarmersInfoPage.tsx'), 'utf8');
+  const vipWordRegex = /\bvip\b/i;
   assert.ok(
     appLayoutTsx.includes("to: '/farmers'") &&
       appLayoutTsx.includes("label: 'Farmers Info'") &&
       appTsx.includes('path="/farmers"') &&
       apiIndexTs.includes('export const farmersApi') &&
       farmersTsx.includes('farmers-search-input') &&
-      farmersTsx.includes('hoveredFarmer') &&
+      farmersTsx.includes('farmers-page-size') &&
+      farmersTsx.includes('openHoverPreview') &&
+      farmersTsx.includes('pointer-events-none') &&
       farmersTsx.includes('LIVE HOVER PREVIEW') &&
       farmersTsx.includes('getAiInsights') &&
       farmersTsx.includes('sendWhatsApp') &&
-      farmersTsx.includes('farmer-wa-message'),
-    'Farmers Info tile, route, API client, search, hover preview card, AI insights, and WhatsApp sender must be wired'
+      farmersTsx.includes('farmer-wa-message') &&
+      !vipWordRegex.test(appLayoutTsx) &&
+      !vipWordRegex.test(leaderboardTsx) &&
+      !vipWordRegex.test(farmersTsx) &&
+      !vipWordRegex.test(analyticsTsx) &&
+      !vipWordRegex.test(reportsPageTsx),
+    'Farmers Info must support fixed non-flicker hover, pagination, and zero VIP labels across UI files'
   );
   totalAssertions += 1;
   console.log('✓ [Test 3r] Farmers Info tile, hover preview, search, AI predictions & WhatsApp verified');
@@ -541,17 +555,21 @@ async function runFrontendSuite() {
       appTsx.includes('path="/support"') &&
       apiIndexTs.includes('export const supportApi') &&
       supportTsx.includes('Raise Support Ticket') &&
-      supportTsx.includes('support-reply-input'),
-    'Customer Support tile, route, API client, and SupportPage UI must be wired'
+      supportTsx.includes('support-reply-input') &&
+      !supportTsx.includes('Mark Resolved') &&
+      !supportTsx.includes('supportApi.resolve') &&
+      !/\/support\/tickets\/.*\/resolve/.test(apiIndexTs),
+    'Customer Support tile, route, API client, and SupportPage UI must not expose ticket resolution controls'
   );
   assert.ok(
     !adminJs.includes('localStorage') &&
       !adminJs.includes('sessionStorage') &&
       !adminJs.includes('innerHTML') &&
+      adminJs.includes('Mark Resolved') &&
       adminSecPy.includes('verify_totp_code') &&
       adminSecPy.includes('Content-Security-Policy') &&
       !adminMainPy.includes('/auth/register'),
-    'Isolated admin-console must avoid Web Storage tokens/innerHTML XSS and enforce TOTP + CSP'
+    'Isolated admin-console must avoid Web Storage tokens/innerHTML XSS and enforce TOTP + CSP + Owner resolution'
   );
   totalAssertions += 2;
   console.log('✓ [Test 3s] Customer Support tile & Isolated Owner Admin Portal security verified');

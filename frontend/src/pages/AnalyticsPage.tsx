@@ -1365,7 +1365,7 @@ export const AnalyticsPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Section 5: Top Purchasing Customers Leaderboard (VIP Relationship Widget) */}
+      {/* Section 5: Top Purchasing Customers Leaderboard (Top Buyers Widget) */}
       <section className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -1375,13 +1375,13 @@ export const AnalyticsPage: React.FC = () => {
                 Top Purchasing Customers Leaderboard
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Prioritize repeat buyers and VIP growers for relationship calls &amp; priority stock allocation
+                Prioritize repeat buyers and top growers for relationship calls &amp; priority stock allocation
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={() => navigate('/reports?tab=leaderboard')}
+            onClick={() => navigate('/leaderboard')}
             className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <span>Open Full Leaderboard</span>

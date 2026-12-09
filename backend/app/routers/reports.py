@@ -717,6 +717,8 @@ def _build_customer_leaderboard_data(
     to_date: Optional[date] = None,
     sort_by: str = _KEY_TOTAL_SPEND,
     limit: int = 50,
+    offset: int = 0,
+    search: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Aggregate top-purchasing named/registered customers for relationship management.
@@ -892,9 +894,24 @@ def _build_customer_leaderboard_data(
     else:
         rows.sort(key=lambda r: (-r[_KEY_TOTAL_SPEND], -r[_KEY_BILL_COUNT]))
 
-    ranked = []
-    for idx, r in enumerate(rows[:limit], 1):
-        ranked.append({"rank": idx, **r})
+    ranked_all = [{"rank": idx, **r} for idx, r in enumerate(rows, 1)]
+
+    filtered_rows = ranked_all
+    if search and search.strip():
+        q = search.strip().lower()
+        filtered_rows = [
+            r for r in ranked_all
+            if (
+                q in str(r.get("customer_name") or "").lower()
+                or q in str(r.get("customer_phone") or "").lower()
+                or q in str(r.get("customer_address") or "").lower()
+                or q in str(r.get("favorite_category") or "").lower()
+                or any(q in str(crop).lower() for crop in (r.get("crops") or []))
+            )
+        ]
+
+    filtered_total = len(filtered_rows)
+    ranked = filtered_rows[offset : offset + limit]
 
     top_10_rev = sum(Decimal(str(r[_KEY_TOTAL_SPEND])) for r in rows[:10])
     top_10_pct = (
@@ -902,11 +919,14 @@ def _build_customer_leaderboard_data(
         if total_revenue > _ZERO_DEC
         else 0.0
     )
-    top_buyer = ranked[0] if ranked else None
+    top_buyer = ranked_all[0] if ranked_all else None
     return {
         "from_date": from_date.isoformat() if from_date else None,
         "to_date": to_date.isoformat() if to_date else None,
         "total_ranked_customers": len(rows),
+        "filtered_total": filtered_total,
+        "limit": limit,
+        "offset": offset,
         "repeat_buyer_count": repeat_buyers,
         "total_leaderboard_revenue": float(total_revenue),
         "top_10_revenue_share_pct": top_10_pct,
@@ -922,10 +942,12 @@ def get_customer_leaderboard(
     to_date: Optional[date] = None,
     sort_by: Literal["total_spend", "bill_count", "avg_bill_value", "recent"] = "total_spend",
     limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    search: Optional[str] = Query(default=None, max_length=120),
     db: Session = Depends(get_db),
     current_user: User = Depends(_REQUIRE_REPORTS_ACCESS),
 ):
-    """Return top-purchasing customers ranked by spend, visits, or recency for VIP retention."""
+    """Return top-purchasing customers ranked by spend, visits, or recency for customer retention."""
     shop_id = get_user_shop_id(current_user)
     return _build_customer_leaderboard_data(
         db=db,
@@ -934,6 +956,8 @@ def get_customer_leaderboard(
         to_date=to_date,
         sort_by=sort_by,
         limit=limit,
+        offset=offset,
+        search=search,
     )
 
 

@@ -390,20 +390,20 @@ export const AppLayout: React.FC = () => {
           flyoutBadge: 'AUDIT',
           flyoutItems: [
             { to: '/reports', label: 'GSTR-1 & B2C Daily Registers' },
-            { to: '/reports?tab=leaderboard', label: 'Customer Purchase Leaderboard' },
+            { to: '/leaderboard', label: 'Customer Purchase Leaderboard' },
             { to: '/reports?type=form-o', label: 'Form O State Filings' },
             { to: '/reports?type=hsn', label: 'HSN-wise Tax Summary' },
           ],
         },
         {
-          to: '/reports?tab=leaderboard',
+          to: '/leaderboard',
           label: 'Leaderboard',
           icon: Trophy,
-          badge: 'VIP',
+          badge: 'Top',
           flyoutTitle: 'Customer Purchase Leaderboard',
           flyoutBadge: 'TOP BUYERS',
           flyoutItems: [
-            { to: '/reports?tab=leaderboard', label: 'Top Purchasing Farmers & VIPs' },
+            { to: '/leaderboard', label: 'Top Purchasing Farmers & Repeat Buyers' },
             { to: '/analytics', label: 'Top Buyer Analytics Card' },
           ],
         },
@@ -463,20 +463,10 @@ export const AppLayout: React.FC = () => {
     return list;
   }, [hasPermission]);
 
-  const isLeaderboardRoute = useMemo(
-    () =>
-      location.pathname === '/reports' &&
-      new URLSearchParams(location.search).get('tab')?.toLowerCase() === 'leaderboard',
-    [location.pathname, location.search]
-  );
-
   const isNavItemActive = useCallback(
     (to: string): boolean => {
-      if (to === '/reports?tab=leaderboard') {
-        return isLeaderboardRoute;
-      }
       if (to === '/reports') {
-        return location.pathname === '/reports' && !isLeaderboardRoute;
+        return location.pathname === '/reports';
       }
       return (
         location.pathname === to ||
@@ -486,7 +476,7 @@ export const AppLayout: React.FC = () => {
         (to === '/returns' && location.pathname === '/sales-returns')
       );
     },
-    [location.pathname, isLeaderboardRoute]
+    [location.pathname]
   );
 
   // User initials for the bottom profile badge

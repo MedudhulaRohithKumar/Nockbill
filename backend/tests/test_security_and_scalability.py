@@ -4679,15 +4679,37 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertIn(s_skip.status_code, (200, 201), s_skip.text)
         self.assertEqual(s_skip.json()["whatsapp_dispatch"]["status"], "SKIPPED_UNSUPPORTED")
 
-        # 5. Customer Leaderboard ranks VIP #1 above second buyer and supports PDF export
+        # 5. Customer Leaderboard ranks #1 buyer above second buyer, supports pagination/search, and PDF export
         lb_resp = self.client.get("/api/reports/customer-leaderboard", headers=self.owner_a_headers)
         self.assertEqual(lb_resp.status_code, 200)
         lb = lb_resp.json()
         self.assertEqual(lb["top_buyer_name"], "Suresh VIP Patil")
         self.assertEqual(lb["customers"][0]["rank"], 1)
         self.assertEqual(lb["customers"][0]["relationship_tier"], "GOLD")
+        self.assertGreaterEqual(lb["filtered_total"], 2)
         kishan_row = next(c for c in lb["customers"] if c["customer_phone"] == bad_wa_phone)
         self.assertTrue(kishan_row["whatsapp_unsupported"])
+
+        lb_paged = self.client.get(
+            "/api/reports/customer-leaderboard",
+            params={"limit": 1, "offset": 1},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(lb_paged.status_code, 200)
+        lb_paged_data = lb_paged.json()
+        self.assertEqual(lb_paged_data["limit"], 1)
+        self.assertEqual(lb_paged_data["offset"], 1)
+        self.assertEqual(len(lb_paged_data["customers"]), 1)
+        self.assertEqual(lb_paged_data["customers"][0]["rank"], 2)
+
+        lb_search = self.client.get(
+            "/api/reports/customer-leaderboard",
+            params={"search": "Kishan"},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(lb_search.status_code, 200)
+        self.assertEqual(lb_search.json()["filtered_total"], 1)
+        self.assertEqual(lb_search.json()["customers"][0]["rank"], 2)
 
         lb_pdf = self.client.get(
             "/api/reports/export/pdf",
@@ -4831,13 +4853,47 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         )
         self.assertEqual(s1.status_code, 201, s1.text)
 
-        # 3. Verify GET /api/farmers returns full profile, search works, segment filters work, & Shop B isolated
+        s2 = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Mahesh Reddy",
+                "customer_phone": "9822334455",
+                "customer_address": "Karimnagar, Telangana",
+                "customer_crops": "Paddy",
+                "payment_method": "CASH",
+                "items": [
+                    {"product_id": seed_id, "product_name": "Mahyco Bt Cotton Seed", "quantity": 1, "price": 864, "gst_rate": 0},
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(s2.status_code, 201, s2.text)
+
+        # 3. Verify GET /api/farmers returns full profile, top_buyers_count (no VIP), pagination, & Shop B isolated
         dir_resp = self.client.get("/api/farmers", headers=self.owner_a_headers)
         self.assertEqual(dir_resp.status_code, 200, dir_resp.text)
         dir_data = dir_resp.json()
+        self.assertIn("top_buyers_count", dir_data["summary"])
+        self.assertNotIn("vip_count", dir_data["summary"])
+        for entry in dir_data["farmers"]:
+            self.assertNotIn("VIP", (entry.get("loyalty_tier") or "").upper())
         farmer_names = [f["customer_name"] for f in dir_data["farmers"]]
         self.assertIn("Ramesh Kumar Deshmukh", farmer_names)
         self.assertNotIn("Tenant B Secret Farmer", farmer_names)
+
+        # Verify server-side pagination limit & offset slice cleanly
+        paged_resp = self.client.get(
+            "/api/farmers",
+            params={"limit": 1, "offset": 1},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(paged_resp.status_code, 200)
+        paged_data = paged_resp.json()
+        self.assertGreaterEqual(paged_data["total"], 2)
+        self.assertEqual(paged_data["limit"], 1)
+        self.assertEqual(paged_data["offset"], 1)
+        self.assertEqual(len(paged_data["farmers"]), 1)
+        self.assertNotEqual(paged_data["farmers"][0]["farmer_key"], dir_data["farmers"][0]["farmer_key"])
 
         search_resp = self.client.get(
             "/api/farmers",
@@ -5110,12 +5166,24 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertEqual(cust_reply.status_code, 200)
         self.assertEqual(cust_reply.json()["status"], "OPEN")
 
-        cust_resolve = self.client.patch(
+        # Customer app must NOT expose ticket resolution — only the isolated Owner Admin Portal can resolve
+        cust_resolve_attempt = self.client.patch(
             f"/api/support/tickets/{ticket_id}/resolve",
             headers=self.owner_a_headers,
         )
-        self.assertEqual(cust_resolve.status_code, 200)
-        self.assertEqual(cust_resolve.json()["status"], "RESOLVED")
+        self.assertIn(cust_resolve_attempt.status_code, (404, 405))
+
+        owner_resolve = admin_client.patch(
+            f"/admin-api/tickets/{ticket_id}",
+            json={"status": "RESOLVED", "reason": "Verified WhatsApp working with customer"},
+            headers=edge_headers,
+        )
+        self.assertEqual(owner_resolve.status_code, 200)
+        self.assertEqual(owner_resolve.json()["status"], "RESOLVED")
+
+        cust_after_resolve = self.client.get(f"/api/support/tickets/{ticket_id}", headers=self.owner_a_headers)
+        self.assertEqual(cust_after_resolve.status_code, 200)
+        self.assertEqual(cust_after_resolve.json()["status"], "RESOLVED")
 
         # 6. Step-up TOTP gate for shop subscription update + immutable PlatformAuditLog verification
         shops_res = admin_client.get("/admin-api/shops", headers=edge_headers)

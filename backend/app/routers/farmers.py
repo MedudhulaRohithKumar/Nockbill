@@ -51,7 +51,7 @@ _DEC_ZERO = Decimal("0.00")
 _REQUIRED_MODULES = {"billing", "khata", "reports", "whatsapp_broadcast"}
 _DEFAULT_WALKIN_NAMES = {"walk-in customer", "walkin customer", "counter customer", "customer", "walk-in"}
 _SEGMENT_ALL = "all"
-_SEGMENT_VIP = "vip"
+_SEGMENT_TOP_BUYERS = "top_buyers"
 _SEGMENT_KHATA_DUE = "khata_due"
 _SEGMENT_REORDER_DUE = "reorder_due"
 _SEGMENT_WA_READY = "wa_ready"
@@ -303,8 +303,8 @@ def _matches_search(entry: Dict[str, Any], q_lower: str) -> bool:
 
 def _matches_segment(entry: Dict[str, Any], segment: str) -> bool:
     seg = (segment or _SEGMENT_ALL).strip().lower()
-    if seg == _SEGMENT_VIP:
-        return entry.get("loyalty_tier") == "VIP Champion" or float(entry.get(_KEY_TOTAL_SPEND) or 0) >= 10000.0
+    if seg == _SEGMENT_TOP_BUYERS:
+        return entry.get("loyalty_tier") == "Top Buyer" or float(entry.get(_KEY_TOTAL_SPEND) or 0) >= 10000.0
     if seg == _SEGMENT_KHATA_DUE:
         return float(entry.get(_KEY_OUTSTANDING) or 0) > 0.0
     if seg == _SEGMENT_REORDER_DUE:
@@ -331,7 +331,7 @@ def list_farmers_directory(
 
     summary = {
         "total_farmers": len(directory),
-        "vip_count": sum(1 for f in directory if _matches_segment(f, _SEGMENT_VIP)),
+        "top_buyers_count": sum(1 for f in directory if _matches_segment(f, _SEGMENT_TOP_BUYERS)),
         "khata_due_count": sum(1 for f in directory if _matches_segment(f, _SEGMENT_KHATA_DUE)),
         "reorder_due_count": sum(1 for f in directory if _matches_segment(f, _SEGMENT_REORDER_DUE)),
         "whatsapp_ready_count": sum(1 for f in directory if _matches_segment(f, _SEGMENT_WA_READY)),

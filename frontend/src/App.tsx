@@ -18,6 +18,7 @@ const BillingPage = lazy(() => import('./pages/BillingPage').then(m => ({ defaul
 const InventoryPage = lazy(() => import('./pages/InventoryPage').then(m => ({ default: m.InventoryPage })));
 const PurchasesPage = lazy(() => import('./pages/PurchasesPage').then(m => ({ default: m.PurchasesPage })));
 const ReportsPage = lazy(() => import('./pages/ReportsPage').then(m => ({ default: m.ReportsPage })));
+const LeaderboardPage = lazy(() => import('./pages/LeaderboardPage').then(m => ({ default: m.LeaderboardPage })));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then(m => ({ default: m.AnalyticsPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
 const SalesReturnPage = lazy(() => import('./pages/SalesReturnPage').then(m => ({ default: m.SalesReturnPage })));
@@ -155,6 +156,10 @@ const ROUTE_META: Record<string, { title: string; description: string }> = {
     title: 'Analytics — NockBill Solutions',
     description: 'Real-time store category share, margin performance, and credit aging analytics.',
   },
+  '/leaderboard': {
+    title: 'Customer Leaderboard — NockBill Solutions',
+    description: 'Top-purchasing farmers and repeat buyer retention leaderboard.',
+  },
   '/settings': {
     title: 'Store Settings & Staff Access — NockBill Solutions',
     description: 'Configure store profile, statutory licenses, custom invoice templates, and staff RBAC permissions.',
@@ -217,6 +222,7 @@ export const App: React.FC = () => {
                   <Route path="/purchases" element={<PermissionRoute permission="purchases"><PurchasesPage /></PermissionRoute>} />
                   <Route path="/expenses" element={<Navigate to="/dashboard" replace />} />
                   <Route path="/reports" element={<PermissionRoute permission="reports"><ReportsPage /></PermissionRoute>} />
+                  <Route path="/leaderboard" element={<PermissionRoute permission="reports"><LeaderboardPage /></PermissionRoute>} />
                   <Route path="/analytics" element={<PermissionRoute permission="reports"><AnalyticsPage /></PermissionRoute>} />
                   <Route path="/support" element={<ErrorBoundary><SupportPage /></ErrorBoundary>} />
                   <Route path="/settings" element={<PermissionRoute ownerOnly><SettingsPage /></PermissionRoute>} />

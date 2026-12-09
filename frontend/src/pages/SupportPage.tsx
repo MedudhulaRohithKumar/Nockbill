@@ -107,7 +107,6 @@ export const SupportPage: React.FC = () => {
   // Reply state
   const [replyText, setReplyText] = useState('');
   const [sendingReply, setSendingReply] = useState(false);
-  const [resolving, setResolving] = useState(false);
 
   useEffect(() => {
     const defaultPhone = sanitizePhoneInput(user?.phone || settings.phone || '');
@@ -211,21 +210,6 @@ export const SupportPage: React.FC = () => {
     }
   };
 
-  const handleResolveTicket = async () => {
-    if (!selectedTicket) return;
-    setResolving(true);
-    try {
-      const updated = await supportApi.resolve(selectedTicket.id);
-      setTickets((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
-      setOpenCount((c) => Math.max(0, c - 1));
-      showToast(`Ticket ${updated.ticket_number} marked as resolved.`, 'success');
-    } catch (err) {
-      showToast(getErrorMessage(err, 'Failed to resolve ticket.'), 'error');
-    } finally {
-      setResolving(false);
-    }
-  };
-
   return (
     <div className="max-w-[1380px] mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
       {/* Header */}
@@ -239,7 +223,7 @@ export const SupportPage: React.FC = () => {
               Support &amp; Help Desk
             </h1>
             <p className="text-xs text-on-surface-variant dark:text-slate-400">
-              Raise support requests directly to NockBill platform owner team and track responses here.
+              Raise a support request to the NockBill Support Team and track updates here.
             </p>
           </div>
         </div>
@@ -275,13 +259,13 @@ export const SupportPage: React.FC = () => {
         </div>
         <div className="p-3.5 rounded-2xl bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant/30 dark:border-slate-800">
           <span className="text-[10px] font-bold uppercase text-purple-700 dark:text-purple-400 block">
-            Unread Owner Replies
+            Unread Support Replies
           </span>
           <span className="text-xl font-black font-mono text-purple-700 dark:text-purple-300">{unreadCount}</span>
         </div>
         <div className="p-3.5 rounded-2xl bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant/30 dark:border-slate-800 flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-300 font-semibold">
           <ShieldCheck className="w-4 h-4 shrink-0" />
-          <span>Requests route securely to NockBill Owner Control Desk.</span>
+          <span>Our support team reviews and resolves every ticket directly.</span>
         </div>
       </div>
 
@@ -413,16 +397,11 @@ export const SupportPage: React.FC = () => {
                   </p>
                 </div>
 
-                {selectedTicket.status !== 'RESOLVED' && selectedTicket.status !== 'CLOSED' && (
-                  <button
-                    type="button"
-                    disabled={resolving}
-                    onClick={() => void handleResolveTicket()}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
-                  >
+                {(selectedTicket.status === 'RESOLVED' || selectedTicket.status === 'CLOSED') && (
+                  <span className="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-1.5 shrink-0">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>{resolving ? 'Resolving...' : 'Mark Resolved'}</span>
-                  </button>
+                    <span>Resolved by NockBill Support</span>
+                  </span>
                 )}
               </div>
 

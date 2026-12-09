@@ -24,7 +24,7 @@ from app.utils.stock_sync import normalize_category_name
 logger = logging.getLogger(__name__)
 
 _PROVIDER_AGRONOMIC = "agronomic_engine"
-_TIER_VIP = "VIP Champion"
+_TIER_TOP = "Top Buyer"
 _TIER_REGULAR = "Regular Grower"
 _TIER_SEASONAL = "Seasonal Buyer"
 _TIER_NEW = "New Farmer"
@@ -47,7 +47,7 @@ def _to_utc_aware(dt: Optional[datetime], fallback: datetime) -> datetime:
 
 def _classify_loyalty_tier(total_spend: Decimal, bill_count: int) -> str:
     if total_spend >= Decimal("10000") or bill_count >= 5:
-        return _TIER_VIP
+        return _TIER_TOP
     if bill_count >= 3 or total_spend >= Decimal("4000"):
         return _TIER_REGULAR
     if bill_count == 2:

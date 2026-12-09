@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   Brain,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   ExternalLink,
   FlaskConical,
@@ -35,7 +37,7 @@ import { formatCurrency, isValidPhone, sanitizePhoneInput } from '../utils/forma
 
 type FarmerSegmentFilter =
   | 'all'
-  | 'vip'
+  | 'top_buyers'
   | 'reorder_due'
   | 'khata_due'
   | 'wa_ready'
@@ -66,7 +68,7 @@ const URGENCY_BADGE_MAP: Record<string, { label: string; cls: string }> = {
 
 const SEGMENT_TABS: Array<{ id: FarmerSegmentFilter; label: string }> = [
   { id: 'all', label: 'All Farmers' },
-  { id: 'vip', label: 'VIP Buyers' },
+  { id: 'top_buyers', label: 'Top Buyers' },
   { id: 'reorder_due', label: 'AI Reorder Due' },
   { id: 'khata_due', label: 'Khata Due' },
   { id: 'wa_ready', label: 'WhatsApp Ready' },
@@ -75,13 +77,19 @@ const SEGMENT_TABS: Array<{ id: FarmerSegmentFilter; label: string }> = [
 
 const EMPTY_SUMMARY: FarmersDirectorySummary = {
   total_farmers: 0,
-  vip_count: 0,
+  top_buyers_count: 0,
   khata_due_count: 0,
   reorder_due_count: 0,
   whatsapp_ready_count: 0,
   whatsapp_unsupported_count: 0,
   total_khata_outstanding: 0,
 };
+
+interface HoveredFarmerPreview {
+  farmer: FarmerDirectoryEntry;
+  left: number;
+  top: number;
+}
 
 function formatShortDate(iso?: string | null): string {
   if (!iso) return '-';
@@ -127,13 +135,17 @@ export const FarmersInfoPage: React.FC = () => {
   const { showToast } = useToast();
 
   const [farmers, setFarmers] = useState<FarmerDirectoryEntry[]>([]);
+  const [totalFarmers, setTotalFarmers] = useState<number>(0);
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(25);
   const [summary, setSummary] = useState<FarmersDirectorySummary>(EMPTY_SUMMARY);
   const [searchQuery, setSearchQuery] = useState('');
   const [segment, setSegment] = useState<FarmerSegmentFilter>('all');
   const [loading, setLoading] = useState(true);
 
-  // Hover preview + active selected farmer state
-  const [hoveredFarmer, setHoveredFarmer] = useState<FarmerDirectoryEntry | null>(null);
+  // Out-of-flow hover preview + active selected farmer state
+  const [hoveredPreview, setHoveredPreview] = useState<HoveredFarmerPreview | null>(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
   const [selectedFarmerKey, setSelectedFarmerKey] = useState<string | null>(null);
 
   // AI prediction state per selected farmer
@@ -154,19 +166,27 @@ export const FarmersInfoPage: React.FC = () => {
   const shopNameDisplay = settings.shop_name || 'NockBill Agro Store';
 
   const loadDirectory = useCallback(
-    async (opts?: { q?: string; seg?: FarmerSegmentFilter; preserveKey?: string | null }) => {
+    async (opts?: { q?: string; seg?: FarmerSegmentFilter; preserveKey?: string | null; targetPage?: number; targetLimit?: number }) => {
       const targetSearch = opts?.q !== undefined ? opts.q : searchQuery;
       const targetSegment = opts?.seg !== undefined ? opts.seg : segment;
+      const activeLimit = opts?.targetLimit ?? pageSize;
+      const activePage = opts?.targetPage ?? page;
       setLoading(true);
       try {
         const res = await farmersApi.list({
           search: targetSearch.trim() || undefined,
           segment: targetSegment,
-          limit: 200,
+          limit: activeLimit,
+          offset: (activePage - 1) * activeLimit,
         });
         const rows = Array.isArray(res.farmers) ? res.farmers : [];
+        const totalCount = typeof res.total === 'number' ? res.total : rows.length;
         setFarmers(rows);
+        setTotalFarmers(totalCount);
         setSummary(res.summary || EMPTY_SUMMARY);
+        if (totalCount > 0 && rows.length === 0 && activePage > 1) {
+          setPage(Math.max(1, Math.ceil(totalCount / activeLimit)));
+        }
         setSelectedFarmerKey((prev) => {
           const desired = opts?.preserveKey !== undefined ? opts.preserveKey : prev;
           if (desired && rows.some((r) => r.farmer_key === desired)) {
@@ -180,7 +200,7 @@ export const FarmersInfoPage: React.FC = () => {
         setLoading(false);
       }
     },
-    [searchQuery, segment, showToast]
+    [searchQuery, segment, page, pageSize, showToast]
   );
 
   useEffect(() => {
@@ -188,7 +208,46 @@ export const FarmersInfoPage: React.FC = () => {
       void loadDirectory();
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [searchQuery, segment, loadDirectory]);
+  }, [loadDirectory]);
+
+  useEffect(() => {
+    setHoveredPreview(null);
+  }, [page, pageSize, searchQuery, segment]);
+
+  useEffect(() => {
+    return () => {
+      if (hoverCloseTimerRef.current !== null) {
+        window.clearTimeout(hoverCloseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const openHoverPreview = useCallback((farmer: FarmerDirectoryEntry, anchorEl: HTMLElement) => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+    const rect = anchorEl.getBoundingClientRect();
+    const popoverWidth = Math.min(440, window.innerWidth - 32);
+    const fitsOnRight = rect.right + 14 + popoverWidth <= window.innerWidth - 12;
+    const left = fitsOnRight
+      ? rect.right + 14
+      : Math.max(16, window.innerWidth - popoverWidth - 16);
+    const top = Math.max(76, Math.min(window.innerHeight - 360, rect.top));
+    setHoveredPreview({ farmer, left, top });
+  }, []);
+
+  const scheduleCloseHoverPreview = useCallback((farmerKey: string) => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+    }
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      setHoveredPreview((prev) => (prev?.farmer.farmer_key === farmerKey ? null : prev));
+      hoverCloseTimerRef.current = null;
+    }, 90);
+  }, []);
+
+  const hoveredFarmer = hoveredPreview?.farmer || null;
 
   const selectedFarmer = useMemo(
     () => farmers.find((f) => f.farmer_key === selectedFarmerKey) || farmers[0] || null,
@@ -347,10 +406,10 @@ export const FarmersInfoPage: React.FC = () => {
         </div>
         <div className="p-3.5 rounded-2xl bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant/30 dark:border-slate-800">
           <span className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400 block">
-            VIP Growers
+            Top Buyers
           </span>
           <span className="text-xl font-black font-mono text-emerald-700 dark:text-emerald-300">
-            {summary.vip_count}
+            {summary.top_buyers_count}
           </span>
         </div>
         <div className="p-3.5 rounded-2xl bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant/30 dark:border-slate-800">
@@ -396,7 +455,10 @@ export const FarmersInfoPage: React.FC = () => {
               id="farmers-search-input"
               type="search"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+              }}
               placeholder="Search farmer by name, 10-digit mobile, village, crop, molecule, or product..."
               className="w-full h-10 pl-10 pr-9 rounded-xl border border-outline-variant/40 dark:border-slate-700 bg-surface-container-low dark:bg-slate-800 text-xs sm:text-sm text-on-surface dark:text-white placeholder:text-on-surface-variant/60 focus:outline-none focus:ring-2 focus:ring-primary/40"
             />
@@ -404,7 +466,10 @@ export const FarmersInfoPage: React.FC = () => {
               <button
                 type="button"
                 aria-label="Clear farmer search"
-                onClick={() => setSearchQuery('')}
+                onClick={() => {
+                  setSearchQuery('');
+                  setPage(1);
+                }}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -412,7 +477,9 @@ export const FarmersInfoPage: React.FC = () => {
             )}
           </div>
           <div className="text-[11px] font-mono font-semibold text-on-surface-variant dark:text-slate-400 px-1 shrink-0">
-            Showing {farmers.length} farmer{farmers.length === 1 ? '' : 's'}
+            {totalFarmers === 0
+              ? 'Showing 0 farmers'
+              : `Showing ${(page - 1) * pageSize + 1}–${Math.min(totalFarmers, (page - 1) * pageSize + farmers.length)} of ${totalFarmers} farmer${totalFarmers === 1 ? '' : 's'}`}
           </div>
         </div>
 
@@ -423,7 +490,10 @@ export const FarmersInfoPage: React.FC = () => {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setSegment(tab.id)}
+                onClick={() => {
+                  setSegment(tab.id);
+                  setPage(1);
+                }}
                 className={`px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
                   active
                     ? 'bg-emerald-700 text-white shadow-xs'
@@ -439,14 +509,15 @@ export const FarmersInfoPage: React.FC = () => {
 
       {/* ─── MAIN WORKSPACE: LEFT DIRECTORY + HOVER CARD | RIGHT AI & WHATSAPP ─ */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {/* Left 7 Cols: Searchable Farmer Directory + Rich Hover All-Info Preview */}
+        {/* Left 7 Cols: Searchable Farmer Directory + Fixed Floating Hover Preview */}
         <div className="xl:col-span-7 space-y-3 relative">
-          {/* Elevated All-Info Hover Preview Card (appears automatically when hovering/focusing any farmer) */}
-          {hoveredFarmer && (
+          {/* Out-of-Flow Fixed All-Info Hover Preview Popover (zero layout shift / zero flicker) */}
+          {hoveredPreview && hoveredFarmer && (
             <div
               role="status"
               aria-live="polite"
-              className="hidden lg:block sticky top-[4.5rem] z-30 mb-3 rounded-2xl border-2 border-emerald-500/70 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md shadow-2xl p-4 space-y-3 transition-all"
+              style={{ left: `${hoveredPreview.left}px`, top: `${hoveredPreview.top}px` }}
+              className="hidden lg:block fixed z-50 pointer-events-none w-[440px] max-w-[calc(100vw-2rem)] rounded-2xl border-2 border-emerald-500/80 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-2xl p-4 space-y-3"
             >
               <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-2.5">
                 <div className="min-w-0">
@@ -609,18 +680,10 @@ export const FarmersInfoPage: React.FC = () => {
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                       <button
                         type="button"
-                        onMouseEnter={() => setHoveredFarmer(farmer)}
-                        onMouseLeave={() =>
-                          setHoveredFarmer((prev) =>
-                            prev?.farmer_key === farmer.farmer_key ? null : prev
-                          )
-                        }
-                        onFocus={() => setHoveredFarmer(farmer)}
-                        onBlur={() =>
-                          setHoveredFarmer((prev) =>
-                            prev?.farmer_key === farmer.farmer_key ? null : prev
-                          )
-                        }
+                        onMouseEnter={(e) => openHoverPreview(farmer, e.currentTarget)}
+                        onMouseLeave={() => scheduleCloseHoverPreview(farmer.farmer_key)}
+                        onFocus={(e) => openHoverPreview(farmer, e.currentTarget)}
+                        onBlur={() => scheduleCloseHoverPreview(farmer.farmer_key)}
                         onClick={() => handleSelectFarmer(farmer, false)}
                         className="text-left flex-1 min-w-0 space-y-1.5 cursor-pointer"
                       >
@@ -716,6 +779,84 @@ export const FarmersInfoPage: React.FC = () => {
               })}
             </div>
           )}
+
+          {/* Server-Backed Directory Pagination Controls */}
+          {totalFarmers > 0 && (() => {
+            const totalPages = Math.max(1, Math.ceil(totalFarmers / pageSize));
+            const safePage = Math.min(page, totalPages);
+            const rangeStart = (safePage - 1) * pageSize + 1;
+            const rangeEnd = Math.min(totalFarmers, (safePage - 1) * pageSize + farmers.length);
+            const startPage = Math.max(1, safePage - 2);
+            const endPage = Math.min(totalPages, startPage + 4);
+            const pageNumbers: number[] = [];
+            for (let p = startPage; p <= endPage; p += 1) {
+              pageNumbers.push(p);
+            }
+            return (
+              <div className="rounded-2xl bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant/30 dark:border-slate-800 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span className="text-on-surface-variant dark:text-slate-400 font-medium">
+                    Showing <strong className="text-on-surface dark:text-white">{rangeStart}</strong>–
+                    <strong className="text-on-surface dark:text-white">{rangeEnd}</strong> of{' '}
+                    <strong className="text-on-surface dark:text-white">{totalFarmers}</strong> farmers
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="farmers-page-size" className="text-on-surface-variant dark:text-slate-400 font-semibold">
+                      Per page
+                    </label>
+                    <select
+                      id="farmers-page-size"
+                      value={pageSize}
+                      onChange={(e) => {
+                        setPageSize(Number.parseInt(e.target.value, 10) || 25);
+                        setPage(1);
+                      }}
+                      className="h-8 px-2 rounded-lg border border-outline-variant/40 dark:border-slate-700 bg-surface-container-low dark:bg-slate-800 font-semibold text-on-surface dark:text-slate-200"
+                    >
+                      <option value={10}>10</option>
+                      <option value={25}>25</option>
+                      <option value={50}>50</option>
+                      <option value={100}>100</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1 || loading}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="h-8 px-2.5 rounded-lg border border-outline-variant/40 dark:border-slate-700 bg-surface-container-lowest dark:bg-slate-800 text-on-surface dark:text-slate-200 font-semibold inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" /> Prev
+                  </button>
+                  {pageNumbers.map((num) => (
+                    <button
+                      key={num}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => setPage(num)}
+                      className={`h-8 min-w-[32px] px-2 rounded-lg font-bold cursor-pointer ${
+                        num === safePage
+                          ? 'bg-emerald-700 text-white'
+                          : 'bg-surface-container-low dark:bg-slate-800 text-on-surface-variant dark:text-slate-300 hover:bg-emerald-50 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {num}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages || loading}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="h-8 px-2.5 rounded-lg border border-outline-variant/40 dark:border-slate-700 bg-surface-container-lowest dark:bg-slate-800 text-on-surface dark:text-slate-200 font-semibold inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                  >
+                    Next <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Right 5 Cols: Selected Farmer Full Profile + AI Predictions + Direct WhatsApp Sender */}

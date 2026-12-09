@@ -2,8 +2,9 @@
 Customer Support Ticket Router (Tenant-Scoped).
 
 Allows authenticated store users (owners & staff) to raise support requests, track replies
-from the NockBill Platform Owner Control Plane, send follow-up replies, and resolve tickets.
-Internal admin notes (`is_internal_note=True`) are strictly filtered out of every customer response.
+from the NockBill Support Team, and post follow-up messages.
+Ticket resolution/closure is controlled exclusively by the company owner in `admin-console`,
+and internal admin notes (`is_internal_note=True`) are strictly filtered out of every customer response.
 """
 from datetime import datetime, timezone
 import secrets
@@ -40,10 +41,6 @@ class SupportTicketCreateRequest(BaseModel):
 
 class SupportTicketReplyRequest(BaseModel):
     message: str = Field(..., min_length=2, max_length=3000)
-
-
-class SupportTicketResolveRequest(BaseModel):
-    note: Optional[str] = Field(default=None, max_length=500)
 
 
 def _to_iso(dt: Optional[datetime]) -> Optional[str]:
@@ -269,37 +266,6 @@ def reply_to_support_ticket(
         ticket.status = _STATUS_OPEN
         ticket.resolved_at = None
     ticket.unread_by_admin = True
-    ticket.unread_by_customer = False
-    ticket.last_message_at = now
-    db.commit()
-    db.refresh(ticket)
-    return _serialize_customer_ticket(ticket)
-
-
-@router.patch("/tickets/{ticket_id}/resolve")
-def resolve_support_ticket(
-    ticket_id: int,
-    payload: Optional[SupportTicketResolveRequest] = None,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Mark a shop support ticket as RESOLVED."""
-    shop_id = get_user_shop_id(current_user)
-    ticket = _get_tenant_ticket_or_404(db, ticket_id, shop_id)
-    now = datetime.now(timezone.utc)
-    note = sanitize_text(payload.note, 500) if (payload and payload.note) else None
-    if note:
-        sender_name = sanitize_text(current_user.name or current_user.username, 150) or current_user.username
-        db.add(SupportTicketMessage(
-            ticket_id=ticket.id,
-            shop_id=shop_id,
-            sender_type=_SENDER_CUSTOMER,
-            sender_name=sender_name,
-            message=note,
-            is_internal_note=False,
-        ))
-    ticket.status = _STATUS_RESOLVED
-    ticket.resolved_at = now
     ticket.unread_by_customer = False
     ticket.last_message_at = now
     db.commit()

@@ -154,6 +154,9 @@ export interface CustomerLeaderboardResponse {
   from_date?: string | null;
   to_date?: string | null;
   total_ranked_customers: number;
+  filtered_total?: number;
+  limit?: number;
+  offset?: number;
   repeat_buyer_count: number;
   total_leaderboard_revenue: number;
   top_10_revenue_share_pct: number;
@@ -958,7 +961,7 @@ export interface FarmerDirectoryEntry {
 
 export interface FarmersDirectorySummary {
   total_farmers: number;
-  vip_count: number;
+  top_buyers_count: number;
   khata_due_count: number;
   reorder_due_count: number;
   whatsapp_ready_count: number;

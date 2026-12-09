@@ -189,6 +189,7 @@
     );
     top.appendChild(titleWrap);
 
+    const actionWrap = makeEl('div', 'row-head');
     const statusSelect = makeEl('select');
     for (const opt of ['OPEN', 'IN_PROGRESS', 'WAITING_ON_CUSTOMER', 'RESOLVED', 'CLOSED']) {
       const o = makeEl('option', '', opt);
@@ -203,7 +204,20 @@
       });
       await refreshAll();
     });
-    top.appendChild(statusSelect);
+    actionWrap.appendChild(statusSelect);
+    if (t.status !== 'RESOLVED' && t.status !== 'CLOSED') {
+      const resolveBtn = makeEl('button', 'btn btn-primary', 'Mark Resolved');
+      resolveBtn.type = 'button';
+      resolveBtn.addEventListener('click', async () => {
+        await apiRequest(`/tickets/${t.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'RESOLVED', reason: 'Resolved by Platform Owner' }),
+        });
+        await refreshAll();
+      });
+      actionWrap.appendChild(resolveBtn);
+    }
+    top.appendChild(actionWrap);
     container.appendChild(top);
 
     // Direct Customer Connect Buttons (WhatsApp / Call / Email)
