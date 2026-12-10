@@ -161,50 +161,6 @@
   transform-origin: center 70%;
 }
 
-/* Interactive 3D Namaskaram Farmer Companion keyframes */
-@keyframes farmerOrbitSpin {
-  0% {
-    transform: rotateX(74deg) rotateZ(0deg);
-  }
-  100% {
-    transform: rotateX(74deg) rotateZ(360deg);
-  }
-}
-
-@keyframes farmerGrainPulse {
-  0%, 100% {
-    transform: translate3d(0, 0, 28px) scale(1);
-    opacity: 0.78;
-  }
-  50% {
-    transform: translate3d(0, -6px, 42px) scale(1.12);
-    opacity: 1;
-  }
-}
-
-.farmer-3d-stage {
-  perspective: 1100px;
-}
-
-.farmer-3d-card {
-  transform-style: preserve-3d;
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.farmer-3d-orbit-ring {
-  transform-style: preserve-3d;
-  animation: farmerOrbitSpin 16s linear infinite;
-}
-
-.farmer-3d-spark {
-  animation: farmerGrainPulse 3.2s ease-in-out infinite;
-}
-
-.farmer-3d-feather-mask {
-  -webkit-mask-image: radial-gradient(ellipse 68% 68% at 50% 48%, #000 54%, rgba(0, 0, 0, 0.65) 72%, transparent 94%);
-  mask-image: radial-gradient(ellipse 68% 68% at 50% 48%, #000 54%, rgba(0, 0, 0, 0.65) 72%, transparent 94%);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .stacking-feature-card {
     transition: none;
@@ -217,9 +173,7 @@
   }
   .skeleton-shimmer::after,
   .animate-farmer-float,
-  .animate-farmer-bow,
-  .farmer-3d-orbit-ring,
-  .farmer-3d-spark {
+  .animate-farmer-bow {
     animation: none;
   }
 }

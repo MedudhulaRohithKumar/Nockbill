@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
+import {
+  createInitialRigState,
+  FarmerActiveField,
+  renderFarmerFrame,
+  stepFarmerRig,
+} from './farmer3dRenderer';
 
-export type LoginActiveField = 'idle' | 'shopId' | 'username' | 'password' | 'captcha';
+export type LoginActiveField = FarmerActiveField;
 
 export interface NamaskaramFarmerCompanionProps {
   activeField: LoginActiveField;
@@ -11,8 +17,6 @@ export interface NamaskaramFarmerCompanionProps {
   loginMode: 'owner' | 'iam';
 }
 
-type FarmerPose = 'namaskaram' | 'hideEyes' | 'peek';
-
 export const NamaskaramFarmerCompanion: React.FC<NamaskaramFarmerCompanionProps> = ({
   activeField,
   showPassword,
@@ -22,102 +26,139 @@ export const NamaskaramFarmerCompanion: React.FC<NamaskaramFarmerCompanionProps>
   loginMode,
 }) => {
   const [greetPulseCount, setGreetPulseCount] = useState(0);
-  const [tilt, setTilt] = useState<{ rx: number; ry: number; tx: number; ty: number }>({
-    rx: 0,
-    ry: 0,
-    tx: 0,
-    ty: 0,
+  const [hasArrived, setHasArrived] = useState(false);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const pointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const bowPulseStartRef = useRef<number | null>(null);
+  const propsRef = useRef<NamaskaramFarmerCompanionProps>({
+    activeField,
+    showPassword,
+    usernameLength,
+    isLoading,
+    hasError,
+    loginMode,
   });
 
-  const stageRef = useRef<HTMLDivElement>(null);
-  const targetTiltRef = useRef<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
-  const currentTiltRef = useRef<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
-  const rafRef = useRef<number | null>(null);
-
-  const isHidingEyes = activeField === 'password' && !showPassword;
-  const isPeeking = (activeField === 'password' && showPassword) || activeField === 'captcha';
-
-  let activePose: FarmerPose = 'namaskaram';
-  if (isHidingEyes) {
-    activePose = 'hideEyes';
-  } else if (isPeeking) {
-    activePose = 'peek';
-  }
-
-  // Smooth spring animation driven by pointer tracking + active input focus
   useEffect(() => {
-    let fieldRx = 0;
-    let fieldRy = 0;
-
-    if (activeField === 'username' || activeField === 'shopId') {
-      const clampedLen = Math.min(18, Math.max(0, usernameLength));
-      fieldRy = 4 + (clampedLen - 6) * 0.45;
-      fieldRx = -2;
-    } else if (activeField === 'password') {
-      fieldRy = showPassword ? 6 : -3;
-      fieldRx = 2;
-    } else if (activeField === 'captcha') {
-      fieldRy = 7;
-      fieldRx = -3;
-    } else if (greetPulseCount > 0) {
-      fieldRx = -4;
-      fieldRy = 0;
-    }
-
-    targetTiltRef.current = { rx: fieldRx, ry: fieldRy };
-  }, [activeField, usernameLength, showPassword, greetPulseCount]);
+    propsRef.current = {
+      activeField,
+      showPassword,
+      usernameLength,
+      isLoading,
+      hasError,
+      loginMode,
+    };
+  }, [activeField, showPassword, usernameLength, isLoading, hasError, loginMode]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-    if (reduced) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-    let active = true;
-    const tick = () => {
-      if (!active) return;
-      const cur = currentTiltRef.current;
-      const tgt = targetTiltRef.current;
-      const nextRx = cur.rx + (tgt.rx - cur.rx) * 0.14;
-      const nextRy = cur.ry + (tgt.ry - cur.ry) * 0.14;
+    const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+    const rig = createInitialRigState(reducedMotion);
+    if (reducedMotion) {
+      setHasArrived(true);
+    }
 
-      if (Math.abs(nextRx - cur.rx) > 0.04 || Math.abs(nextRy - cur.ry) > 0.04) {
-        currentTiltRef.current = { rx: nextRx, ry: nextRy };
-        setTilt({
-          rx: Number(nextRx.toFixed(2)),
-          ry: Number(nextRy.toFixed(2)),
-          tx: Number((nextRy * 0.55).toFixed(2)),
-          ty: Number((-nextRx * 0.45).toFixed(2)),
-        });
+    const syncCanvasSize = () => {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const targetW = Math.max(260, Math.round(rect.width * dpr));
+      const targetH = Math.max(300, Math.round(rect.height * dpr));
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
       }
-      rafRef.current = window.requestAnimationFrame(tick);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { logicalW: Math.max(260, rect.width), logicalH: Math.max(300, rect.height) };
     };
 
-    rafRef.current = window.requestAnimationFrame(tick);
+    let dims = syncCanvasSize();
+    const startMs = performance.now();
+    let prevMs = startMs;
+    let arrivedNotified = reducedMotion;
+    let rafId: number | null = null;
+
+    const frame = (nowMs: number) => {
+      const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - prevMs) / 1000));
+      prevMs = nowMs;
+      const elapsedSec = (nowMs - startMs) / 1000;
+
+      if (!arrivedNotified && elapsedSec >= 1.85) {
+        arrivedNotified = true;
+        setHasArrived(true);
+      }
+
+      const cur = propsRef.current;
+      const bowPulseElapsedSec =
+        bowPulseStartRef.current !== null ? (nowMs - bowPulseStartRef.current) / 1000 : null;
+
+      stepFarmerRig(
+        rig,
+        {
+          elapsedSec,
+          activeField: cur.activeField,
+          showPassword: cur.showPassword,
+          usernameLength: cur.usernameLength,
+          isLoading: cur.isLoading,
+          hasError: cur.hasError,
+          pointerX: pointerRef.current.x,
+          pointerY: pointerRef.current.y,
+          bowPulseElapsedSec,
+        },
+        dtSec,
+        reducedMotion
+      );
+
+      renderFarmerFrame(ctx, dims.logicalW, dims.logicalH, rig, elapsedSec);
+
+      if (!reducedMotion) {
+        rafId = window.requestAnimationFrame(frame);
+      }
+    };
+
+    const handleResize = () => {
+      dims = syncCanvasSize();
+    };
+    window.addEventListener('resize', handleResize, { passive: true });
+    rafId = window.requestAnimationFrame(frame);
+
     return () => {
-      active = false;
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current);
+      window.removeEventListener('resize', handleResize);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
       }
     };
   }, []);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const el = stageRef.current;
+    const el = containerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const nx = (e.clientX - rect.left) / rect.width - 0.5;
-    const ny = (e.clientY - rect.top) / rect.height - 0.5;
-    targetTiltRef.current = {
-      rx: Math.max(-10, Math.min(10, -ny * 18)),
-      ry: Math.max(-12, Math.min(12, nx * 22)),
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+    pointerRef.current = {
+      x: Math.max(-1, Math.min(1, nx)),
+      y: Math.max(-1, Math.min(1, ny)),
     };
   };
 
   const handlePointerLeave = () => {
-    targetTiltRef.current = { rx: 0, ry: 0 };
+    pointerRef.current = { x: 0, y: 0 };
   };
 
-  let speechTitle = 'Namaskaram!';
+  const handleGreetClick = () => {
+    bowPulseStartRef.current = performance.now();
+    setGreetPulseCount((c) => c + 1);
+  };
+
+  const isHidingEyes = activeField === 'password' && !showPassword;
+  let speechTitle = hasArrived ? 'Namaskaram!' : 'Welcome...';
   let speechLine =
     loginMode === 'iam'
       ? 'Counter Terminal Ready — enter Shop ID and Staff credentials.'
@@ -131,13 +172,13 @@ export const NamaskaramFarmerCompanion: React.FC<NamaskaramFarmerCompanionProps>
     speechLine = 'Double-check your credentials or refresh the security code.';
   } else if (isHidingEyes) {
     speechTitle = 'Hands Over Eyes!';
-    speechLine = 'Password privacy mode active — your keystrokes are hidden.';
+    speechLine = 'Password privacy active — your keystrokes stay hidden.';
   } else if (activeField === 'password' && showPassword) {
     speechTitle = 'Quick Peek!';
     speechLine = 'Password visibility is on — ensure your screen is private.';
   } else if (activeField === 'captcha') {
-    speechTitle = 'Security Peek!';
-    speechLine = 'Type the 6 characters shown in the verification box.';
+    speechTitle = 'Final Check!';
+    speechLine = 'Enter the 6 characters from the security verification box.';
   } else if (activeField === 'shopId') {
     speechTitle = 'Store Code Ready';
     speechLine = 'Enter your Shop Account ID (e.g. SHOP-00001) or GSTIN.';
@@ -154,16 +195,16 @@ export const NamaskaramFarmerCompanion: React.FC<NamaskaramFarmerCompanionProps>
 
   return (
     <div
-      ref={stageRef}
+      ref={containerRef}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
-      className="farmer-3d-stage flex flex-col items-center text-center select-none w-full max-w-sm mx-auto"
+      className="flex flex-col items-center text-center select-none w-full max-w-sm mx-auto"
       data-purpose="namaskaram-farmer-companion"
     >
-      {/* Dynamic 3D Depth Speech Bubble */}
+      {/* Dynamic Speech Bubble */}
       <div
-        key={`${activeField}-${showPassword}-${hasError}-${isLoading}-${greetPulseCount}`}
-        className={`relative mb-2 sm:mb-2.5 px-3.5 py-2 rounded-2xl border backdrop-blur-md shadow-xl transition-all duration-300 max-w-xs ${
+        key={`${speechTitle}-${hasError}-${isLoading}`}
+        className={`relative mb-1 px-3.5 py-2 rounded-2xl border backdrop-blur-md shadow-xl transition-all duration-300 max-w-xs ${
           hasError
             ? 'bg-rose-950/90 border-rose-400/50 text-rose-100'
             : isHidingEyes
@@ -183,108 +224,17 @@ export const NamaskaramFarmerCompanion: React.FC<NamaskaramFarmerCompanionProps>
         />
       </div>
 
-      {/* Interactive 3D Character Portrait Stage */}
+      {/* Full-Body Walking & Namaskaram 3D Canvas Stage (Zero helper prompt text) */}
       <button
         type="button"
-        onClick={() => setGreetPulseCount((c) => c + 1)}
-        aria-label="Greet 3D Farmer Companion with Namaskaram"
-        className="group relative flex flex-col items-center justify-center rounded-full p-1 focus:outline-none focus:ring-2 focus:ring-emerald-400/70 cursor-pointer"
+        onClick={handleGreetClick}
+        aria-label="Animated 3D Indian farmer walking forward and greeting with Namaskaram"
+        className="group relative flex items-center justify-center rounded-3xl focus:outline-none focus:ring-2 focus:ring-emerald-400/60 cursor-pointer"
       >
-        {/* Warm Emerald & Gold Ambient Studio Glow */}
-        <div
-          aria-hidden="true"
-          className={`absolute inset-4 rounded-full blur-2xl transition-all duration-500 pointer-events-none ${
-            hasError
-              ? 'bg-gradient-to-tr from-rose-500/30 via-amber-400/15 to-emerald-400/15'
-              : 'bg-gradient-to-tr from-emerald-500/30 via-amber-400/20 to-emerald-300/25 group-hover:scale-110'
-          }`}
+        <canvas
+          ref={canvasRef}
+          className="w-[270px] h-[300px] sm:w-[320px] sm:h-[350px] lg:w-[335px] lg:h-[375px] block"
         />
-
-        {/* Rotating 3D Orbital Pedestal Ring */}
-        <div
-          aria-hidden="true"
-          className={`farmer-3d-orbit-ring pointer-events-none absolute -bottom-1 w-48 sm:w-56 h-48 sm:h-56 rounded-full border-2 border-dashed ${
-            isLoading ? 'border-amber-300/65' : 'border-emerald-400/35'
-          }`}
-        />
-
-        {/* Interactive 3D Transform Container */}
-        <div
-          style={{
-            transform: `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translate3d(${tilt.tx}px, ${tilt.ty}px, 14px)`,
-          }}
-          className={`farmer-3d-card relative w-52 h-52 sm:w-64 sm:h-64 lg:w-72 lg:h-72 ${
-            activeField === 'idle' || greetPulseCount > 0 ? 'animate-farmer-float' : ''
-          }`}
-        >
-          {/* Pose 1: 3D Namaskaram Greeting */}
-          <img
-            src="/images/farmer_3d_namaskaram.webp"
-            alt="3D Indian farmer companion greeting with folded Namaskaram hands"
-            width={512}
-            height={512}
-            decoding="async"
-            {...({ fetchPriority: 'high' } as Record<string, string>)}
-            className={`farmer-3d-feather-mask absolute inset-0 w-full h-full object-contain drop-shadow-[0_24px_34px_rgba(0,0,0,0.65)] transition-all duration-300 ${
-              activePose === 'namaskaram'
-                ? 'opacity-100 scale-100'
-                : 'opacity-0 scale-95 pointer-events-none'
-            }`}
-            aria-hidden={activePose !== 'namaskaram'}
-          />
-
-          {/* Pose 2: 3D Privacy Hands Over Eyes */}
-          <img
-            src="/images/farmer_3d_hide_eyes.webp"
-            alt="3D Indian farmer companion politely covering eyes while entering password"
-            width={512}
-            height={512}
-            decoding="async"
-            className={`farmer-3d-feather-mask absolute inset-0 w-full h-full object-contain drop-shadow-[0_24px_34px_rgba(0,0,0,0.65)] transition-all duration-300 ${
-              activePose === 'hideEyes'
-                ? 'opacity-100 scale-105'
-                : 'opacity-0 scale-95 pointer-events-none'
-            }`}
-            aria-hidden={activePose !== 'hideEyes'}
-          />
-
-          {/* Pose 3: 3D Playful Peek */}
-          <img
-            src="/images/farmer_3d_peek.webp"
-            alt="3D Indian farmer companion playfully peeking between fingers"
-            width={512}
-            height={512}
-            decoding="async"
-            className={`farmer-3d-feather-mask absolute inset-0 w-full h-full object-contain drop-shadow-[0_24px_34px_rgba(0,0,0,0.65)] transition-all duration-300 ${
-              activePose === 'peek'
-                ? 'opacity-100 scale-105'
-                : 'opacity-0 scale-95 pointer-events-none'
-            }`}
-            aria-hidden={activePose !== 'peek'}
-          />
-
-          {/* Parallax 3D Golden Grain Sparkles & Privacy Shield Badge */}
-          <span
-            aria-hidden="true"
-            className="farmer-3d-spark absolute top-6 left-4 w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_12px_#fcd34d]"
-          />
-          <span
-            aria-hidden="true"
-            className="farmer-3d-spark absolute top-14 right-5 w-2 h-2 rounded-full bg-emerald-300 shadow-[0_0_10px_#6ee7b7] [animation-delay:0.9s]"
-          />
-          {isHidingEyes && (
-            <span
-              style={{ transform: 'translateZ(36px)' }}
-              className="absolute bottom-3 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-mono text-[10px] font-black uppercase tracking-wider shadow-lg whitespace-nowrap"
-            >
-              Privacy Shield Active
-            </span>
-          )}
-        </div>
-
-        <span className="mt-1 inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-emerald-900/70 border border-emerald-400/35 text-[10px] font-mono font-bold text-emerald-200 group-hover:bg-emerald-800/90 transition-colors">
-          <span>Move cursor or tap • NockBill 3D Sathi</span>
-        </span>
       </button>
     </div>
   );

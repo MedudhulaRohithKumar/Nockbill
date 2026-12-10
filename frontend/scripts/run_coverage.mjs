@@ -639,23 +639,26 @@ async function runFrontendSuite() {
   totalAssertions += 2;
   console.log('✓ [Test 3u] Full-stack frontend performance gates verified');
 
-  // Test 3v: 3D Namaskaram Farmer Poses, Non-Scrollable Login & GSI Singleton Guard, Stacked Scroller HomePage
+  // Test 3v: 3D Articulated Walking Namaskaram Canvas, Non-Scrollable Login & GSI Singleton Guard, Stacked Scroller HomePage
+  const farmerRendererTs = fs.readFileSync(path.join(SRC_DIR, 'components/auth/farmer3dRenderer.ts'), 'utf8');
   assert.ok(
     loginCheck.includes('lg:h-[100dvh]') &&
       loginCheck.includes('lg:overflow-hidden') &&
       loginCheck.includes('initializedGisClientId') &&
-      namaskaramTsx.includes('farmer-3d-stage') &&
-      indexCss.includes('preserve-3d') &&
-      namaskaramTsx.includes('/images/farmer_3d_namaskaram.webp') &&
-      namaskaramTsx.includes('/images/farmer_3d_hide_eyes.webp') &&
-      namaskaramTsx.includes('/images/farmer_3d_peek.webp') &&
+      namaskaramTsx.includes('<canvas') &&
+      namaskaramTsx.includes('renderFarmerFrame') &&
+      !namaskaramTsx.includes('Move cursor') &&
+      !namaskaramTsx.includes('Tap to greet') &&
+      !namaskaramTsx.includes('/images/farmer_3d_') &&
+      farmerRendererTs.includes('walkProgress') &&
+      farmerRendererTs.includes('drawNamaskaramPalms') &&
       homeTsx.includes('--stack-index') &&
       homeTsx.includes('stacking-feature-card') &&
       homeTsx.includes('feature-tilt-card'),
-    'LoginPage must fit desktop viewport with singleton GIS init, 3D WebP farmer poses, and HomePage compact stacked scroller'
+    'LoginPage must fit desktop viewport with singleton GIS init, live walking 3D Namaskaram canvas without cursor prompt text, and compact stacked scroller'
   );
   totalAssertions += 1;
-  console.log('✓ [Test 3v] Non-scrollable 3D Login, GIS singleton & compact stacked scroller verified');
+  console.log('✓ [Test 3v] Walking 3D Namaskaram canvas, non-scrollable Login, GIS singleton & stacked scroller verified');
 
   // Test 3w: Navbar Docs Link Next to Cloud Sync, Searchable Docs & FAQs Page, and Docs-Grounded AI Support Chatbot
   const docsPageTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/DocsPage.tsx'), 'utf8');
