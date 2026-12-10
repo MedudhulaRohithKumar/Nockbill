@@ -6,7 +6,6 @@ import {
   Play, 
   ShieldCheck, 
   ChevronRight, 
-  ChevronDown,
   Layers, 
   CheckCircle2, 
   Stethoscope, 
@@ -57,8 +56,8 @@ export const STACKED_CARDS: StackedCard[] = [
   {
     id: 'card-pos',
     index: '01',
-    title: 'Fast Counter POS, Rapid Billing & Sales Returns',
-    subtitle: 'High-speed counter checkout built for agricultural and retail input dealers.',
+    title: 'Fast Counter POS, Split Payments & Auto WhatsApp Invoices',
+    subtitle: 'High-speed checkout with multi-cart hold, FEFO batch picking, and instant WhatsApp PDF receipts.',
     iconName: 'pos',
     themeColor: 'from-emerald-950 via-emerald-900 to-emerald-950',
     accentBorder: 'border-emerald-500/40',
@@ -66,101 +65,101 @@ export const STACKED_CARDS: StackedCard[] = [
       {
         id: 'dashboard',
         code: 'MOD-01',
-        name: 'Executive Live Dashboard',
+        name: 'Executive Live Store Overview',
         path: '/dashboard',
         badge: 'Real-Time Telemetry',
         badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700/60',
-        summary: 'Live daily revenue, gross profit margins, outstanding credit totals, and cashier drawer balances.',
-        detail: 'Instant graphical overview of counter footfall, fast-moving fertilizer rankings, and cashier till status updated with zero page refresh.',
+        summary: 'Live daily revenue, counter velocity, expiry radar, Khata exposure, and shimmer-assisted loading.',
+        detail: 'Instant view of store collections across UPI, Cash, and Khata credit alongside Fast-Till checkout and near-expiry clearance alerts.',
       },
       {
         id: 'billing',
         code: 'MOD-02',
-        name: 'New Bill (POS) Quick Checkout',
+        name: '1-2-3 Guided POS Billing & Split Tender',
         path: '/billing',
         badge: '3-Sec Billing',
         badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700/60',
-        summary: 'High-speed keyboard billing with barcode gun scanning, split Cash + UPI payments, and batch auto-allocation.',
-        detail: 'Single-keystroke F1 counter checkout. Automatically computes statutory HSN taxes and prints 80mm ESC/POS thermal slips or full A4 GST invoices.',
+        summary: 'Barcode scanning, Cash + UPI + Partial Khata split settlement, Park/Hold Multi-Cart, and FEFO batch selection.',
+        detail: 'Single-keystroke F1 checkout and F9 Park Bill hold. Computes statutory HSN GST automatically and allocates oldest or earliest-expiring stock first.',
         shortcut: 'F1 Key',
       },
       {
-        id: 'returns',
+        id: 'whatsapp-invoice',
         code: 'MOD-03',
-        name: 'Sales Returns & Credit Vouchers',
+        name: 'Auto WhatsApp Invoice PDF & Non-WA Manager',
+        path: '/billing',
+        badge: 'Auto Dispatch',
+        badgeColor: 'bg-teal-100 text-teal-800 border-teal-200 dark:bg-teal-950/80 dark:text-teal-300 dark:border-teal-700/60',
+        summary: 'Automatically sends completed Tax Invoice PDFs to customer WhatsApp numbers and flags unsupported numbers.',
+        detail: 'When delivery fails on a landline or non-WhatsApp mobile, NockBill flags the number for effortless replacement on the customer’s next counter visit.',
+      },
+      {
+        id: 'returns',
+        code: 'MOD-04',
+        name: 'Sales Returns & Inbuilt PDF Viewer',
         path: '/returns',
         badge: 'Auto-Restock',
         badgeColor: 'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/80 dark:text-rose-300 dark:border-rose-700/60',
-        summary: 'Instant original invoice lookup, partial bag returns, inventory auto-restock, and farmer refund notes.',
-        detail: 'Enables smooth customer returns of unused seed or fertilizer bags with batch verification, automatically restoring store stock and adjusting the farmer credit ledger.',
+        summary: 'Original invoice lookup, partial returns, batch restock, bill issuer audit trail, and in-app PDF viewer.',
+        detail: 'Restores returned inventory cleanly, adjusts farmer Khata credit balances automatically, and opens invoices or reports in an inbuilt PDF viewer.',
       },
     ],
   },
   {
     id: 'card-khata',
     index: '02',
-    title: 'Digital Khata Ledgers, Shift Handover & Statutory Form O',
-    subtitle: 'Farmer credit recovery, distributor payables, till balancing, and FCO 1985 compliance.',
+    title: 'Farmers Info AI, Leaderboard, Khata Ledgers & Form O',
+    subtitle: 'AI demand predictions, top-buyer relationship tracking, credit recovery, and FCO 1985 compliance.',
     iconName: 'khata',
     themeColor: 'from-slate-950 via-emerald-950 to-slate-900',
     accentBorder: 'border-amber-500/40',
     features: [
       {
+        id: 'farmers-info',
+        code: 'MOD-05',
+        name: 'Farmers Info, Crop Profile & AI Predictions',
+        path: '/farmers',
+        badge: 'AI Intelligence',
+        badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700/60',
+        summary: 'Search 1,000+ paginated farmers with instant hover previews, crop profiles, molecule history, and invoice logs.',
+        detail: 'AI analyzes purchase cadence and active molecules to predict upcoming reorder needs, flag chemical resistance risk, and draft personalized WhatsApp outreach.',
+      },
+      {
+        id: 'leaderboard',
+        code: 'MOD-06',
+        name: 'Dedicated Customer Leaderboard',
+        path: '/leaderboard',
+        badge: 'Top Buyers',
+        badgeColor: 'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/80 dark:text-amber-300 dark:border-amber-700/60',
+        summary: 'Standalone top-purchasing farmer rankings by net spend, visit frequency, basket size, and recency.',
+        detail: 'Paginated retention leaderboard with one-click WhatsApp outreach, non-WA phone cleanup, and CSV/PDF export.',
+      },
+      {
         id: 'farmer-khata',
-        code: 'MOD-04',
-        name: 'Farmer Credit Ledger (Khata)',
+        code: 'MOD-07',
+        name: 'Farmer & Supplier Khata Ledgers',
         path: '/khata?tab=farmers',
         badge: 'Credit Recovery',
-        badgeColor: 'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/80 dark:text-amber-300 dark:border-amber-700/60',
-        summary: 'Farmer-wise credit tracking, repayment receipts, and 1-click WhatsApp payment reminders with dynamic UPI QR.',
-        detail: 'Eliminates paper credit diaries. Tracks season-long agricultural credit, partial repayments, and dispatches automated payment reminders with direct UPI payment links.',
-      },
-      {
-        id: 'supplier-khata',
-        code: 'MOD-05',
-        name: 'Supplier Payables Ledger (Khata)',
-        path: '/khata?tab=suppliers',
-        badge: 'Payables Control',
         badgeColor: 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-950/80 dark:text-blue-300 dark:border-blue-700/60',
-        summary: 'Inward distributor invoices, pending supplier payables, payout logs, and vendor balance reconciliations.',
-        detail: 'Records credit days and payment due dates for major fertilizer and agrochemical manufacturing companies, avoiding overdue interest charges.',
+        summary: 'Farmer credit balances, partial repayments, distributor payables, and 1-click WhatsApp UPI payment reminders.',
+        detail: 'Replaces paper credit books with atomic transaction locks, tracking both farmer credit recovery and distributor supplier dues.',
       },
       {
-        id: 'catalog-clearance',
-        code: 'MOD-06',
-        name: '1-Click Agri Catalog & Clearance',
-        path: '/khata?tab=catalog',
-        badge: 'Expiry Watch',
-        badgeColor: 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/80 dark:text-purple-300 dark:border-purple-700/60',
-        summary: '500+ pre-seeded fertilizers, seeds, and agrochemicals with automated 90-day expiry clearance alerts.',
-        detail: 'Instantly imports verified products with pre-configured HSN codes and GST rates. Automated clearance warnings alert store owners to discount near-expiry batches.',
-      },
-      {
-        id: 'shift-handover',
-        code: 'MOD-07',
-        name: 'Cashier Shift Handover',
-        path: '/khata?tab=handover',
-        badge: 'Till Security',
-        badgeColor: 'bg-slate-100 text-slate-800 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
-        summary: 'Morning/evening cash drawer reconciliation, denomination counting, and cash handover audit trails.',
-        detail: 'Prevents register leakage between shifts. Cashiers log exact physical currency denominations and reconcile with billed cash sales before closing the till.',
-      },
-      {
-        id: 'form-o',
+        id: 'shift-form-o',
         code: 'MOD-08',
-        name: 'Agri Inspector Register (Form O)',
+        name: 'Shift Handover, Catalog & Statutory Form O',
         path: '/khata?tab=compliance',
         badge: 'Statutory FCO',
         badgeColor: 'bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/80 dark:text-sky-300 dark:border-sky-700/60',
-        summary: 'Fertilizer Control Order (FCO 1985) digital statutory register for Agriculture Officers and inspections.',
-        detail: 'Mandatory statutory register capturing manufacturer license numbers, batch numbers, expiry dates, chemical active percentages, and farmer landholding records.',
+        summary: 'FCO 1985 Form O register, Form M pesticide log, cashier denomination closing, and 500+ agri catalog.',
+        detail: 'Generates inspector-ready Form O & Form M PDFs and prevents cash till shrinkage during morning and evening shift handovers.',
       },
     ],
   },
   {
     id: 'card-inventory',
     index: '03',
-    title: 'Complete 8-Tier Inventory with Regulated GST Slabs',
+    title: 'Complete 7-Tier Inventory with Regulated GST Slabs',
     subtitle: 'Category-governed GST slabs, FEFO/FIFO batch rotation, and multi-pack stock control.',
     iconName: 'inventory',
     themeColor: 'from-emerald-950 via-slate-900 to-emerald-950',
@@ -222,19 +221,8 @@ export const STACKED_CARDS: StackedCard[] = [
         gstRate: '5%',
       },
       {
-        id: 'inv-microgreens',
-        code: 'MOD-14',
-        name: 'Microgreens Category',
-        path: '/inventory?category=Microgreens',
-        badge: '5% GST Rate',
-        badgeColor: 'bg-cyan-100 text-cyan-800 border-cyan-200 dark:bg-cyan-950/80 dark:text-cyan-300 dark:border-cyan-700/60',
-        summary: 'Microgreen seed kits, live punnets, growing trays, and harvest-dated specialty greens.',
-        detail: 'Category-assigned 5% GST rate with FEFO harvest/lot expiry priority across punnets, trays, packets, and gram packs.',
-        gstRate: '5%',
-      },
-      {
         id: 'inv-organic',
-        code: 'MOD-15',
+        code: 'MOD-14',
         name: 'Organic Category',
         path: '/inventory?category=Organic',
         badge: '0% GST (Exempt)',
@@ -245,7 +233,7 @@ export const STACKED_CARDS: StackedCard[] = [
       },
       {
         id: 'inv-others',
-        code: 'MOD-16',
+        code: 'MOD-15',
         name: 'Agri Equipment & Others',
         path: '/inventory?category=Others',
         badge: '0% GST (Exempt)',
@@ -259,8 +247,8 @@ export const STACKED_CARDS: StackedCard[] = [
   {
     id: 'card-marketing',
     index: '04',
-    title: 'WhatsApp Broadcast Marketing & Customer Growth',
-    subtitle: 'Seasonal crop-stage broadcasts, disease alerts, new arrival broadcasts, and payment collections.',
+    title: 'WhatsApp Campaigns, Agri Doctor AI & Merchant Support',
+    subtitle: 'Crop-stage WhatsApp broadcasts, ICAR-safe agronomic diagnosis, and direct support ticketing.',
     iconName: 'marketing',
     themeColor: 'from-emerald-950 via-slate-900 to-emerald-950',
     accentBorder: 'border-emerald-400/40',
@@ -273,68 +261,88 @@ export const STACKED_CARDS: StackedCard[] = [
         badge: 'Seasonal Growth',
         badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700/60',
         summary: 'Crop-stage seasonal broadcasts, disease alerts, new arrival broadcasts, and payment collections.',
-        detail: 'Segment farmers by crop (Cotton, Paddy, Wheat, Chilli), village, or credit status. Dispatch personalized English advisory and payment reminder templates with one click.',
+        detail: 'Segment farmers by crop (Cotton, Paddy, Wheat, Chilli), village, or credit status and dispatch personalized reminders while managing non-WA contacts.',
+      },
+      {
+        id: 'agri-doctor-ai',
+        code: 'MOD-17',
+        name: 'Agri Doctor Crop-Safety AI',
+        path: '/dashboard',
+        badge: 'ICAR Guardrailed',
+        badgeColor: 'bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/80 dark:text-sky-300 dark:border-sky-700/60',
+        summary: 'Instant symptom diagnosis with phytotoxicity shields and unexpired in-stock product matching.',
+        detail: 'Blocks unsafe herbicide mismatches (like 2,4-D on cotton or non-selective sprays on standing crops) and recommends safe 15L pump & per-acre dosages.',
+      },
+      {
+        id: 'support-desk',
+        code: 'MOD-18',
+        name: 'In-App Support Ticket Desk',
+        path: '/support',
+        badge: 'Direct Helpdesk',
+        badgeColor: 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/80 dark:text-purple-300 dark:border-purple-700/60',
+        summary: 'Raise support requests directly inside your workspace and follow live responses from our engineering desk.',
+        detail: 'Dedicated ticketing thread per store owner for GST setup, printer config, or billing queries—handled securely through an isolated admin portal.',
       },
     ],
   },
   {
     id: 'card-management',
     index: '05',
-    title: 'Tiered Price Lists, FIFO Purchases & Executive Analytics',
-    subtitle: 'Owner-locked margins, landed purchase costing, GSTR tax exports, and role-based access.',
+    title: 'Tally/Busy CA Exports, Purchases, Analytics & Staff RBAC',
+    subtitle: 'GST slab reporting, one-click CA exports, FIFO landed costing, and granular role access.',
     iconName: 'management',
     themeColor: 'from-slate-950 via-purple-950 to-slate-900',
     accentBorder: 'border-purple-500/40',
     features: [
       {
         id: 'price-lists',
-        code: 'MOD-17',
+        code: 'MOD-19',
         name: 'Tiered Price Lists (Owner Locked)',
         path: '/price-lists',
         badge: 'Owner Locked',
         badgeColor: 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/80 dark:text-purple-300 dark:border-purple-700/60',
-        summary: 'Multi-tier pricing rules: Farmer Retail, Cooperative Wholesale, Volume Discounts, and Special Sub-Dealer rates.',
+        summary: 'Multi-tier pricing rules: Farmer Retail, Cooperative Wholesale, Volume Discounts, and Sub-Dealer rates.',
         detail: 'Restricted to store owners. Prevents cashiers from altering negotiated wholesale or retail pricing margins at the counter.',
       },
       {
         id: 'purchases',
-        code: 'MOD-18',
-        name: 'Inward / Purchases & Landed Costing',
+        code: 'MOD-20',
+        name: 'Inward Purchases & Batch Refill',
         path: '/purchases',
-        badge: 'FIFO Costing',
+        badge: 'FEFO / FIFO Stock',
         badgeColor: 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-950/80 dark:text-blue-300 dark:border-blue-700/60',
-        summary: 'Supplier purchase invoice entry, batch creation, landed cost computation, and inventory auto-update.',
-        detail: 'Automated FIFO cost accounting. Records transport freight charges, distributor invoice numbers, and auto-generates scannable product batches.',
+        summary: 'Supplier purchase invoice entry, OCR bill scan, landed cost computation, and automatic batch creation.',
+        detail: 'Records transport freight charges, distributor invoice numbers, manufacturing/expiry dates, and keeps multi-batch sell priority accurate.',
       },
       {
         id: 'reports',
-        code: 'MOD-19',
-        name: 'GST & Financial Reports',
+        code: 'MOD-21',
+        name: 'GST Slabs, Tally XML & Busy CA Export',
         path: '/reports',
-        badge: 'GSTR-1 & 3B',
+        badge: 'GSTR & CA Ready',
         badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700/60',
-        summary: 'Official monthly GSTR-1, GSTR-3B tax returns, HSN-wise sales summaries, and P&L balances.',
-        detail: 'One-click export of GST-compliant Excel and PDF reports for your chartered accountant. Complete audit trails of all financial entries.',
+        summary: '0%/5%/12%/18%/28% GST slab sales breakdown, bill issuer filter, GSTR-1/3B, Tally Prime XML & Busy Excel.',
+        detail: 'One-click statutory exports for Sales, Purchases, Credit Notes, and Khata receipts so your Chartered Accountant avoids manual voucher re-entry.',
       },
       {
         id: 'analytics',
-        code: 'MOD-20',
-        name: 'Live Analytics & Heatmaps',
+        code: 'MOD-22',
+        name: 'Live Analytics & Credit Aging',
         path: '/analytics',
         badge: 'Real-Time Telemetry',
         badgeColor: 'bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/80 dark:text-sky-300 dark:border-sky-700/60',
         summary: 'Category market share breakdowns, sales velocity curves, and aging credit recovery analytics.',
-        detail: 'Visual representation of store performance, top farmer spending cohorts, seasonal demand forecasting, and inventory turnover ratios.',
+        detail: 'Visual telemetry of store margin performance, top buyer cohorts, seasonal demand curves, and inventory turnover ratios.',
       },
       {
         id: 'settings',
-        code: 'MOD-21',
-        name: 'Shop Management & IAM RBAC',
+        code: 'MOD-23',
+        name: 'Shop Management & Staff RBAC',
         path: '/settings',
-        badge: 'Staff RBAC Access',
+        badge: 'Granular Access',
         badgeColor: 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/80 dark:text-purple-300 dark:border-purple-700/60',
-        summary: 'Multi-user roles (Owner, Manager, Cashier, Agronomist), invoice template builder, and statutory licenses.',
-        detail: 'Granular permissions, custom logo upload, thermal 80mm vs A4 template switcher, and statutory fertilizer, seed, and pesticide license registrations.',
+        summary: 'Role-based staff accounts, custom invoice templates, dynamic UPI QR, and statutory fertilizer/pesticide licenses.',
+        detail: 'Control per-module permissions per staff member, switch 80mm thermal vs A4 templates, and configure automatic WhatsApp invoice sending.',
       },
     ],
   },
@@ -449,7 +457,6 @@ export const HomePage: React.FC = () => {
 
   // Stacking Card state
   const [activeCardIndex, setActiveCardIndex] = useState<number>(0);
-  const [expandedFeatureId, setExpandedFeatureId] = useState<string | null>('billing');
   const stackCardRefs = useRef<(HTMLDivElement | null)[]>([]);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     if (typeof document !== 'undefined') {
@@ -552,6 +559,33 @@ export const HomePage: React.FC = () => {
       window.removeEventListener('scroll', handleScroll);
       if (frameId !== null) window.cancelAnimationFrame(frameId);
     };
+  }, []);
+
+  // Scroll-triggered 3D tilt-in reveal for every subcategory card inside Platform Features
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const cards = Array.from(document.querySelectorAll<HTMLElement>('.feature-tilt-card'));
+    if (cards.length === 0) return;
+
+    if (typeof IntersectionObserver === 'undefined') {
+      cards.forEach((c) => c.classList.add('is-visible'));
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { rootMargin: '0px 0px -32px 0px', threshold: 0.08 }
+    );
+
+    cards.forEach((card) => observer.observe(card));
+    return () => observer.disconnect();
   }, []);
 
   const availableCrops = Array.from(new Set(PUBLIC_ADVISORIES.map((a) => a.crop)));
@@ -815,7 +849,7 @@ export const HomePage: React.FC = () => {
               href="#platform-features"
               className="font-mono text-[11px] sm:text-xs text-emerald-300 hover:text-white flex items-center gap-1 transition-colors group"
             >
-              <span>browse all 21 modules</span>
+              <span>browse all 23 modules</span>
               <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
             </a>
           </div>
@@ -1031,7 +1065,7 @@ export const HomePage: React.FC = () => {
                 All Platform Features
               </h2>
               <p className="text-slate-600 dark:text-slate-300 text-xs sm:text-sm md:text-base mt-1.5 max-w-2xl">
-                Interactive stacking cards showcasing every module line-by-line. Click on any line to expand detailed specifications.
+                Every NockBill module laid out clearly across stacking decks—scroll to read every capability without extra clicks.
               </p>
             </div>
 
@@ -1087,15 +1121,14 @@ export const HomePage: React.FC = () => {
                     {/* Card Header Banner */}
                     <button
                       type="button"
-                      aria-expanded={true}
                       onClick={() => scrollToDeckCard(cardIdx)}
-                      className={`w-full text-left p-5 sm:p-6 flex items-center justify-between cursor-pointer border-b transition-colors ${
+                      className={`stacking-deck-header w-full text-left p-4 sm:p-6 flex items-center justify-between cursor-pointer border-b transition-colors ${
                         isSelected
                           ? 'bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 text-white border-emerald-800/60'
                           : 'bg-gradient-to-r from-slate-800 via-slate-900 to-emerald-950/90 text-white border-slate-700/80 hover:from-slate-900 hover:via-emerald-950 hover:to-slate-900'
                       }`}
                     >
-                      <div className="flex items-center gap-3.5">
+                      <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
                         <div
                           className={`w-9 h-9 rounded-xl flex items-center justify-center font-mono font-black text-sm shrink-0 shadow-sm ${
                             isSelected
@@ -1105,119 +1138,77 @@ export const HomePage: React.FC = () => {
                         >
                           {card.index}
                         </div>
-                        <div>
-                          <h3 className="text-base sm:text-lg font-bold tracking-tight text-white">
+                        <div className="min-w-0">
+                          <h3 className="text-sm sm:text-lg font-bold tracking-tight text-white">
                             {card.title}
                           </h3>
-                          <p className="text-xs mt-0.5 line-clamp-1 text-emerald-200">
+                          <p className="text-xs mt-0.5 text-emerald-200/90 line-clamp-2 sm:line-clamp-1">
                             {card.subtitle}
                           </p>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-3 shrink-0">
+                      <div className="flex items-center gap-2 shrink-0 ml-2">
                         <span className="text-[11px] font-mono font-bold px-2.5 py-1 rounded-full hidden sm:inline bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
-                          {card.features.length} Features
+                          {card.features.length} Modules
                         </span>
-                        <ChevronDown
-                          className={`w-5 h-5 transition-transform duration-200 ${
-                            isSelected ? 'rotate-180 text-emerald-300' : 'text-emerald-200/80'
-                          }`}
-                        />
                       </div>
                     </button>
 
-                    {/* Line-by-Line Reveal Items (All decks stay visible to stack smoothly on scroll) */}
-                    <div
-                      className={`p-4 sm:p-6 bg-white dark:bg-slate-900 ${
-                        card.features.length > 4
-                          ? 'grid grid-cols-1 lg:grid-cols-2 gap-2.5'
-                          : 'divide-y divide-slate-100 dark:divide-slate-800 space-y-2'
-                      }`}
-                    >
-                      {card.features.map((feat) => {
-                        const isExpanded = expandedFeatureId === feat.id;
-                        return (
-                          <div
-                            key={feat.id}
-                            className={`rounded-2xl transition-all duration-200 border ${
-                              isExpanded
-                                ? 'bg-emerald-50/40 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-700/60 shadow-xs'
-                                : 'bg-slate-50/60 dark:bg-slate-800/75 hover:bg-slate-50 dark:hover:bg-slate-800 border-transparent dark:border-slate-700/60 hover:border-slate-200 dark:hover:border-slate-600'
-                            }`}
-                          >
-                            {/* Line Header Row */}
-                            <button
-                              type="button"
-                              aria-expanded={isExpanded}
-                              onClick={() => setExpandedFeatureId(isExpanded ? null : feat.id)}
-                              className="w-full text-left p-4 sm:p-4.5 flex flex-col md:flex-row md:items-center justify-between gap-3 cursor-pointer"
-                            >
-                              <div className="flex items-start sm:items-center gap-3 min-w-0">
-                                <span className="font-mono text-xs font-bold text-slate-600 dark:text-slate-400 shrink-0 mt-0.5 sm:mt-0">
+                    {/* Open Scroll-Readable Subcategory Cards (3D Tilt-In on Scroll, Zero Clicking Needed) */}
+                    <div className="p-4 sm:p-6 bg-white dark:bg-slate-900 grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
+                      {card.features.map((feat, fIdx) => (
+                        <article
+                          key={feat.id}
+                          style={{ '--tilt-delay': `${Math.min(fIdx, 4) * 55}ms` } as React.CSSProperties}
+                          className="feature-tilt-card rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/85 dark:bg-slate-800/85 p-4 sm:p-5 flex flex-col justify-between gap-3 shadow-xs hover:shadow-md hover:border-emerald-300 dark:hover:border-emerald-600/70"
+                        >
+                          <div className="space-y-2.5">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-mono text-[11px] font-black text-emerald-800 dark:text-emerald-300 bg-emerald-100/80 dark:bg-emerald-950 px-2 py-0.5 rounded-md">
                                   {feat.code}
                                 </span>
-                                <div className="min-w-0">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <h4 className="text-sm font-bold text-slate-900 dark:text-white hover:text-emerald-800 dark:hover:text-emerald-300 transition-colors">
-                                      {feat.name}
-                                    </h4>
-                                    <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${feat.badgeColor}`}>
-                                      {feat.badge}
-                                    </span>
-                                    {feat.gstRate && (
-                                      <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/90 text-emerald-900 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700/60">
-                                        GST: {feat.gstRate}
-                                      </span>
-                                    )}
-                                    {feat.shortcut && (
-                                      <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 border border-transparent dark:border-slate-600">
-                                        {feat.shortcut}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <p className="text-xs text-slate-700 dark:text-slate-300 mt-1 line-clamp-1">
-                                    {feat.summary}
-                                  </p>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-3 shrink-0 self-end md:self-center">
-                                <div className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-900 dark:text-emerald-300 font-bold bg-emerald-100 dark:bg-emerald-950/90 border border-transparent dark:border-emerald-700/60 px-2.5 py-1 rounded-lg">
-                                  <Check className="w-3.5 h-3.5 text-emerald-800 dark:text-emerald-400" />
-                                  <span>Active Module</span>
-                                </div>
-                                <span className="text-xs text-slate-600 dark:text-slate-300 font-mono font-semibold">
-                                  {isExpanded ? 'Hide Specs ▲' : 'Details ▼'}
+                                <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${feat.badgeColor}`}>
+                                  {feat.badge}
                                 </span>
+                                {feat.gstRate && (
+                                  <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/90 text-emerald-900 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700/60">
+                                    GST: {feat.gstRate}
+                                  </span>
+                                )}
+                                {feat.shortcut && (
+                                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100">
+                                    {feat.shortcut}
+                                  </span>
+                                )}
                               </div>
-                            </button>
+                              <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                            </div>
 
-                            {/* Line-by-Line Expanded Details */}
-                            {isExpanded && (
-                              <div className="px-4 pb-4 pt-1 sm:px-5 sm:pb-5 text-xs text-slate-700 dark:text-slate-200 border-t border-emerald-100/60 dark:border-emerald-800/50 mt-1">
-                                <div className="p-3.5 bg-white dark:bg-slate-950 rounded-xl border border-emerald-200/80 dark:border-emerald-800/70 shadow-inner space-y-2">
-                                  <div className="flex items-center gap-2 font-mono text-[11px] text-emerald-900 dark:text-emerald-300 font-bold">
-                                    <Zap className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-                                    <span>Detailed Operational Capability:</span>
-                                  </div>
-                                  <p className="leading-relaxed text-slate-700 dark:text-slate-200">
-                                    {feat.detail}
-                                  </p>
-                                  <div className="pt-2 flex items-center justify-between border-t border-slate-100 dark:border-slate-800">
-                                    <span className="text-[10px] font-mono text-slate-600 dark:text-slate-400">
-                                      System Endpoint: <code className="text-slate-800 dark:text-emerald-300 font-bold">{feat.path}</code>
-                                    </span>
-                                    <span className="text-[10px] font-bold text-emerald-800 dark:text-emerald-400">
-                                      Ready on Retail POS
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-                            )}
+                            <h4 className="text-base font-extrabold text-slate-900 dark:text-white leading-snug">
+                              {feat.name}
+                            </h4>
+
+                            <p className="text-xs sm:text-[13px] font-medium text-slate-800 dark:text-slate-200 leading-relaxed">
+                              {feat.summary}
+                            </p>
+
+                            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                              {feat.detail}
+                            </p>
                           </div>
-                        );
-                      })}
+
+                          <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-700/70 flex items-center justify-between gap-2 text-[11px]">
+                            <code className="font-mono text-slate-600 dark:text-emerald-300 font-semibold truncate">
+                              {feat.path}
+                            </code>
+                            <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
+                              <Zap className="w-3 h-3" /> Ready
+                            </span>
+                          </div>
+                        </article>
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -1261,7 +1252,7 @@ export const HomePage: React.FC = () => {
                   Ask Anything About Crops, Soil, Seeds &amp; Plant Care
                 </h3>
                 <p className="text-xs sm:text-sm text-emerald-100 leading-relaxed">
-                  Farmers, students, and growers can ask any question about crop symptoms, soil pH, NPK fertilizer scheduling, pest management, irrigation, or microgreens. Off-topic non-agricultural questions are strictly declined.
+                  Farmers, students, and growers can ask any question about crop symptoms, soil pH, NPK fertilizer scheduling, pest management, irrigation, or organic farming. Off-topic non-agricultural questions are strictly declined.
                 </p>
 
                 <div className="space-y-2 pt-1">
@@ -1272,7 +1263,7 @@ export const HomePage: React.FC = () => {
                     {[
                       'Why do paddy lower leaves turn rusty brown 3 weeks after transplanting?',
                       'Upward vs downward leaf curl in chilli — what causes each and how to treat?',
-                      'How do I prevent damping-off mold in indoor microgreen trays without chemicals?',
+                      'How do I prevent damping-off mold in tomato nursery trays safely?',
                     ].map((sample) => (
                       <button
                         key={sample}
@@ -1337,7 +1328,7 @@ export const HomePage: React.FC = () => {
                           void submitPublicAgriQuestion();
                         }
                       }}
-                      placeholder="Ask about crop diseases, pests, soil pH, fertilizers, seeds, microgreens, or irrigation..."
+                      placeholder="Ask about crop diseases, pests, soil pH, fertilizers, seeds, organic farming, or irrigation..."
                       className="w-full rounded-xl bg-slate-950/90 border border-emerald-700/60 px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400"
                     />
                   </div>

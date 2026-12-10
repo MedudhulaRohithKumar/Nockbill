@@ -338,7 +338,7 @@ async function runFrontendSuite() {
   );
   assert.ok(
     homeTsx.includes('dark:bg-slate-950') &&
-      homeTsx.includes('dark:bg-slate-800/75') &&
+      homeTsx.includes('dark:bg-slate-800/85') &&
       homeTsx.includes('toggleDarkMode') &&
       indexCss.includes('.dark :where(.bg-white:not([data-keep-light="true"]))'),
     'HomePage.tsx and index.css must support crisp dark mode without specificity overrides'
@@ -363,10 +363,13 @@ async function runFrontendSuite() {
       homeTsx.includes('kind="captions"') &&
       !homeTsx.includes('label="English (Ambient Visual Description)"\n              default') &&
       homeTsx.includes('stacking-feature-card') &&
+      homeTsx.includes('feature-tilt-card') &&
+      !homeTsx.includes('Details ▼') &&
       indexCss.includes('overflow-x-clip') &&
       indexCss.includes('.hero-ambient-video::cue') &&
-      indexCss.includes('.stacking-feature-card'),
-    'HomePage must suppress visible ambient video captions and render sticky stacking scroll cards'
+      indexCss.includes('.stacking-feature-card') &&
+      indexCss.includes('.feature-tilt-card'),
+    'HomePage must render scroll-readable stacking cards with 3D tilt-in subcategories without click-to-expand gates'
   );
   totalAssertions += 5;
   console.log('✓ [Test 3l] Live Store Notifications, HomePage dark mode, readable CAPTCHA, stacking scroll & Lighthouse fixes verified');
@@ -388,12 +391,15 @@ async function runFrontendSuite() {
       billingTsx.includes('Parked Bills On Hold'),
     'BillingPage must support parking and resuming multiple carts on hold'
   );
+  const farmersCropCheck = fs.readFileSync(path.join(SRC_DIR, 'pages/FarmersInfoPage.tsx'), 'utf8');
   assert.ok(
-    billingTsx.includes('resistanceWarnings') &&
-      billingTsx.includes('customerCrops') &&
-      billingTsx.includes('Farmer Crop &amp; History Sidebar') &&
-      billingTsx.includes('used_molecules'),
-    'BillingPage must display farmer crop profile, molecule resistance watch, and last 5 bills sidebar'
+    !billingTsx.includes('Farmer Crop &amp; History Sidebar') &&
+      billingTsx.includes('pos-auto-whatsapp-toggle') &&
+      billingTsx.includes('buildWhatsAppInvoiceUrl') &&
+      farmersCropCheck.includes('Farmer Crop &amp; History') &&
+      farmersCropCheck.includes('Invoices History') &&
+      farmersCropCheck.includes('updateCrops'),
+    'Farmer Crop & History + Invoices History must live in FarmersInfoPage while BillingPage focuses on streamlined 1-2-3 billing & auto WhatsApp dispatch'
   );
   totalAssertions += 3;
   console.log('✓ [Test 3m] POS Split Payments, Hold/Park Multi-Cart, & Farmer History Sidebar verified');
@@ -573,6 +579,31 @@ async function runFrontendSuite() {
   );
   totalAssertions += 2;
   console.log('✓ [Test 3s] Customer Support tile & Isolated Owner Admin Portal security verified');
+
+  // Test 3t: Zero Microgreens, Namaskaram Farmer Login, Dashboard Skeleton Shimmer & Compact OrbitalLoader
+  const orbitalLoaderTsx = fs.readFileSync(path.join(SRC_DIR, 'components/common/OrbitalLoader.tsx'), 'utf8');
+  const namaskaramTsx = fs.readFileSync(path.join(SRC_DIR, 'components/auth/NamaskaramFarmerCompanion.tsx'), 'utf8');
+  const microgreenRegex = /microgreen/i;
+
+  assert.ok(
+    !microgreenRegex.test(categoriesTs) &&
+      !microgreenRegex.test(billingTsx) &&
+      !microgreenRegex.test(homeTsx) &&
+      !microgreenRegex.test(agriModalTsx) &&
+      !microgreenRegex.test(farmersTsx),
+    'All Microgreens references must be completely removed from frontend modules'
+  );
+  assert.ok(
+    loginCheck.includes('NamaskaramFarmerCompanion') &&
+      !loginCheck.includes('Empower Your Agro-Store') &&
+      namaskaramTsx.includes('Namaskaram') &&
+      dashboardTsx.includes('skeleton-shimmer') &&
+      indexCss.includes('.skeleton-shimmer') &&
+      orbitalLoaderTsx.includes('w-20 h-20'),
+    'LoginPage must render interactive Namaskaram farmer, DashboardPage skeleton shimmer, and compact OrbitalLoader'
+  );
+  totalAssertions += 2;
+  console.log('✓ [Test 3t] Zero Microgreens, Namaskaram Login, Dashboard Shimmer & Compact OrbitalLoader verified');
 
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;

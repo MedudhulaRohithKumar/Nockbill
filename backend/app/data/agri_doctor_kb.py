@@ -427,23 +427,4 @@ AGRI_DOCTOR_KNOWLEDGE_BASE: List[Dict[str, Any]] = [
         "verified_brands": [BRAND_PROCLAIM, "missile", BRAND_CORAGEN],
         "keywords": "emamectin,emamectin benzoate,chlorantraniliprole,proclaim,coragen,pod borer",
     },
-
-    # ─── MICROGREENS ─────────────────────────────────────────────────────────────
-    {
-        "crop_name": "Microgreens",
-        "hindi_name": "Microgreens (Indoor / Tray Greens)",
-        "pest_disease": "Damping-Off & White Tray Mold",
-        "disease_hindi": "Pythium / Rhizoctonia Damping-Off",
-        "category": CAT_BIOCONTROL,
-        "technical_molecule": "Trichoderma viride 1% WP (substrate prep) & Cultural Airflow / Bottom-Watering",
-        "dosage_per_pump": "5 g Trichoderma viride per kg cocopeat/soil mix before sowing (NO synthetic chemical spray)",
-        "dosage_per_acre": "Tray protocol: Sterilize trays, reduce seeding density by 15%, switch strictly to bottom-watering, and run horizontal airflow fans",
-        "symptoms": "Slimy water-soaked collapse of tender hypocotyl stems at the media surface with cobweb-like grey/white mycelium (distinguished from harmless fuzzy white root hairs, which grow only on radicles and disappear when misted).",
-        "root_cause": "Pythium and Rhizoctonia oomycetes/fungi thriving in over-crowded trays, stagnant humid air, and overhead misting after blackout.",
-        "advisory_notes": "First mist suspect white fuzz lightly: root hairs stay attached to roots, whereas mold mats across stems and smells musty. Discard severely slimy patches.",
-        "crop_safety_warning": "FOOD-SAFETY MANDATE: NEVER spray synthetic chemical insecticides or fungicides on Microgreens—harvest occurs in 7 to 14 days and chemical residues are unsafe for human consumption!",
-        "active_molecules": ["trichoderma", "trichoderma viride", "pseudomonas"],
-        "verified_brands": ["bioderma", "nisarga"],
-        "keywords": "trichoderma,trichoderma viride,damping off,tray mold,microgreens",
-    },
 ]

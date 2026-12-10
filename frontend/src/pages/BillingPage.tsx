@@ -1,37 +1,23 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
-  Scan,
-  Search,
   Plus,
   Trash2,
   Printer,
   RotateCcw,
-  User,
   Phone,
-  CreditCard,
   QrCode,
   IndianRupee,
-  CheckCircle,
   AlertCircle,
-  Sparkles,
   Barcode,
   Zap,
   Package,
   Eraser,
   Sprout,
   X,
-  ChevronRight,
-  ShieldCheck,
   Send,
-  Smartphone,
   Layers,
-  ArrowUpDown,
-  FileCheck2,
   CheckCircle2,
-  MapPin,
-  Clock,
-  History,
   Pencil,
   Radio,
   PauseCircle,
@@ -48,6 +34,7 @@ import { CameraScannerModal } from '../components/ocr/CameraScannerModal';
 import { InvoiceReceiptModal } from '../components/billing/InvoiceReceiptModal';
 import { AgriDoctorModal } from '../components/billing/AgriDoctorModal';
 import { MetricInfoTooltip } from '../components/common/MetricInfoTooltip';
+import { fetchPdfFileForShare, triggerPdfBlobDownload } from '../utils/pdfExport';
 import {
   INVENTORY_CATEGORIES,
   getCategoryConfig,
@@ -64,6 +51,7 @@ import {
   isValidPhone,
   generateBillIdempotencyKey,
   mergeProductSearchResults,
+  buildWhatsAppInvoiceUrl,
 } from '../utils/formatters';
 
 type PaymentType = 'Cash' | 'UPI' | 'Card' | 'Credit' | 'Split';
@@ -92,19 +80,6 @@ interface ParkedBill {
   billDiscountInput: string;
   isInterstate: boolean;
 }
-
-const COMMON_CROP_OPTIONS = [
-  'Cotton',
-  'Paddy',
-  'Wheat',
-  'Chilli',
-  'Tomato',
-  'Maize',
-  'Soybean',
-  'Sugarcane',
-  'Groundnut',
-  'Microgreens',
-];
 
 const getSellableBatches = (product: Product): ProductBatch[] =>
   sortBatchesByCategoryRule(product.batches ?? [], product.category);
@@ -143,7 +118,7 @@ export const BillingPage: React.FC = () => {
   const [showReplacePhoneForm, setShowReplacePhoneForm] = useState(false);
   const [replacementPhoneInput, setReplacementPhoneInput] = useState('');
   const [isUpdatingPhone, setIsUpdatingPhone] = useState(false);
-  const [isHistorySidebarOpen, setIsHistorySidebarOpen] = useState(false);
+  const [showMoreFarmerFields, setShowMoreFarmerFields] = useState(false);
   const [parkedBills, setParkedBills] = useState<ParkedBill[]>([]);
 
   // Returning Customer Profile & Purchase History from Backend
@@ -168,7 +143,7 @@ export const BillingPage: React.FC = () => {
   const [splitCredit, setSplitCredit] = useState<string>('');
   const [paymentSplits, setPaymentSplits] = useState<PaymentSplit[]>([{ method: 'UPI', amount: 0 }]);
   const [isInterstate, setIsInterstate] = useState(false);
-  const [autoSendWhatsApp, setAutoSendWhatsApp] = useState(true);
+  const [autoSendWhatsApp, setAutoSendWhatsApp] = useState(() => settings.whatsapp_auto_send_invoice !== false);
   const [billDiscountMode, setBillDiscountMode] = useState<'PERCENT' | 'AMOUNT'>('PERCENT');
   const [billDiscountInput, setBillDiscountInput] = useState<string>('');
 
@@ -328,8 +303,8 @@ export const BillingPage: React.FC = () => {
           setCustomerAadhar(res.customer_aadhar || '');
           setCustomerGstin(res.customer_gstin || '');
           setCustomerCrops(Array.isArray(res.crops) ? res.crops : []);
-          setIsHistorySidebarOpen(true);
           setIsFarmerEditing(false);
+          setShowMoreFarmerFields(false);
         } else {
           setCustomerLookup(null);
           setIsWalkIn(false);
@@ -392,7 +367,6 @@ export const BillingPage: React.FC = () => {
       } else if (e.key === 'Escape') {
         if (batchPickerProduct) setBatchPickerProduct(null);
         else if (variantPickerProduct) setVariantPickerProduct(null);
-        else if (isHistorySidebarOpen) setIsHistorySidebarOpen(false);
         else setSearchResults([]);
       }
     };
@@ -785,7 +759,7 @@ export const BillingPage: React.FC = () => {
     setCustomerCrops([]);
     setCustomerLookup(null);
     setIsFarmerEditing(false);
-    setIsHistorySidebarOpen(false);
+    setShowMoreFarmerFields(false);
     setIsWalkIn(true);
     setWaUnsupportedInfo(null);
     setShowReplacePhoneForm(false);
@@ -798,14 +772,6 @@ export const BillingPage: React.FC = () => {
     setBillDiscountMode('PERCENT');
     setBillDiscountInput('');
     setBillIdempotencyKey(generateBillIdempotencyKey());
-  };
-
-  const toggleCustomerCrop = (cropName: string) => {
-    setCustomerCrops((prev) =>
-      prev.some((c) => c.toLowerCase() === cropName.toLowerCase())
-        ? prev.filter((c) => c.toLowerCase() !== cropName.toLowerCase())
-        : [...prev, cropName]
-    );
   };
 
   const buildCurrentParkedSnapshot = (): ParkedBill => ({
@@ -899,29 +865,6 @@ export const BillingPage: React.FC = () => {
     setPaymentSplits([{ method: tender, amount: roundedGrandTotal }]);
   };
 
-  // Re-add a previously purchased product by the farmer
-  const handleReaddPastProduct = (pastItem: any) => {
-    const matched = inventory.find(
-      (p) =>
-        (pastItem.product_id && p.id === pastItem.product_id) ||
-        (p.product_name || p.name || '').toLowerCase() === pastItem.product_name.toLowerCase()
-    );
-    if (matched) {
-      addProductToCart(matched);
-    } else {
-      addItemToCart({
-        product_id: pastItem.product_id || 1,
-        product_name: pastItem.product_name,
-        batch_number: pastItem.batch_number || 'DEFAULT',
-        unit: pastItem.unit || 'Bags',
-        unit_price: pastItem.unit_price,
-        mrp: pastItem.unit_price,
-        gst_rate: pastItem.gst_rate ?? 5,
-        quantity: pastItem.quantity || 1,
-      });
-    }
-  };
-
   // ─── TOTALS & MATH (Product-level + Overall Bill-level Discounts) ──────────
   const grossSubtotal = cart.reduce((sum, item) => sum + item.unit_price * item.quantity, 0);
   const totalItemDiscount = cart.reduce((sum, item) => sum + item.discount_amount, 0);
@@ -1006,27 +949,6 @@ export const BillingPage: React.FC = () => {
       setSplitCredit(String(Math.round((parsedSplitCredit + rem) * 100) / 100));
     }
   };
-
-  const resistanceWarnings = React.useMemo(() => {
-    const riskMolecules = (customerLookup?.used_molecules || []).filter((m) => m.resistance_risk);
-    if (!riskMolecules.length || !cart.length) return [];
-    const hits: Array<{ itemName: string; molecule: string; daysAgo: number }> = [];
-    for (const item of cart) {
-      const targetText = `${item.trade_name || ''} ${item.product_name || ''}`.toLowerCase();
-      const matched = riskMolecules.find((m) => {
-        const mol = m.molecule.toLowerCase();
-        return targetText.includes(mol) || mol.includes((item.trade_name || item.product_name).toLowerCase());
-      });
-      if (matched) {
-        hits.push({
-          itemName: item.product_name,
-          molecule: matched.molecule,
-          daysAgo: matched.days_since_last_use,
-        });
-      }
-    }
-    return hits;
-  }, [cart, customerLookup?.used_molecules]);
 
   // Change Return for Cash
   const numericCashTendered = Number.parseFloat(cashTendered) || 0;
@@ -1176,7 +1098,25 @@ export const BillingPage: React.FC = () => {
       } else if (wa?.whatsapp_unsupported) {
         showToast(wa.message, 'warning');
       } else if (wa?.status === 'READY_CLIENT_SHARE' && autoSendWhatsApp && wa.phone) {
-        showToast(`Invoice PDF prepared for WhatsApp (+91 ${wa.phone}). Tap WhatsApp PDF on the receipt to send.`, 'info');
+        const waUrl = wa.wa_me_url || buildWhatsAppInvoiceUrl(wa.phone, response, settings);
+        const filename = wa.filename || `Tax_Invoice_${response.invoice_number || response.id}.pdf`;
+        try {
+          const { blob } = await fetchPdfFileForShare(`/invoices/${response.id}/pdf`, filename, {
+            regenerate: true,
+          });
+          const blobUrl = window.URL.createObjectURL(blob);
+          triggerPdfBlobDownload(blobUrl, filename);
+          window.setTimeout(() => window.URL.revokeObjectURL(blobUrl), 60_000);
+        } catch {
+          // Continue opening WhatsApp message link even if background PDF fetch fails
+        }
+        const openedWa = window.open(waUrl, '_blank', 'noopener,noreferrer');
+        showToast(
+          openedWa
+            ? `Invoice #${response.invoice_number} PDF downloaded & WhatsApp opened for +91 ${wa.phone}.`
+            : `Invoice #${response.invoice_number} PDF downloaded. Tap WhatsApp PDF on the receipt to send to +91 ${wa.phone}.`,
+          openedWa ? 'success' : 'info'
+        );
       }
       setSavedSale(response);
       setIsReceiptOpen(true);
@@ -1198,26 +1138,24 @@ export const BillingPage: React.FC = () => {
         {/* ─── POS QUICK BILLING WORKSPACE CONTAINER ─── */}
         <div className="w-full flex flex-col gap-4 px-3 py-4 sm:p-6 max-w-[1600px] mx-auto">
           
-          {/* TOP COMMAND & HOTKEY STRIP */}
-          <div className="w-full bg-surface-container-lowest/80 backdrop-blur-xl rounded-2xl p-4 shadow-xs border border-surface-container flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4">
-            <div className="flex items-center gap-3 flex-wrap">
-              <div className="flex items-center gap-1.5 bg-sprout-tint dark:bg-emerald-950/60 text-primary dark:text-emerald-300 border border-primary/20 dark:border-emerald-800/60 px-3 py-1.5 rounded-xl text-[10px] font-bold tracking-wider uppercase">
-                <span className="w-2 h-2 rounded-full bg-forest-emerald animate-pulse" />
-                LIVE COUNTER #01
+          {/* COMPACT HEADER BAR */}
+          <div className="w-full bg-surface-container-lowest/90 backdrop-blur-xl rounded-2xl px-4 py-3 shadow-xs border border-surface-container flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-sprout-tint dark:bg-emerald-950/60 text-primary dark:text-emerald-300 border border-primary/20 dark:border-emerald-800/60 flex items-center justify-center shrink-0">
+                <Printer className="w-4 h-4" />
               </div>
-              <div className="flex items-center gap-2 text-xs sm:text-sm">
-                <span className="text-on-surface-variant font-medium">POS Billing</span>
-                <span className="text-outline-variant font-mono">/</span>
-                <span className="text-on-surface font-bold tracking-tight">
-                  Active Terminal • {userName}
-                </span>
-                <span className="text-outline-variant font-mono">·</span>
-                <span className="text-xs text-primary dark:text-emerald-400 font-semibold">{shopName}</span>
+              <div className="min-w-0">
+                <h1 className="text-base sm:text-lg font-black text-on-surface tracking-tight leading-tight">
+                  POS Billing
+                </h1>
+                <p className="text-[11px] text-on-surface-variant truncate">
+                  {shopName} • Counter: <strong className="text-on-surface">{userName}</strong>
+                </p>
               </div>
             </div>
 
-            {/* Quick Action Buttons */}
-            <div className="flex items-center gap-2 flex-wrap ml-auto xl:ml-0">
+            {/* Utility Actions */}
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
                 onClick={handleParkCurrentBill}
@@ -1227,22 +1165,6 @@ export const BillingPage: React.FC = () => {
               >
                 <PauseCircle className="w-3.5 h-3.5" />
                 <span>Park Bill (F9)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsHistorySidebarOpen((prev) => !prev)}
-                className="px-3 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900 border border-sky-200 dark:border-sky-800/60 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer relative"
-              >
-                <History className="w-3.5 h-3.5" />
-                <span>Crop &amp; History</span>
-                {customerLookup?.found && (
-                  <span className="text-[10px] font-mono font-black px-1.5 py-0.2 rounded-full bg-sky-700 text-white">
-                    {customerLookup.recent_sales.length}
-                  </span>
-                )}
-                {resistanceWarnings.length > 0 && (
-                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                )}
               </button>
               <button
                 type="button"
@@ -1345,15 +1267,29 @@ export const BillingPage: React.FC = () => {
             {/* ══════════ LEFT COLUMN: Omnibar + Dynamic Farmer Card + Staged Cart (8 Cols) ══════════ */}
             <div className="lg:col-span-8 flex flex-col gap-4">
               
-              {/* 1. OMNIBAR PRODUCT SEARCH & BARCODE SCANNER */}
+              {/* STEP 1: SEARCH OR PICK PRODUCTS */}
               <div
                 ref={omnibarContainerRef}
                 className="bg-surface-container-lowest rounded-2xl p-4 shadow-xs border border-surface-container flex flex-col gap-3 relative overflow-visible"
               >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-5 h-5 rounded-full bg-emerald-700 text-white text-[11px] font-black flex items-center justify-center shrink-0">
+                      1
+                    </span>
+                    <span className="text-xs sm:text-sm font-bold text-on-surface">
+                      Search or Scan Product
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-on-surface-variant hidden sm:inline">
+                    Press F1 to search · Enter to add first match
+                  </span>
+                </div>
+
                 <div className="flex items-center gap-3 bg-surface-container-low rounded-xl px-4 py-2.5 transition-all focus-within:bg-sprout-tint focus-within:ring-2 focus-within:ring-primary">
-                  <Barcode className="w-6 h-6 text-forest-emerald shrink-0" />
+                  <Barcode className="w-5 h-5 text-forest-emerald shrink-0" />
                   <label htmlFor="sku-omnibar-input" className="sr-only">
-                    Scan Barcode or Search Molecule, Brand, HSN
+                    Scan Barcode or Search Product Name, Brand, HSN
                   </label>
                   <input
                     id="sku-omnibar-input"
@@ -1373,8 +1309,8 @@ export const BillingPage: React.FC = () => {
                         }
                       }
                     }}
-                    placeholder="Scan Barcode or Search Molecule, Brand, HSN (e.g. Neem Coated Urea, Ridomil, Regent)..."
-                    className="w-full bg-transparent text-on-surface text-xs sm:text-sm placeholder:text-on-surface-variant/60 outline-none"
+                    placeholder="Type product name, brand, or scan barcode (e.g. Urea, Coragen)..."
+                    className="w-full bg-transparent text-xs sm:text-sm text-on-surface placeholder:text-on-surface-variant/60 outline-none"
                   />
                   <div className="flex items-center gap-2 shrink-0">
                     <button
@@ -1383,7 +1319,7 @@ export const BillingPage: React.FC = () => {
                       className="flex items-center gap-1 text-forest-emerald bg-surface-container-lowest px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold hover:bg-forest-emerald hover:text-on-primary transition-all shadow-xs cursor-pointer"
                     >
                       <Radio className="w-3.5 h-3.5" />
-                      <span>AUTO-SCAN ON</span>
+                      <span>Scan</span>
                     </button>
                   </div>
                 </div>
@@ -1451,6 +1387,17 @@ export const BillingPage: React.FC = () => {
 
                 {/* Categorical Filter Chips */}
                 <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCategoryChip('ALL')}
+                    className={`text-xs px-3 py-1.5 rounded-full font-semibold shrink-0 transition-colors cursor-pointer ${
+                      selectedCategoryChip === 'ALL'
+                        ? 'bg-forest-emerald text-white shadow-xs'
+                        : 'bg-surface-container-low hover:bg-sprout-tint hover:text-primary text-on-surface'
+                    }`}
+                  >
+                    All Items
+                  </button>
                   {INVENTORY_CATEGORIES.map((cat) => {
                     const isSelected = selectedCategoryChip === cat;
                     return (
@@ -1460,13 +1407,13 @@ export const BillingPage: React.FC = () => {
                         onClick={() => {
                           setSelectedCategoryChip((prev) => (prev === cat ? 'ALL' : cat));
                         }}
-                        className={`text-xs px-3.5 py-1.5 rounded-full font-semibold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
+                        className={`text-xs px-3 py-1.5 rounded-full font-semibold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
                           isSelected
                             ? 'bg-forest-emerald text-white shadow-xs'
                             : 'bg-surface-container-low hover:bg-sprout-tint hover:text-primary text-on-surface'
                         }`}
                       >
-                        <Sprout className="w-4 h-4" />
+                        <Sprout className="w-3.5 h-3.5" />
                         <span>{cat}</span>
                       </button>
                     );
@@ -1474,447 +1421,21 @@ export const BillingPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* 2. DYNAMIC FARMER LOOKUP & PROFILE CARD (Connected to real Khata & purchase history) */}
-              <div className="bg-surface-container-lowest rounded-2xl p-4 sm:p-5 shadow-xs border border-surface-container flex flex-col gap-3">
-                {/* Farmer Mobile Number Input Bar */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-surface-container">
-                  <div className="flex-1 flex items-center gap-2.5">
-                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                      hasKhataCredit
-                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
-                        : 'bg-sprout-tint text-primary'
-                    }`}>
-                      <Phone className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 relative">
-                      <label htmlFor="farmer-mobile-input" className="sr-only">
-                        Customer Mobile Number {hasKhataCredit ? '(Required for Khata)' : '(Mobile Recommended)'}
-                      </label>
-                      <input
-                        id="farmer-mobile-input"
-                        name="customer_phone"
-                        type="tel"
-                        inputMode="numeric"
-                        autoComplete="tel"
-                        required={hasKhataCredit}
-                        aria-required={hasKhataCredit}
-                        maxLength={10}
-                        value={customerPhone}
-                        onChange={(e) => handleFarmerPhoneChange(e.target.value)}
-                        placeholder={
-                          hasKhataCredit
-                            ? 'Enter 10-Digit Mobile * (Required for Khata)...'
-                            : 'Enter 10-Digit Mobile Number (Mobile Recommended)...'
-                        }
-                        className={`w-full h-9 px-3 rounded-xl bg-surface-container-low text-xs sm:text-sm font-mono text-on-surface placeholder:text-on-surface-variant/60 focus:bg-sprout-tint focus:ring-2 focus:outline-none ${
-                          hasKhataCredit && customerPhone.length < 10
-                            ? 'ring-1 ring-amber-400 focus:ring-amber-500'
-                            : 'focus:ring-primary'
-                        }`}
-                      />
-                      {isSearchingFarmer && (
-                        <div className="absolute right-3 top-2.5 w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {hasKhataCredit ? (
-                      <span className="text-[10px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300/70 dark:border-amber-800 px-2.5 py-1 rounded-full shrink-0">
-                        * Mobile Required (Khata)
-                      </span>
-                    ) : (
-                      <span className="text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 px-2.5 py-1 rounded-full shrink-0">
-                        Mobile Recommended
-                      </span>
-                    )}
-                    {customerLookup?.found && (
-                      <button
-                        type="button"
-                        aria-expanded={isFarmerEditing}
-                        aria-controls="farmer-details-panel"
-                        onClick={() => setIsFarmerEditing((prev) => !prev)}
-                        className="text-xs px-3 py-2 rounded-xl font-bold bg-surface-container-low hover:bg-surface-container text-on-surface-variant border border-surface-container transition-colors cursor-pointer flex items-center gap-1"
-                        title="Update Registered Farmer Details"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                        <span>{isFarmerEditing ? 'Done' : 'Edit Details'}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Non-WhatsApp Number Alert + Inline Replacement Form */}
-                {waUnsupportedInfo && (
-                  <div
-                    role="alert"
-                    className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 p-3 text-xs text-rose-900 dark:text-rose-200 space-y-2"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                        <span>
-                          <strong>Not on WhatsApp (+91 {waUnsupportedInfo.phone}):</strong>{' '}
-                          {waUnsupportedInfo.reason}. Ask customer to provide an active WhatsApp number.
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setShowReplacePhoneForm((prev) => !prev)}
-                        className="px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold cursor-pointer shrink-0"
-                      >
-                        {showReplacePhoneForm ? 'Cancel' : 'Update Mobile Number'}
-                      </button>
-                    </div>
-                    {showReplacePhoneForm && (
-                      <form onSubmit={handleReplaceUnsupportedPhone} className="flex flex-wrap items-end gap-2 pt-1">
-                        <div className="flex-1 min-w-[180px]">
-                          <label htmlFor="pos-replace-phone-input" className="block text-[10px] font-bold uppercase mb-1">
-                            New WhatsApp-Active 10-Digit Mobile *
-                          </label>
-                          <input
-                            id="pos-replace-phone-input"
-                            type="tel"
-                            inputMode="numeric"
-                            maxLength={10}
-                            required
-                            value={replacementPhoneInput}
-                            onChange={(e) => setReplacementPhoneInput(sanitizePhoneInput(e.target.value))}
-                            placeholder="Enter new 10-digit WhatsApp number"
-                            className="w-full h-9 px-3 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
-                          />
-                        </div>
-                        <button
-                          type="submit"
-                          disabled={isUpdatingPhone}
-                          className="h-9 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-                        >
-                          {isUpdatingPhone ? 'Updating...' : 'Save & Replace'}
-                        </button>
-                      </form>
-                    )}
-                  </div>
-                )}
-
-                {/* Farmer Profile / New Number Details Flow */}
-                {isWalkIn ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 py-1 px-1 text-xs text-on-surface-variant">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                      <span className="font-bold text-on-surface">Counter Customer · Mobile Recommended</span>
-                      <span className="text-outline-variant">•</span>
-                      <span>
-                        {hasKhataCredit
-                          ? 'Mobile number is required for Khata (Credit) billing'
-                          : 'Enter mobile to auto-send PDF invoice on WhatsApp, track loyalty tier & past bills'}
-                      </span>
-                    </div>
-                    <span className="text-[11px] font-mono text-outline">Counter POS</span>
-                  </div>
-                ) : customerPhone.length < 10 ? (
-                  <div role="status" className="flex items-center justify-between py-1 px-1 text-xs text-on-surface-variant">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-                      <span>
-                        Enter all 10 digits (<strong className="font-mono text-on-surface">{customerPhone.length}/10</strong>) to check existing farmer profile...
-                      </span>
-                    </div>
-                    <span className="font-mono text-[11px] text-outline">+91 {customerPhone}</span>
-                  </div>
-                ) : isSearchingFarmer ? (
-                  <div role="status" className="flex items-center gap-2 py-1 px-1 text-xs text-on-surface-variant">
-                    <span className="w-3.5 h-3.5 border-2 border-primary border-t-transparent rounded-full animate-spin shrink-0" />
-                    <span>Looking up farmer record for <strong className="font-mono text-on-surface">+91 {customerPhone}</strong>...</span>
-                  </div>
-                ) : customerLookup?.found ? (
-                  <>
-                    <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 pt-1">
-                      {/* Existing Registered Farmer Identity */}
-                      <div className="flex items-center gap-3.5">
-                        <div className="w-12 h-12 rounded-2xl bg-sprout-tint border border-primary/20 text-primary flex items-center justify-center shrink-0 font-['Grandstander'] font-black text-xl shadow-xs">
-                          {(customerName || 'F').charAt(0).toUpperCase()}
-                        </div>
-                        <div className="flex flex-col">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm sm:text-base font-bold text-on-surface">
-                              {customerName || 'Registered Farmer'}
-                            </span>
-                            <span className="font-mono text-xs bg-surface-container-high text-on-surface-variant px-2 py-0.5 rounded-md font-semibold">
-                              +91 {customerPhone}
-                            </span>
-                            <span className="text-[10px] font-bold bg-sprout-tint text-primary px-2 py-0.5 rounded-full flex items-center gap-1">
-                              <CheckCircle2 className="w-3 h-3" /> REGISTERED FARMER
-                            </span>
-                          </div>
-                          <p className="text-xs text-on-surface-variant mt-0.5">
-                            {customerAddress || 'No village / address on file'}
-                            {customerAadhar ? ` • Aadhaar: XXXX-XXXX-${customerAadhar.slice(-4)}` : ''}
-                            {customerGstin ? ` • GSTIN: ${customerGstin}` : ''}
-                          </p>
-                          <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
-                            {customerCrops.map((crop) => (
-                              <span
-                                key={crop}
-                                className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60"
-                              >
-                                {crop}
-                              </span>
-                            ))}
-                            <button
-                              type="button"
-                              onClick={() => setIsHistorySidebarOpen(true)}
-                              className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 hover:bg-sky-100 cursor-pointer flex items-center gap-1"
-                            >
-                              <History className="w-3 h-3" />
-                              <span>Crops &amp; Last {customerLookup.recent_sales.length} Bills</span>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Khata Balance & Purchase Telemetry Box */}
-                      <div className="flex items-center gap-4 self-stretch md:self-auto justify-between md:justify-end bg-surface-container-low px-4 py-2.5 rounded-xl border border-surface-container">
-                        <div className="flex flex-col">
-                          <span className="font-mono text-[10px] text-khata-amber font-bold uppercase tracking-wider flex items-center gap-1">
-                            <span className="w-1.5 h-1.5 rounded-full bg-khata-amber" />
-                            Khata Outstanding
-                          </span>
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="font-mono text-base font-bold text-on-surface leading-tight">
-                              ₹{formatCurrency(customerLookup.outstanding_balance || 0)}
-                            </span>
-                            <span className="font-mono text-[11px] text-on-surface-variant">
-                              / Due
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="w-px h-8 bg-surface-container-highest" />
-
-                        <div className="flex flex-col">
-                          <span className="font-mono text-[10px] text-primary font-bold uppercase tracking-wider">
-                            Lifetime Purchases
-                          </span>
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="font-mono text-base font-bold text-on-surface leading-tight">
-                              ₹{formatCurrency(customerLookup.total_billed || 0)}
-                            </span>
-                            <span className="font-mono text-[11px] text-on-surface-variant">
-                              ({customerLookup.bill_count || 0} Bills)
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Previously Purchased Products Chips (1-Click Re-Add for Returning Farmers) */}
-                    {customerLookup.recent_sales && customerLookup.recent_sales.length > 0 && (
-                      <div className="pt-2 border-t border-surface-container flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-bold text-on-surface-variant flex items-center gap-1">
-                            <History className="w-3.5 h-3.5 text-primary" />
-                            <span>Previously Bought by this Farmer (1-Click Re-Add):</span>
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-                          {customerLookup.recent_sales.flatMap((s) => s.items).slice(0, 8).map((pItem, idx) => (
-                            <button
-                              type="button"
-                              key={`${pItem.product_name}-${idx}`}
-                              onClick={() => handleReaddPastProduct(pItem)}
-                              className="px-2.5 py-1 rounded-lg bg-surface-container-low hover:bg-sprout-tint text-on-surface hover:text-primary text-xs font-medium border border-surface-container flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
-                            >
-                              <Plus className="w-3 h-3 text-primary" />
-                              <span>{pItem.product_name}</span>
-                              <span className="font-mono text-[10px] text-outline-variant font-semibold">
-                                ₹{formatCurrency(pItem.unit_price)}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Optional Edit Panel for Existing Registered Farmer */}
-                    {isFarmerEditing && (
-                      <div
-                        id="farmer-details-panel"
-                        className="bg-surface-container-low p-4 rounded-xl border border-surface-container grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 animate-in fade-in duration-150"
-                      >
-                        <div>
-                          <label htmlFor="farmer-name-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-1">
-                            Farmer Full Name *
-                          </label>
-                          <input
-                            id="farmer-name-field"
-                            name="customer_name"
-                            type="text"
-                            autoComplete="name"
-                            value={customerName}
-                            onChange={(e) => setCustomerName(e.target.value)}
-                            placeholder="e.g. Ramesh Patel"
-                            className="w-full h-9 px-2.5 rounded-lg bg-surface-container-lowest text-xs text-on-surface font-semibold border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
-                          />
-                        </div>
-                        <div>
-                          <label htmlFor="farmer-address-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-1">
-                            Village / Plot Address
-                          </label>
-                          <input
-                            id="farmer-address-field"
-                            name="customer_address"
-                            type="text"
-                            autoComplete="street-address"
-                            value={customerAddress}
-                            onChange={(e) => setCustomerAddress(e.target.value)}
-                            placeholder="e.g. Rampur Village, Survey #12"
-                            className="w-full h-9 px-2.5 rounded-lg bg-surface-container-lowest text-xs text-on-surface border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
-                          />
-                        </div>
-                        <div>
-                          <label htmlFor="farmer-aadhar-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-1">
-                            Aadhaar / Farmer UID (Optional)
-                          </label>
-                          <input
-                            id="farmer-aadhar-field"
-                            name="customer_aadhar"
-                            type="text"
-                            inputMode="numeric"
-                            autoCorrect="off"
-                            spellCheck={false}
-                            maxLength={12}
-                            value={customerAadhar}
-                            onChange={(e) => setCustomerAadhar(e.target.value.replace(/\D/g, ''))}
-                            placeholder="12-digit Aadhaar number"
-                            className="w-full h-9 px-2.5 rounded-lg bg-surface-container-lowest text-xs font-mono text-on-surface border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
-                          />
-                        </div>
-                        <div>
-                          <label htmlFor="farmer-gstin-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-1">
-                            Buyer GSTIN (Optional)
-                          </label>
-                          <input
-                            id="farmer-gstin-field"
-                            name="customer_gstin"
-                            type="text"
-                            autoCapitalize="characters"
-                            autoCorrect="off"
-                            spellCheck={false}
-                            maxLength={15}
-                            value={customerGstin}
-                            onChange={(e) => setCustomerGstin(sanitizeCode(e.target.value, 15, true))}
-                            placeholder="15-character GSTIN"
-                            className="w-full h-9 px-2.5 rounded-lg bg-surface-container-lowest text-xs font-mono text-on-surface border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  /* Brand-New Mobile Number -> Prompt directly for New Farmer Details (never show stale data) */
-                  <div
-                    id="farmer-details-panel"
-                    role="status"
-                    className="bg-surface-container-low p-4 rounded-xl border border-primary/25 dark:border-emerald-800/60 flex flex-col gap-3 animate-in fade-in duration-150"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[10px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300/60 dark:border-amber-800/60 px-2.5 py-0.5 rounded-full">
-                          NEW FARMER
-                        </span>
-                        <span className="font-mono text-xs bg-surface-container-high text-on-surface px-2 py-0.5 rounded-md font-semibold">
-                          +91 {customerPhone}
-                        </span>
-                        <span className="text-xs font-semibold text-on-surface">
-                          Enter farmer details below (saved automatically with this bill)
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      <div>
-                        <label htmlFor="new-farmer-name-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-1">
-                          Farmer Full Name *
-                        </label>
-                        <input
-                          id="new-farmer-name-field"
-                          name="customer_name"
-                          type="text"
-                          autoComplete="name"
-                          value={customerName}
-                          onChange={(e) => setCustomerName(e.target.value)}
-                          placeholder="Enter farmer name"
-                          className="w-full h-9 px-2.5 rounded-lg bg-surface-container-lowest text-xs text-on-surface font-semibold border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="new-farmer-address-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-1">
-                          Village / Plot Address
-                        </label>
-                        <input
-                          id="new-farmer-address-field"
-                          name="customer_address"
-                          type="text"
-                          autoComplete="street-address"
-                          value={customerAddress}
-                          onChange={(e) => setCustomerAddress(e.target.value)}
-                          placeholder="Enter village or address"
-                          className="w-full h-9 px-2.5 rounded-lg bg-surface-container-lowest text-xs text-on-surface border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="new-farmer-aadhar-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-1">
-                          Aadhaar / Farmer UID (Optional)
-                        </label>
-                        <input
-                          id="new-farmer-aadhar-field"
-                          name="customer_aadhar"
-                          type="text"
-                          inputMode="numeric"
-                          autoCorrect="off"
-                          spellCheck={false}
-                          maxLength={12}
-                          value={customerAadhar}
-                          onChange={(e) => setCustomerAadhar(e.target.value.replace(/\D/g, ''))}
-                          placeholder="12-digit Aadhaar number"
-                          className="w-full h-9 px-2.5 rounded-lg bg-surface-container-lowest text-xs font-mono text-on-surface border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="new-farmer-gstin-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-1">
-                          Buyer GSTIN (Optional)
-                        </label>
-                        <input
-                          id="new-farmer-gstin-field"
-                          name="customer_gstin"
-                          type="text"
-                          autoCapitalize="characters"
-                          autoCorrect="off"
-                          spellCheck={false}
-                          maxLength={15}
-                          value={customerGstin}
-                          onChange={(e) => setCustomerGstin(sanitizeCode(e.target.value, 15, true))}
-                          placeholder="15-character GSTIN"
-                          className="w-full h-9 px-2.5 rounded-lg bg-surface-container-lowest text-xs font-mono text-on-surface border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* 3. STAGED BILLING ITEMS (REAL LIVE CART LEDGER) */}
+              {/* STEP 2: BILL ITEMS (LIVE CART LEDGER) */}
               <div className="bg-surface-container-lowest rounded-2xl p-4 sm:p-5 shadow-xs border border-surface-container flex flex-col gap-3">
                 <div className="flex items-center justify-between pb-2 border-b border-surface-container">
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-sm text-on-surface">Staged Billing Items</span>
+                    <span className="w-5 h-5 rounded-full bg-emerald-700 text-white text-[11px] font-black flex items-center justify-center shrink-0">
+                      2
+                    </span>
+                    <span className="font-bold text-sm text-on-surface">Bill Items</span>
                     <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-sprout-tint dark:bg-emerald-950/60 text-primary dark:text-emerald-300 border border-primary/20 dark:border-emerald-800/60">
                       {cart.length} {cart.length === 1 ? 'ITEM' : 'ITEMS'}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px] font-mono text-forest-emerald dark:text-emerald-400 font-semibold">
                     <Zap className="w-3.5 h-3.5" />
-                    <span>FEFO Batch Allocation Active</span>
+                    <span>FEFO Batch Allocation</span>
                     <MetricInfoTooltip
                       title="FEFO Batch Allocation Active"
                       description="First-Expiry-First-Out (FEFO) automated rule automatically allocates stock from batches with the closest expiry date to minimize store wastage."
@@ -1926,25 +1447,25 @@ export const BillingPage: React.FC = () => {
 
                 {/* Cart Items List */}
                 {cart.length === 0 ? (
-                  <div className="py-8 text-center flex flex-col items-center justify-center space-y-3">
-                    <div className="w-12 h-12 rounded-2xl bg-surface-container-low flex items-center justify-center text-outline">
-                      <Package className="w-6 h-6" />
+                  <div className="py-6 text-center flex flex-col items-center justify-center space-y-3">
+                    <div className="w-11 h-11 rounded-2xl bg-surface-container-low flex items-center justify-center text-outline">
+                      <Package className="w-5 h-5" />
                     </div>
                     <div>
                       <p className="text-xs sm:text-sm font-bold text-on-surface">
-                        Staged cart is empty
+                        Add products to start this bill
                       </p>
                       <p className="text-[11px] text-on-surface-variant mt-0.5">
-                        Scan a product barcode with gun or search SKU above to add products to the bill.
+                        Search or scan a barcode in Step 1 above, or tap a fast-billed item below.
                       </p>
                     </div>
 
                     {/* Frequently Sold Quick Add Cards */}
                     {frequentlySold && frequentlySold.length > 0 && (
-                      <div className="w-full pt-4 border-t border-surface-container text-left space-y-2">
+                      <div className="w-full pt-3 border-t border-surface-container text-left space-y-2">
                         <span className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider flex items-center gap-1">
                           <Zap className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-                          Fast-Billed Counter Items (1-Click Add):
+                          Fast-Billed Items (Tap to Add):
                         </span>
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                           {frequentlySold.map((fItem) => (
@@ -2057,26 +1578,8 @@ export const BillingPage: React.FC = () => {
                                   Rate: ₹{formatCurrency(item.unit_price)} / {item.unit}
                                 </span>
                               </div>
-                            {(() => {
-                              const targetText = `${item.trade_name || ''} ${item.product_name || ''}`.toLowerCase();
-                              const riskMatch = (customerLookup?.used_molecules || []).find(
-                                (m) =>
-                                  m.resistance_risk &&
-                                  (targetText.includes(m.molecule.toLowerCase()) ||
-                                    m.molecule.toLowerCase().includes((item.trade_name || item.product_name).toLowerCase()))
-                              );
-                              if (!riskMatch) return null;
-                              return (
-                                <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold text-amber-800 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/70 border border-amber-300/70 dark:border-amber-800/60 px-2 py-0.5 rounded-md w-fit">
-                                  <AlertTriangle className="w-3 h-3 shrink-0" />
-                                  <span>
-                                    Resistance Risk: Used {riskMatch.days_since_last_use}d ago — consider rotating molecule
-                                  </span>
-                                </span>
-                              );
-                            })()}
+                            </div>
                           </div>
-                        </div>
 
                         {/* Quantity Stepper, Per-Product Discount (% / ₹) & Price */}
                         <div className="flex items-center gap-3 justify-between sm:justify-end shrink-0 flex-wrap">
@@ -2178,9 +1681,335 @@ export const BillingPage: React.FC = () => {
               </div>
             </div>
 
-            {/* ══════════ RIGHT COLUMN: Tax Invoice Summary & Payment Tender (4 Cols) ══════════ */}
-            <div className="lg:col-span-4 flex flex-col gap-4">
-              
+            {/* ══════════ RIGHT COLUMN: Step 3 Customer & Payment Settlement (4 Cols) ══════════ */}
+            <div className="lg:col-span-4 lg:sticky lg:top-20 flex flex-col gap-4">
+              {/* STEP 3: CUSTOMER MOBILE (WHATSAPP AUTO-SEND & KHATA) */}
+              <div className="bg-surface-container-lowest rounded-2xl p-4 shadow-xs border border-surface-container flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-5 h-5 rounded-full bg-emerald-700 text-white text-[11px] font-black flex items-center justify-center shrink-0">
+                      3
+                    </span>
+                    <span className="font-bold text-sm text-on-surface">Customer &amp; Payment</span>
+                  </div>
+                  {hasKhataCredit ? (
+                    <span className="text-[10px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300/70 dark:border-amber-800 px-2 py-0.5 rounded-full shrink-0">
+                      * Mobile Required (Khata)
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded-full shrink-0">
+                      Mobile Recommended
+                    </span>
+                  )}
+                </div>
+
+                {/* Farmer Mobile Number Input Bar */}
+                <div className="flex items-center gap-2">
+                  <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                    hasKhataCredit
+                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                      : 'bg-sprout-tint text-primary'
+                  }`}>
+                    <Phone className="w-4 h-4" />
+                  </div>
+                  <div className="flex-1 relative">
+                    <label htmlFor="farmer-mobile-input" className="sr-only">
+                      Customer Mobile Number {hasKhataCredit ? '(Required for Khata)' : '(Mobile Recommended)'}
+                    </label>
+                    <input
+                      id="farmer-mobile-input"
+                      name="customer_phone"
+                      type="tel"
+                      inputMode="numeric"
+                      autoComplete="tel"
+                      required={hasKhataCredit}
+                      aria-required={hasKhataCredit}
+                      maxLength={10}
+                      value={customerPhone}
+                      onChange={(e) => handleFarmerPhoneChange(e.target.value)}
+                      placeholder={
+                        hasKhataCredit
+                          ? '10-Digit Mobile * (Required for Khata)...'
+                          : '10-Digit Mobile (Auto WhatsApp PDF)...'
+                      }
+                      className={`w-full h-9 px-3 rounded-xl bg-surface-container-low text-xs sm:text-sm font-mono text-on-surface placeholder:text-on-surface-variant/60 focus:bg-sprout-tint focus:ring-2 focus:outline-none ${
+                        hasKhataCredit && customerPhone.length < 10
+                          ? 'ring-1 ring-amber-400 focus:ring-amber-500'
+                          : 'focus:ring-primary'
+                      }`}
+                    />
+                    {isSearchingFarmer && (
+                      <div className="absolute right-3 top-2.5 w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+                    )}
+                  </div>
+                </div>
+
+                {/* Non-WhatsApp Number Alert + Inline Replacement Form */}
+                {waUnsupportedInfo && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 p-3 text-xs text-rose-900 dark:text-rose-200 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                        <span>
+                          <strong>Not on WhatsApp (+91 {waUnsupportedInfo.phone})</strong>
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowReplacePhoneForm((prev) => !prev)}
+                        className="px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[10px] font-bold cursor-pointer shrink-0"
+                      >
+                        {showReplacePhoneForm ? 'Cancel' : 'Update Mobile Number'}
+                      </button>
+                    </div>
+                    {showReplacePhoneForm && (
+                      <form onSubmit={handleReplaceUnsupportedPhone} className="flex flex-wrap items-end gap-2 pt-1">
+                        <div className="flex-1 min-w-[150px]">
+                          <label htmlFor="pos-replace-phone-input" className="block text-[10px] font-bold uppercase mb-1">
+                            New WhatsApp-Active 10-Digit Mobile *
+                          </label>
+                          <input
+                            id="pos-replace-phone-input"
+                            type="tel"
+                            inputMode="numeric"
+                            maxLength={10}
+                            required
+                            value={replacementPhoneInput}
+                            onChange={(e) => setReplacementPhoneInput(sanitizePhoneInput(e.target.value))}
+                            placeholder="Enter new 10-digit WhatsApp number"
+                            className="w-full h-8 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={isUpdatingPhone}
+                          className="h-8 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          {isUpdatingPhone ? 'Saving...' : 'Save & Replace'}
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                )}
+
+                {/* Compact Farmer Profile State */}
+                {isWalkIn ? (
+                  <p className="text-[11px] text-on-surface-variant">
+                    Walk-in billing ready. Enter a 10-digit mobile to auto-send the PDF invoice on WhatsApp.
+                  </p>
+                ) : customerPhone.length < 10 ? (
+                  <p role="status" className="text-[11px] text-on-surface-variant">
+                    Enter all 10 digits (<strong className="font-mono text-on-surface">{customerPhone.length}/10</strong>) to look up farmer profile...
+                  </p>
+                ) : isSearchingFarmer ? (
+                  <p role="status" className="text-[11px] text-on-surface-variant">
+                    Checking farmer record for +91 {customerPhone}...
+                  </p>
+                ) : customerLookup?.found ? (
+                  <div className="rounded-xl bg-surface-container-low p-3 border border-surface-container space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-sprout-tint border border-primary/20 text-primary flex items-center justify-center shrink-0 font-bold text-sm">
+                          {(customerName || 'F').charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-bold text-on-surface truncate">
+                              {customerName || 'Registered Farmer'}
+                            </span>
+                            <CheckCircle2 className="w-3.5 h-3.5 text-primary shrink-0" />
+                          </div>
+                          <p className="text-[10px] text-on-surface-variant truncate">
+                            {customerAddress || 'Registered farmer'}
+                            {(customerLookup.outstanding_balance || 0) > 0
+                              ? ` · Khata Due: ₹${formatCurrency(customerLookup.outstanding_balance || 0)}`
+                              : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-expanded={isFarmerEditing}
+                        aria-controls="farmer-details-panel"
+                        onClick={() => setIsFarmerEditing((prev) => !prev)}
+                        className="text-[11px] px-2.5 py-1 rounded-lg font-bold bg-surface-container-lowest hover:bg-surface-container text-on-surface-variant border border-surface-container cursor-pointer shrink-0 inline-flex items-center gap-1"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>{isFarmerEditing ? 'Done' : 'Edit'}</span>
+                      </button>
+                    </div>
+
+                    {isFarmerEditing && (
+                      <div id="farmer-details-panel" className="grid grid-cols-1 gap-2 pt-2 border-t border-surface-container">
+                        <div>
+                          <label htmlFor="farmer-name-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-0.5">
+                            Farmer Full Name *
+                          </label>
+                          <input
+                            id="farmer-name-field"
+                            name="customer_name"
+                            type="text"
+                            autoComplete="name"
+                            value={customerName}
+                            onChange={(e) => setCustomerName(e.target.value)}
+                            placeholder="e.g. Ramesh Patel"
+                            className="w-full h-8 px-2.5 rounded-lg bg-surface-container-lowest text-xs text-on-surface font-semibold border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="farmer-address-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-0.5">
+                            Village / Address
+                          </label>
+                          <input
+                            id="farmer-address-field"
+                            name="customer_address"
+                            type="text"
+                            autoComplete="street-address"
+                            value={customerAddress}
+                            onChange={(e) => setCustomerAddress(e.target.value)}
+                            placeholder="e.g. Rampur Village"
+                            className="w-full h-8 px-2.5 rounded-lg bg-surface-container-lowest text-xs text-on-surface border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowMoreFarmerFields((p) => !p)}
+                          className="text-[10px] font-bold text-primary text-left hover:underline cursor-pointer"
+                        >
+                          {showMoreFarmerFields ? 'Hide Aadhaar / GSTIN' : '+ Optional Aadhaar / GSTIN'}
+                        </button>
+                        {showMoreFarmerFields && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label htmlFor="farmer-aadhar-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-0.5">
+                                Aadhaar UID
+                              </label>
+                              <input
+                                id="farmer-aadhar-field"
+                                name="customer_aadhar"
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={12}
+                                value={customerAadhar}
+                                onChange={(e) => setCustomerAadhar(e.target.value.replace(/\D/g, ''))}
+                                placeholder="12 digits"
+                                className="w-full h-8 px-2 rounded-lg bg-surface-container-lowest text-xs font-mono text-on-surface border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
+                              />
+                            </div>
+                            <div>
+                              <label htmlFor="farmer-gstin-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-0.5">
+                                GSTIN
+                              </label>
+                              <input
+                                id="farmer-gstin-field"
+                                name="customer_gstin"
+                                type="text"
+                                autoCapitalize="characters"
+                                maxLength={15}
+                                value={customerGstin}
+                                onChange={(e) => setCustomerGstin(sanitizeCode(e.target.value, 15, true))}
+                                placeholder="15 chars"
+                                className="w-full h-8 px-2 rounded-lg bg-surface-container-lowest text-xs font-mono text-on-surface border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div
+                    id="farmer-details-panel"
+                    role="status"
+                    className="bg-surface-container-low p-3 rounded-xl border border-primary/25 dark:border-emerald-800/60 flex flex-col gap-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 px-2 py-0.5 rounded-full">
+                        New Farmer · +91 {customerPhone}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowMoreFarmerFields((p) => !p)}
+                        className="text-[10px] font-bold text-primary hover:underline cursor-pointer"
+                      >
+                        {showMoreFarmerFields ? 'Hide optional' : '+ Aadhaar / GSTIN'}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor="new-farmer-name-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-0.5">
+                          Farmer Full Name *
+                        </label>
+                        <input
+                          id="new-farmer-name-field"
+                          name="customer_name"
+                          type="text"
+                          autoComplete="name"
+                          value={customerName}
+                          onChange={(e) => setCustomerName(e.target.value)}
+                          placeholder="Enter farmer name"
+                          className="w-full h-8 px-2.5 rounded-lg bg-surface-container-lowest text-xs text-on-surface font-semibold border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="new-farmer-address-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-0.5">
+                          Village / Address
+                        </label>
+                        <input
+                          id="new-farmer-address-field"
+                          name="customer_address"
+                          type="text"
+                          autoComplete="street-address"
+                          value={customerAddress}
+                          onChange={(e) => setCustomerAddress(e.target.value)}
+                          placeholder="Village or town"
+                          className="w-full h-8 px-2.5 rounded-lg bg-surface-container-lowest text-xs text-on-surface border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
+                        />
+                      </div>
+                    </div>
+                    {showMoreFarmerFields && (
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <div>
+                          <label htmlFor="new-farmer-aadhar-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-0.5">
+                            Aadhaar (Optional)
+                          </label>
+                          <input
+                            id="new-farmer-aadhar-field"
+                            name="customer_aadhar"
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={12}
+                            value={customerAadhar}
+                            onChange={(e) => setCustomerAadhar(e.target.value.replace(/\D/g, ''))}
+                            placeholder="12 digits"
+                            className="w-full h-8 px-2 rounded-lg bg-surface-container-lowest text-xs font-mono text-on-surface border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="new-farmer-gstin-field" className="block text-[10px] font-bold text-on-surface-variant uppercase mb-0.5">
+                            GSTIN (Optional)
+                          </label>
+                          <input
+                            id="new-farmer-gstin-field"
+                            name="customer_gstin"
+                            type="text"
+                            autoCapitalize="characters"
+                            maxLength={15}
+                            value={customerGstin}
+                            onChange={(e) => setCustomerGstin(sanitizeCode(e.target.value, 15, true))}
+                            placeholder="15 chars"
+                            className="w-full h-8 px-2 rounded-lg bg-surface-container-lowest text-xs font-mono text-on-surface border border-surface-container focus:outline-none focus:ring-1 focus:ring-primary"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {/* TAX INVOICE CALCULATION PANEL */}
               <div className="bg-surface-container-lowest rounded-2xl p-5 shadow-xs border border-surface-container flex flex-col gap-4">
                 <div className="flex items-center justify-between pb-3 border-b border-surface-container">
@@ -2612,6 +2441,24 @@ export const BillingPage: React.FC = () => {
                   </div>
                 )}
 
+                {/* AUTO-SEND WHATSAPP TOGGLE */}
+                <label
+                  htmlFor="pos-auto-whatsapp-toggle"
+                  className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/60 text-xs cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 font-semibold text-emerald-900 dark:text-emerald-200">
+                    <Send className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                    <span>Auto-send invoice on WhatsApp</span>
+                  </span>
+                  <input
+                    id="pos-auto-whatsapp-toggle"
+                    type="checkbox"
+                    checked={autoSendWhatsApp}
+                    onChange={(e) => setAutoSendWhatsApp(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-700 cursor-pointer"
+                  />
+                </label>
+
                 {/* COMPLETE BILL & PRINT BUTTON */}
                 <button
                   type="button"
@@ -2627,7 +2474,11 @@ export const BillingPage: React.FC = () => {
                   ) : (
                     <>
                       <Printer className="w-4 h-4" />
-                      <span>Complete Bill &amp; Print ESC/POS</span>
+                      <span>
+                        {autoSendWhatsApp && customerPhone.length === 10
+                          ? 'Complete Bill & Send WhatsApp'
+                          : 'Complete Bill & Print'}
+                      </span>
                     </>
                   )}
                 </button>
@@ -2636,196 +2487,6 @@ export const BillingPage: React.FC = () => {
           </div>
         </div>
       </div>
-
-      {/* ─── FARMER CROP & PURCHASE HISTORY SIDEBAR DRAWER ──────────────────── */}
-      {isHistorySidebarOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Farmer Crop Profile and Purchase History"
-          className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-xs"
-        >
-          <aside className="w-full max-w-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 h-full shadow-2xl border-l border-slate-200 dark:border-slate-800 flex flex-col">
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-black text-on-surface flex items-center gap-2">
-                  <History className="w-4 h-4 text-primary" />
-                  <span>Farmer Crop &amp; History Sidebar</span>
-                </h2>
-                <p className="text-[11px] text-on-surface-variant mt-0.5">
-                  {customerLookup?.found
-                    ? `${customerName || 'Registered Farmer'} · +91 ${customerPhone}`
-                    : customerPhone
-                    ? `+91 ${customerPhone} · Select crops for this farmer`
-                    : 'Enter a 10-digit mobile number or tag crops for this bill'}
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close Farmer History Sidebar"
-                onClick={() => setIsHistorySidebarOpen(false)}
-                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-5 text-xs">
-              {/* Active Cart Resistance Risk Banner */}
-              {resistanceWarnings.length > 0 && (
-                <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 space-y-1.5">
-                  <div className="flex items-center gap-1.5 font-bold">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                    <span>Chemical Resistance Risk Alert</span>
-                  </div>
-                  <p className="text-[11px] leading-snug">
-                    This farmer purchased the same pesticide active ingredient within the last 45 days. Consider recommending an alternate mode of action:
-                  </p>
-                  <ul className="space-y-1 text-[11px] font-semibold">
-                    {resistanceWarnings.map((rw, idx) => (
-                      <li key={`${rw.molecule}-${idx}`}>
-                        • {rw.itemName} ({rw.molecule}) — used {rw.daysAgo}d ago
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {/* Farmer Telemetry Summary */}
-              {customerLookup?.found && (
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div className="p-3 rounded-xl bg-surface-container-low border border-surface-container">
-                    <span className="text-[10px] font-mono uppercase text-khata-amber font-bold block">
-                      Khata Due
-                    </span>
-                    <span className="font-mono text-base font-black text-on-surface">
-                      ₹{formatCurrency(customerLookup.outstanding_balance || 0)}
-                    </span>
-                  </div>
-                  <div className="p-3 rounded-xl bg-surface-container-low border border-surface-container">
-                    <span className="text-[10px] font-mono uppercase text-primary font-bold block">
-                      Lifetime Spend
-                    </span>
-                    <span className="font-mono text-base font-black text-on-surface">
-                      ₹{formatCurrency(customerLookup.total_billed || 0)} ({customerLookup.bill_count} Bills)
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Crop Profile Selector */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
-                    Farmer Crop Profile
-                  </span>
-                  <span className="text-[10px] text-primary font-semibold">
-                    {customerCrops.length} selected
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {COMMON_CROP_OPTIONS.map((crop) => {
-                    const active = customerCrops.some((c) => c.toLowerCase() === crop.toLowerCase());
-                    return (
-                      <button
-                        key={crop}
-                        type="button"
-                        onClick={() => toggleCustomerCrop(crop)}
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-emerald-700 text-white border-emerald-700'
-                            : 'bg-surface-container-low text-on-surface-variant border-surface-container hover:bg-sprout-tint'
-                        }`}
-                      >
-                        {active ? `✓ ${crop}` : crop}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Previously Used Molecules */}
-              <div className="space-y-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant block">
-                  Previously Used Molecules ({customerLookup?.used_molecules?.length || 0})
-                </span>
-                {!customerLookup?.used_molecules?.length ? (
-                  <p className="text-[11px] text-on-surface-variant p-3 rounded-xl bg-surface-container-low border border-surface-container">
-                    No prior molecule history recorded for this mobile number yet.
-                  </p>
-                ) : (
-                  <div className="space-y-1.5">
-                    {customerLookup.used_molecules.map((mol, idx) => (
-                      <div
-                        key={`${mol.molecule}-${idx}`}
-                        className="p-2.5 rounded-xl bg-surface-container-low border border-surface-container flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-bold text-on-surface truncate">{mol.molecule}</p>
-                          <p className="text-[10px] text-on-surface-variant">
-                            {mol.category} · Used {mol.purchase_count}x · Last {mol.days_since_last_use}d ago
-                          </p>
-                        </div>
-                        {mol.resistance_risk && (
-                          <span className="text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border border-amber-300/70 dark:border-amber-800 shrink-0">
-                            Resistance Watch
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Last 5 Bills */}
-              <div className="space-y-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant block">
-                  Last 5 Bills ({customerLookup?.recent_sales?.length || 0})
-                </span>
-                {!customerLookup?.recent_sales?.length ? (
-                  <p className="text-[11px] text-on-surface-variant p-3 rounded-xl bg-surface-container-low border border-surface-container">
-                    Recent bills will appear here once a registered farmer mobile number is looked up.
-                  </p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {customerLookup.recent_sales.map((rs) => (
-                      <div
-                        key={rs.id}
-                        className="p-3 rounded-xl bg-surface-container-low border border-surface-container space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <span className="font-mono font-bold text-primary">{rs.invoice_number}</span>
-                            <span className="text-[10px] text-on-surface-variant block">
-                              {rs.sale_date ? new Date(rs.sale_date).toLocaleDateString('en-IN') : '-'} · {rs.payment_method}
-                            </span>
-                          </div>
-                          <span className="font-mono font-black text-sm text-on-surface">
-                            ₹{formatCurrency(rs.grand_total)}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {rs.items.map((it, iIdx) => (
-                            <button
-                              key={`${rs.id}-${iIdx}`}
-                              type="button"
-                              onClick={() => handleReaddPastProduct(it)}
-                              className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-sprout-tint text-[11px] font-semibold border border-surface-container flex items-center gap-1 cursor-pointer"
-                            >
-                              <Plus className="w-3 h-3 text-primary" />
-                              <span>{it.product_name}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </aside>
-        </div>
-      )}
 
       {/* ─── MODALS ─────────────────────────────────────────────────────────── */}
       {/* 1. Barcode / Document Camera Scanner */}

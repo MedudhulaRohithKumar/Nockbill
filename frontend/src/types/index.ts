@@ -112,6 +112,7 @@ export interface WhatsAppDispatchResult {
   phone?: string;
   filename?: string;
   pdf_endpoint?: string;
+  wa_me_url?: string | null;
   message_id?: string | null;
   error_code?: string;
   reason?: string;
@@ -924,6 +925,7 @@ export interface FarmerRecentSale {
   sale_date: string;
   payment_method: string;
   grand_total: number;
+  invoice_pdf_url?: string;
   items: FarmerRecentSaleItem[];
 }
 

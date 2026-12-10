@@ -218,6 +218,14 @@ def send_invoice_pdf_via_whatsapp(
     ).strip() or _DEFAULT_WA_VERSION
 
     if not phone_number_id or not access_token:
+        shop_label = (getattr(shop, "shop_name", None) or "NockBill Store").strip()
+        total_str = f"{Decimal(str(sale.grand_total or 0)):,.2f}"
+        wa_text = (
+            f"Hello {getattr(sale, 'customer_name', None) or 'Valued Customer'}, "
+            f"thank you for shopping at {shop_label}. "
+            f"Your Tax Invoice #{sale.invoice_number} for Rs.{total_str} is ready. "
+            f"Please find your invoice PDF attached."
+        )
         return {
             "status": "READY_CLIENT_SHARE",
             "sent": False,
@@ -226,6 +234,7 @@ def send_invoice_pdf_via_whatsapp(
             "phone": clean_phone,
             _KEY_FILENAME: filename,
             "pdf_endpoint": f"/api/invoices/{sale.id}/pdf",
+            "wa_me_url": f"https://wa.me/91{clean_phone}?text={quote(wa_text)}",
             "message": f"Invoice PDF ({filename}) ready to share on WhatsApp to +91 {clean_phone}.",
         }
 

@@ -934,6 +934,13 @@ export const farmersApi = {
     );
     return res.data;
   },
+  updateCrops: async (farmerKey: string, crops: string[]) => {
+    const res = await api.patch<{ farmer_key: string; crops: string[] }>(
+      `/farmers/${encodeURIComponent(farmerKey)}/crops`,
+      { crops }
+    );
+    return res.data;
+  },
 };
 
 export const supportApi = {

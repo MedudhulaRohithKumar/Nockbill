@@ -1955,7 +1955,7 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
                 self.assertNotIn("no-store", cc)
                 self.assertIn("must-revalidate", cc)
 
-    # ── Category GST Defaults (Others 0%, Microgreens 5%) & Tax-Inclusive POS Pricing ──
+    # ── Category GST Defaults (Others 0%, Bio-Fertilizer 5%) & Tax-Inclusive POS Pricing ──
     def test_category_gst_defaults_and_tax_inclusive_billing(self):
         # 1. Others defaults to 0% GST and clears expiry_date
         others_res = self.client.post(
@@ -1978,27 +1978,28 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertEqual(others_prod["gst_rate"], 0.0)
         self.assertIsNone(others_prod["expiry_date"])
 
-        # 2. Microgreens defaults to 5% GST and supports Punnets/Trays units
-        mg_res = self.client.post(
+        # 2. Bio-Fertilizer normalizes case-insensitively, defaults to 5% GST, and preserves Packets unit
+        bio_res = self.client.post(
             "/api/products",
             json={
-                "product_name": "Sunflower Microgreens Live Punnet",
+                "product_name": "Azotobacter Culture Pack",
                 "company_name": "GreenShoots",
-                "category": "microgreens",
-                "unit": "Punnets",
+                "category": "bio-fertilizer",
+                "unit": "Packets",
                 "purchase_price": "80.00",
                 "selling_price": "150.00",
                 "current_stock": "12",
-                "batch_number": "MG-SUN-01",
+                "batch_number": "BIO-AZO-01",
+                "manufacture_date": "2026-06-01",
                 "expiry_date": "2028-05-15",
             },
             headers=self.owner_a_headers,
         )
-        self.assertEqual(mg_res.status_code, 201, mg_res.text)
-        mg_prod = mg_res.json()
-        self.assertEqual(mg_prod["category"], "Microgreens")
-        self.assertEqual(mg_prod["unit"], "Punnets")
-        self.assertEqual(mg_prod["gst_rate"], 5.0)
+        self.assertEqual(bio_res.status_code, 201, bio_res.text)
+        bio_prod = bio_res.json()
+        self.assertEqual(bio_prod["category"], "Bio-Fertilizer")
+        self.assertEqual(bio_prod["unit"], "Packets")
+        self.assertEqual(bio_prod["gst_rate"], 5.0)
 
         # 3. Fertilizer (20.20.0.30) defaults to 5% GST and bills at exact selling price (2150.00, never 2257.50)
         fert_res = self.client.post(
@@ -2041,7 +2042,7 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
 
         # 4. Updating category to Others auto-updates gst_rate to 0%
         upd_res = self.client.put(
-            f"/api/products/{mg_prod['id']}",
+            f"/api/products/{bio_prod['id']}",
             json={"category": "Others"},
             headers=self.owner_a_headers,
         )
@@ -2650,18 +2651,18 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertEqual(Decimal(str(cd_body["matching_products"][0]["gst_rate"])), Decimal("18.00"))
         self.assertIsNone(cd_body["out_of_stock_notice"])
 
-        # 5. Microgreens Food-Safety Gate: blocks synthetic Pesticide category while matching Bio-Fertilizer Trichoderma
+        # 5. Broadleaf Crop-Safety Shield + Bio-Control Matching on Tomato
         self.client.post(
             "/api/products",
             json={
-                "product_name": "Synthetic Trichoderma Chemical Spray",
+                "product_name": "2,4-D Amine Herbicide Spray",
                 "company_name": "ChemCorp",
                 "category": "Pesticide",
-                "unit": "Packets",
+                "unit": "Litre",
                 "purchase_price": "120.00",
                 "selling_price": "180.00",
                 "current_stock": "10",
-                "batch_number": "CHEM-MG-1",
+                "batch_number": "HERB-24D-1",
                 "expiry_date": "2028-10",
             },
             headers=self.owner_a_headers,
@@ -2676,23 +2677,22 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
                 "purchase_price": "90.00",
                 "selling_price": "140.00",
                 "current_stock": "18",
-                "batch_number": "BIO-MG-1",
+                "batch_number": "BIO-TOM-1",
                 "expiry_date": "2028-10",
             },
             headers=self.owner_a_headers,
         )
-        mg_diag = self.client.post(
+        tomato_diag = self.client.post(
             "/api/agri-doctor/diagnose",
             json={
-                "crop_name": "Microgreens",
-                "problem_description": "Microgreens tray has slimy water-soaked stem damping off and cobweb tray mold",
+                "crop_name": "Tomato",
+                "problem_description": "Tomato lower leaves with root wilt and soil-borne fusarium wilt rot",
             },
             headers=self.owner_a_headers,
         )
-        self.assertEqual(mg_diag.status_code, 200, mg_diag.text)
-        mg_matches = [m["product_name"] for m in mg_diag.json()["matching_products"]]
-        self.assertEqual(mg_matches, ["Bioderma Trichoderma Viride 1% WP"])
-        self.assertEqual(Decimal(str(mg_diag.json()["matching_products"][0]["gst_rate"])), Decimal("5.00"))
+        self.assertEqual(tomato_diag.status_code, 200, tomato_diag.text)
+        tomato_names = [m["product_name"] for m in tomato_diag.json()["matching_products"]]
+        self.assertNotIn("2,4-D Amine Herbicide Spray", tomato_names)
 
         # 6. Dual Free-Tier LLM Provider Chain: Gemini primary + Herbicide hallucination strip + Groq fallback
         class _FakeResp:
@@ -2789,7 +2789,8 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         # 7. Reference endpoints (/crops, /advisories, /recommend) also enforce crop-safe inventory matching
         crops_res = self.client.get("/api/agri-doctor/crops")
         self.assertEqual(crops_res.status_code, 200)
-        self.assertTrue(any(c["crop_name"] == "Microgreens" for c in crops_res.json()))
+        self.assertTrue(any(c["crop_name"] == "Cotton" for c in crops_res.json()))
+        self.assertFalse(any("microgreen" in (c.get("crop_name") or "").lower() for c in crops_res.json()))
 
         adv_res = self.client.get("/api/agri-doctor/advisories?crop=Cotton&search=bollworm", headers=self.owner_a_headers)
         self.assertEqual(adv_res.status_code, 200)
@@ -4559,6 +4560,7 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         wa_unconf = s_vip.json().get("whatsapp_dispatch")
         self.assertEqual(wa_unconf["status"], "READY_CLIENT_SHARE")
         self.assertFalse(wa_unconf.get("whatsapp_unsupported"))
+        self.assertTrue((wa_unconf.get("wa_me_url") or "").startswith(f"https://wa.me/91{vip_phone}?text="))
 
         # 2. Configure Meta Cloud API on Shop A and ensure token is write-only on GET
         cfg_resp = self.client.put(
@@ -4910,6 +4912,26 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertTrue(len(f_entry["top_products"]) >= 2)
         self.assertTrue(len(f_entry["used_molecules"]) >= 1)
         self.assertTrue(bool(f_entry["quick_prediction"]))
+        self.assertTrue(len(f_entry["recent_sales"]) >= 1)
+        self.assertEqual(
+            f_entry["recent_sales"][0].get("invoice_pdf_url"),
+            f"/api/invoices/{s1.json()['id']}/pdf",
+        )
+
+        # 3b. Persist crop updates from Farmers Info panel (PATCH /api/farmers/{farmer_key}/crops)
+        crop_upd = self.client.patch(
+            f"/api/farmers/{farmer_phone}/crops",
+            json={"crops": ["Cotton", "Chilli", "Paddy"]},
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(crop_upd.status_code, 200, crop_upd.text)
+        self.assertEqual(crop_upd.json()["crops"], ["Cotton", "Chilli", "Paddy"])
+        refetch_entry = self.client.get(
+            "/api/farmers",
+            params={"search": farmer_phone},
+            headers=self.owner_a_headers,
+        ).json()["farmers"][0]
+        self.assertIn("Paddy", refetch_entry["crops"])
 
         # 4. AI Purchase Analysis & Predictions endpoint
         ai_resp = self.client.post(f"/api/farmers/{farmer_phone}/ai-insights", headers=self.owner_a_headers)

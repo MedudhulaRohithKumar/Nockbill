@@ -110,7 +110,6 @@ _STANDARD_CATEGORIES: Tuple[str, ...] = (
     "Seeds",
     "Micronutrients",
     "Bio-Fertilizer",
-    "Microgreens",
     "Organic",
     "Others",
 )

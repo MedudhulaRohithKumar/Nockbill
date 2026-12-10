@@ -3,10 +3,11 @@ import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { 
   Sprout, Lock, User as UserIcon, AlertCircle, ArrowRight, 
   ShieldCheck, Eye, EyeOff, KeyRound, Mail, CheckCircle2, 
-  Sparkles, X, FileText, RefreshCw, MessageCircle, BookOpen, Globe, Phone
+  Sparkles, X, RefreshCw, MessageCircle, Globe, Phone
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { authApi, getErrorMessage } from '../api';
+import { NamaskaramFarmerCompanion, LoginActiveField } from '../components/auth/NamaskaramFarmerCompanion';
 
 export const LoginPage: React.FC = () => {
   const [loginMode, setLoginMode] = useState<'owner' | 'iam'>('owner');
@@ -14,6 +15,7 @@ export const LoginPage: React.FC = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [activeField, setActiveField] = useState<LoginActiveField>('idle');
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -427,108 +429,26 @@ export const LoginPage: React.FC = () => {
         </div>
       </header>
 
-      {/* ─── MAIN HERO + AUTH GRID ──────────────────────────────────────────── */}
-      <main className="relative z-10 w-full max-w-[1400px] mx-auto px-4 sm:px-6 py-6 lg:py-10 flex-1 flex flex-col justify-center">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 items-center">
-          
-          {/* ── LEFT HERO INFORMATION SECTION (ZERO IMAGES) ── */}
-          <section className="lg:col-span-7 flex flex-col justify-center pt-2 lg:pt-4" data-purpose="hero-overview">
-            <div className="inline-flex items-center space-x-2 self-start px-3.5 py-1.5 rounded-full bg-emerald-900/40 border border-emerald-500/30 text-emerald-300 text-xs font-semibold tracking-wide mb-4">
-              <Sprout className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="uppercase font-mono text-[11px] tracking-wider">AGRI RETAIL ERP &amp; STATUTORY PLATFORM</span>
-            </div>
-
-            <h1 className="text-3xl sm:text-4xl xl:text-5xl font-extrabold text-white leading-[1.18] tracking-tight mb-3">
-              Empower Your Agro-Store <span className="text-emerald-400 underline decoration-emerald-500/40 decoration-wavy decoration-2">Instantly</span>
-            </h1>
-
-            <p className="text-emerald-100/75 text-sm sm:text-base leading-relaxed max-w-xl mb-6 font-normal">
-              Next-generation point-of-sale engineered for fertilizer dealers, pesticide distributors, and seed retail centers across India.
-            </p>
-
-            {/* 3 Glass Subcards (Pure SVG Icons, Zero Images) */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 mb-6">
-              {/* Card 1: Billing */}
-              <div className="glass-subcard rounded-2xl p-4 border border-emerald-500/20 hover:border-emerald-400/50 transition-all duration-300 flex flex-col justify-between group">
-                <div className="space-y-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-400/30 flex items-center justify-center text-emerald-400 group-hover:scale-105 transition-transform">
-                    <ShieldCheck className="w-5 h-5" />
-                  </div>
-                  <h2 className="text-sm font-bold text-white tracking-tight group-hover:text-emerald-300 transition-colors">
-                    Zero-Error Fertilizer &amp; Pesticide Billing
-                  </h2>
-                  <p className="text-xs text-emerald-100/75 leading-relaxed">
-                    Automated batch number, expiry date tracking, and statutory price-cap checks at the counter.
-                  </p>
-                </div>
-                <div className="pt-3 mt-3 border-t border-emerald-500/10 flex items-center space-x-1.5 text-[10px] font-mono text-emerald-400/80">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                  <span>100% Price Capped</span>
-                </div>
-              </div>
-
-              {/* Card 2: Khata */}
-              <div className="glass-subcard rounded-2xl p-4 border border-emerald-500/20 hover:border-emerald-400/50 transition-all duration-300 flex flex-col justify-between group">
-                <div className="space-y-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-amber-400/10 border border-amber-400/30 flex items-center justify-center text-amber-400 group-hover:scale-105 transition-transform">
-                    <BookOpen className="w-5 h-5" />
-                  </div>
-                  <h2 className="text-sm font-bold text-white tracking-tight group-hover:text-amber-300 transition-colors">
-                    Real-Time Farmer Khata &amp; Udhar Ledger
-                  </h2>
-                  <p className="text-xs text-emerald-100/75 leading-relaxed">
-                    Keep track of seasonal farmer debts, crop cycles, and send automated WhatsApp payment reminders.
-                  </p>
-                </div>
-                <div className="pt-3 mt-3 border-t border-emerald-500/10 flex items-center space-x-1.5 text-[10px] font-mono text-amber-300/90">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                  <span>Auto WhatsApp Alert</span>
-                </div>
-              </div>
-
-              {/* Card 3: Compliance */}
-              <div className="glass-subcard rounded-2xl p-4 border border-emerald-500/20 hover:border-emerald-400/50 transition-all duration-300 flex flex-col justify-between group">
-                <div className="space-y-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-400/30 flex items-center justify-center text-emerald-400 group-hover:scale-105 transition-transform">
-                    <FileText className="w-5 h-5" />
-                  </div>
-                  <h2 className="text-sm font-bold text-white tracking-tight group-hover:text-emerald-300 transition-colors">
-                    Instant GST &amp; Govt Statutory Filing
-                  </h2>
-                  <p className="text-xs text-emerald-100/75 leading-relaxed">
-                    1-Click GSTR-1 preparation, POS machine integration, and official Form O registers ready for agriculture officers.
-                  </p>
-                </div>
-                <div className="pt-3 mt-3 border-t border-emerald-500/10 flex items-center space-x-1.5 text-[10px] font-mono text-emerald-400/80">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                  <span>FCO 1985 &amp; GSTR-1</span>
-                </div>
-              </div>
-            </div>
-
-            {/* 4 Feature Value Pills */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="flex items-center space-x-2 px-3 py-2.5 rounded-xl bg-forest-850/70 border border-emerald-500/20 text-xs text-emerald-200/90 hover:border-emerald-400/40 hover:bg-[#133d2e] transition-all cursor-default">
-                <span className="text-sm">⚡</span>
-                <span className="font-medium truncate">3-Sec POS Invoicing</span>
-              </div>
-              <div className="flex items-center space-x-2 px-3 py-2.5 rounded-xl bg-forest-850/70 border border-emerald-500/20 text-xs text-emerald-200/90 hover:border-emerald-400/40 hover:bg-[#133d2e] transition-all cursor-default">
-                <span className="text-sm">📜</span>
-                <span className="font-medium truncate">Instant Form O Book</span>
-              </div>
-              <div className="flex items-center space-x-2 px-3 py-2.5 rounded-xl bg-forest-850/70 border border-emerald-500/20 text-xs text-emerald-200/90 hover:border-emerald-400/40 hover:bg-[#133d2e] transition-all cursor-default">
-                <span className="text-sm">🌾</span>
-                <span className="font-medium truncate">Digital Farmer Khata</span>
-              </div>
-              <div className="flex items-center space-x-2 px-3 py-2.5 rounded-xl bg-forest-850/70 border border-emerald-500/20 text-xs text-emerald-200/90 hover:border-emerald-400/40 hover:bg-[#133d2e] transition-all cursor-default">
-                <span className="text-sm">🛡️</span>
-                <span className="font-medium truncate">Central Sync Ready</span>
-              </div>
-            </div>
+      {/* ─── INTERACTIVE NAMASKARAM FARMER + AUTH GRID ────────────────────── */}
+      <main className="relative z-10 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 lg:py-10 flex-1 flex flex-col justify-center">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
+          {/* ── LEFT / TOP INTERACTIVE NAMASKARAM FARMER ── */}
+          <section
+            className="lg:col-span-6 flex flex-col items-center justify-center"
+            data-purpose="farmer-namaskaram-stage"
+          >
+            <NamaskaramFarmerCompanion
+              activeField={activeField}
+              showPassword={showPassword}
+              usernameLength={username.length}
+              isLoading={isLoading}
+              hasError={Boolean(error)}
+              loginMode={loginMode}
+            />
           </section>
 
           {/* ── RIGHT AUTH FORM CARD ── */}
-          <section className="lg:col-span-5 w-full max-w-md mx-auto" data-purpose="auth-modal-card">
+          <section className="lg:col-span-6 w-full max-w-md mx-auto" data-purpose="auth-modal-card">
             <div className="glass-panel rounded-3xl p-6 sm:p-7 shadow-2xl relative">
               
               {/* Seedling Sprout Brand Icon Badge */}
@@ -660,6 +580,8 @@ export const LoginPage: React.FC = () => {
                         type="text"
                         required
                         value={shopAccountId}
+                        onFocus={() => setActiveField('shopId')}
+                        onBlur={() => setActiveField((prev) => (prev === 'shopId' ? 'idle' : prev))}
                         onChange={(e) => setShopAccountId(e.target.value.toUpperCase())}
                         placeholder="E.G. SHOP-00001 OR SHOP GSTIN"
                         className="agro-input w-full pl-9 pr-3 py-2 text-xs rounded-xl font-mono text-emerald-100 placeholder:text-emerald-500/40 uppercase"
@@ -688,6 +610,8 @@ export const LoginPage: React.FC = () => {
                       required
                       autoComplete="username"
                       value={username}
+                      onFocus={() => setActiveField('username')}
+                      onBlur={() => setActiveField((prev) => (prev === 'username' ? 'idle' : prev))}
                       onChange={(e) => setUsername(e.target.value)}
                       placeholder={loginMode === 'iam' ? 'e.g. cashier_ravi' : 'e.g. 9845211092 or owner@agrokendra.in'}
                       className="agro-input w-full pl-9 pr-3 py-2 text-xs rounded-xl font-mono text-emerald-100 placeholder:text-emerald-500/40"
@@ -723,6 +647,8 @@ export const LoginPage: React.FC = () => {
                       required
                       autoComplete="current-password"
                       value={password}
+                      onFocus={() => setActiveField('password')}
+                      onBlur={() => setActiveField((prev) => (prev === 'password' ? 'idle' : prev))}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={loginMode === 'iam' ? 'Enter staff password' : 'Enter master owner password'}
                       className="agro-input w-full pl-9 pr-9 py-2 text-xs rounded-xl text-emerald-100 placeholder:text-emerald-500/40"
@@ -785,6 +711,8 @@ export const LoginPage: React.FC = () => {
                         autoComplete="off"
                         spellCheck={false}
                         value={captchaCode}
+                        onFocus={() => setActiveField('captcha')}
+                        onBlur={() => setActiveField((prev) => (prev === 'captcha' ? 'idle' : prev))}
                         onChange={(e) => {
                           const sanitized = e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6);
                           setCaptchaCode(sanitized);

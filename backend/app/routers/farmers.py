@@ -62,12 +62,17 @@ _KEY_CUSTOMER_PHONE = "customer_phone"
 _KEY_OUTSTANDING = "outstanding_balance"
 _KEY_WA_UNSUPPORTED = "whatsapp_unsupported"
 _KEY_TOTAL_SPEND = "total_spend"
+_ERR_FARMER_NOT_FOUND = "Farmer not found in this shop."
 
 
 class FarmerWhatsAppSendRequest(BaseModel):
     message: str = Field(..., min_length=2, max_length=1200)
     phone: Optional[str] = Field(default=None, max_length=25)
     force: bool = False
+
+
+class FarmerCropsUpdateRequest(BaseModel):
+    crops: List[str] = Field(default_factory=list, max_length=25)
 
 
 def _require_farmers_access(current_user: User = Depends(get_current_user)) -> User:
@@ -239,6 +244,7 @@ def _build_farmer_directory(
                 "sale_date": _to_utc_iso(s.sale_date),
                 "payment_method": s.payment_method.value if hasattr(s.payment_method, "value") else str(s.payment_method),
                 "grand_total": float(s.grand_total or 0),
+                "invoice_pdf_url": f"/api/invoices/{s.id}/pdf",
                 "items": [
                     {
                         "product_id": it.product_id,
@@ -251,7 +257,7 @@ def _build_farmer_directory(
                     for it in (s.items or [])
                 ],
             }
-            for s in f_sales[:5]
+            for s in f_sales[:50]
         ]
 
         wa_row = wa_by_phone.get(clean_phone) if clean_phone else None
@@ -385,7 +391,7 @@ def generate_farmer_ai_insights(
     directory, grouped_sales, products = _build_farmer_directory(db, shop_id)
     entry = _find_farmer_in_directory(directory, farmer_key)
     if entry is None:
-        raise HTTPException(status_code=404, detail="Farmer not found in this shop.")
+        raise HTTPException(status_code=404, detail=_ERR_FARMER_NOT_FOUND)
 
     shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
     shop_name = (getattr(shop, "shop_name", None) or "NockBill Agro Store").strip()
@@ -410,7 +416,7 @@ def send_farmer_whatsapp_message(
     directory, _, _ = _build_farmer_directory(db, shop_id)
     entry = _find_farmer_in_directory(directory, farmer_key)
     if entry is None:
-        raise HTTPException(status_code=404, detail="Farmer not found in this shop.")
+        raise HTTPException(status_code=404, detail=_ERR_FARMER_NOT_FOUND)
 
     target_phone = payload.phone or entry.get(_KEY_CUSTOMER_PHONE)
     clean_target = normalize_indian_phone(target_phone)
@@ -444,3 +450,52 @@ def send_farmer_whatsapp_message(
     ))
     db.commit()
     return result
+
+
+@router.patch("/{farmer_key}/crops")
+def update_farmer_crops(
+    farmer_key: str,
+    payload: FarmerCropsUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_require_farmers_access),
+):
+    """Update crop tags persisted for a farmer across shop sales records."""
+    shop_id = get_user_shop_id(current_user)
+    directory, grouped_sales, _ = _build_farmer_directory(db, shop_id)
+    entry = _find_farmer_in_directory(directory, farmer_key)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=_ERR_FARMER_NOT_FOUND)
+
+    seen_lower: set[str] = set()
+    cleaned_crops: List[str] = []
+    for raw_crop in payload.crops:
+        cleaned = sanitize_text((raw_crop or "").strip(), 40)
+        if not cleaned:
+            continue
+        low = cleaned.lower()
+        if low in seen_lower:
+            continue
+        seen_lower.add(low)
+        cleaned_crops.append(cleaned)
+
+    joined_crops = ", ".join(cleaned_crops) if cleaned_crops else None
+    f_sales = grouped_sales.get(entry["farmer_key"], [])
+    for s in f_sales:
+        s.customer_crops = joined_crops
+
+    db.add(AuditLog(
+        user_id=current_user.id,
+        shop_id=shop_id,
+        action=AuditAction.SETTINGS_UPDATE,
+        reference_id=current_user.id,
+        reference_type="FarmerCrops",
+        description=sanitize_text(
+            f"Updated crops for {entry.get(_KEY_CUSTOMER_NAME)} ({entry['farmer_key']}): {joined_crops or 'None'}",
+            300,
+        ),
+    ))
+    db.commit()
+    return {
+        "farmer_key": entry["farmer_key"],
+        "crops": cleaned_crops,
+    }

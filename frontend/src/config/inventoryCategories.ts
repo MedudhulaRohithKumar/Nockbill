@@ -4,7 +4,6 @@ export type InventoryCategoryId =
   | 'Seeds'
   | 'Micronutrients'
   | 'Bio-Fertilizer'
-  | 'Microgreens'
   | 'Organic'
   | 'Others';
 
@@ -455,77 +454,6 @@ export const INVENTORY_CATEGORY_CONFIGS: Record<InventoryCategoryId, CategoryRul
     ],
   },
 
-  Microgreens: {
-    id: 'Microgreens',
-    label: 'Microgreens',
-    shortDescription: 'Fresh Microgreen Trays, Punnets & Grow Kits',
-    regulationTag: 'Specialty Greens • 5% GST',
-    dotClass: 'bg-green-500',
-    badgeClass:
-      'bg-green-50 text-green-800 border border-green-200 dark:bg-green-950/70 dark:text-green-300 dark:border-green-800/70',
-    accentBgClass:
-      'bg-green-50/60 border-green-200 dark:bg-slate-800/80 dark:border-green-800/50',
-    allowedUnits: ['Grams', 'Kg', 'Packets', 'Punnets', 'Trays'],
-    defaultUnit: 'Punnets',
-    defaultGstRate: 5,
-    gstHint: 'HSN 0709 / 1209 • Category 5% GST',
-    hsnPrefixHint: 'HSN: 0709 / 1209',
-    hsnRequired: false,
-    batchRotation: 'FEFO',
-    rotationRuleLabel: 'Strict FEFO — Harvest / pack lot with earliest Best-Before date sells first',
-    batchField: {
-      label: 'Harvest / Batch Lot',
-      shortLabel: 'Lot',
-      placeholder: 'e.g., MG-LOT-2611',
-      required: true,
-    },
-    dateFields: {
-      showMfgDate: true,
-      mfgLabel: 'Harvest / Pack Date',
-      mfgRequired: false,
-      showExpiryDate: true,
-      expiryLabel: 'Best Before / Expiry Date',
-      expiryShortLabel: 'Best Before',
-      expiryRequired: true,
-      expiryHelper: 'Perishable greens — earliest Best-Before harvest lot auto-sells first (FEFO)',
-      showWarrantyField: false,
-    },
-    placeholders: {
-      productName: 'e.g. Sunflower / Radish / Broccoli Microgreens',
-      companyName: 'e.g. NockBill Hydroponics, Urban Kisan',
-      tradeName: 'e.g. Fresh Broccoli Microgreens Punnet',
-      hsnCode: 'e.g. 07099990',
-    },
-    packagingVariantsMode: 'standard',
-    packPresets: [
-      { label: '50 g Punnet', size: 50, unit: 'Grams' },
-      { label: '100 g Punnet', size: 100, unit: 'Grams' },
-      { label: '250 g Pack', size: 250, unit: 'Grams' },
-      { label: '1 Live Tray', size: 1, unit: 'Trays' },
-    ],
-    extraFields: [
-      {
-        key: 'crop_variety',
-        label: 'Microgreen Variety',
-        type: 'text',
-        placeholder: 'e.g., Sunflower, Radish Pink, Pea Shoots, Broccoli',
-        quickChips: ['Sunflower', 'Radish', 'Pea Shoots', 'Broccoli', 'Mustard', 'Wheatgrass'],
-      },
-      {
-        key: 'growing_medium',
-        label: 'Pack / Grow Format',
-        type: 'select',
-        placeholder: 'Select format',
-        options: [
-          { value: 'Cut Punnet', label: 'Fresh Cut Clamshell Punnet' },
-          { value: 'Live Coco Tray', label: 'Live Coco-Peat Grow Tray' },
-          { value: 'Hydroponic Mat', label: 'Hydroponic Hemp / Jute Mat' },
-          { value: 'Grow Kit', label: 'DIY Seed & Coco Grow Kit' },
-        ],
-      },
-    ],
-  },
-
   Organic: {
     id: 'Organic',
     label: 'Organic',
@@ -663,7 +591,6 @@ export const INVENTORY_CATEGORIES: InventoryCategoryId[] = [
   'Seeds',
   'Micronutrients',
   'Bio-Fertilizer',
-  'Microgreens',
   'Organic',
   'Others',
 ];
@@ -680,10 +607,6 @@ const CATEGORY_ALIAS_MAP: Record<string, InventoryCategoryId> = {
   'bio-fertilizer': 'Bio-Fertilizer',
   biofertilizer: 'Bio-Fertilizer',
   'bio fertilizer': 'Bio-Fertilizer',
-  microgreen: 'Microgreens',
-  microgreens: 'Microgreens',
-  'micro green': 'Microgreens',
-  'micro greens': 'Microgreens',
   organic: 'Organic',
   other: 'Others',
   others: 'Others',
@@ -754,7 +677,6 @@ export function getCategoryConfig(category?: string | null): CategoryRuleConfig 
 
 /**
  * Smart Unit Filtering for Packaging & Size Variants:
- * - Microgreens -> Grams, Kg, Packets, Punnets, Trays
  * - Grams / Kg -> weight units only (Grams, Kg)
  * - ml / Litre -> volume units only (ml, Litre)
  * - Bags / Tons -> weight/pack units (Kg, Grams, Bags)
@@ -764,9 +686,6 @@ export function getCategoryConfig(category?: string | null): CategoryRuleConfig 
 export function getAllowedVariantUnits(primaryUnit?: string | null, category?: string | null): string[] {
   const cat = normalizeCategory(category);
   const normalized = normalizeUnit(primaryUnit);
-  if (cat === 'Microgreens' && (normalized === 'Punnets' || normalized === 'Trays' || normalized === 'Packets')) {
-    return ['Grams', 'Kg', 'Packets', 'Punnets', 'Trays'];
-  }
   if (normalized === 'Grams' || normalized === 'Kg') {
     return ['Grams', 'Kg'];
   }
@@ -806,7 +725,7 @@ export interface SortableBatchLike {
 /**
  * Category-aware batch selling priority (FEFO vs FIFO):
  * - 'Others' (non-expiring implements/hardware): Strict FIFO (oldest batch id ASC sells first).
- * - Expiry-bearing categories ('Pesticide', 'Seeds', 'Bio-Fertilizer', 'Microgreens', 'Micronutrients',
+ * - Expiry-bearing categories ('Pesticide', 'Seeds', 'Bio-Fertilizer', 'Micronutrients',
  *   plus 'Fertilizer' / 'Organic' batches that carry an expiry date):
  *   1) Non-expired batches ahead of already-expired batches;
  *   2) Earliest valid expiry_date sells first (FEFO);
@@ -949,19 +868,6 @@ export function getCategoryAttributeBadges(
       badges.push({
         label: String(attrs.cfu_count),
         toneClass: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
-      });
-    }
-  } else if (cat === 'Microgreens') {
-    if (attrs.crop_variety) {
-      badges.push({
-        label: String(attrs.crop_variety),
-        toneClass: 'bg-green-50 text-green-800 border-green-200 dark:bg-green-950/60 dark:text-green-300 dark:border-green-800',
-      });
-    }
-    if (attrs.growing_medium) {
-      badges.push({
-        label: String(attrs.growing_medium),
-        toneClass: 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
       });
     }
   } else if (cat === 'Organic') {

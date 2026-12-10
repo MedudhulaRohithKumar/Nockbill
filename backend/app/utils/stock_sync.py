@@ -13,7 +13,6 @@ CATEGORY_DEFAULT_GST_RATES: Dict[str, Decimal] = {
     "Seeds": Decimal("0"),
     "Micronutrients": Decimal("5"),
     "Bio-Fertilizer": Decimal("5"),
-    "Microgreens": Decimal("5"),
     "Organic": Decimal("0"),
     "Others": Decimal("0"),
 }
@@ -33,10 +32,6 @@ _CATEGORY_CANONICAL_MAP: Dict[str, str] = {
     "bio-fertilizer": "Bio-Fertilizer",
     "biofertilizer": "Bio-Fertilizer",
     "bio fertilizer": "Bio-Fertilizer",
-    "microgreen": "Microgreens",
-    "microgreens": "Microgreens",
-    "micro green": "Microgreens",
-    "micro greens": "Microgreens",
     "organic": "Organic",
     "other": "Others",
     "others": "Others",
@@ -78,7 +73,7 @@ def batch_rotation_sort_key(
     """
     Category-aware stock rotation sort key:
     - 'Others' (hardware, sprayers, tarpaulins — no expiry): Strict FIFO (oldest batch id ASC sells first).
-    - Expiry-bearing categories ('Pesticide', 'Seeds', 'Bio-Fertilizer', 'Microgreens', 'Micronutrients',
+    - Expiry-bearing categories ('Pesticide', 'Seeds', 'Bio-Fertilizer', 'Micronutrients',
       plus 'Fertilizer' / 'Organic' batches that carry an expiry date):
       1) Non-expired batches ahead of already-expired batches;
       2) Valid expiry_date present (FEFO: earliest expiry_date ASC sells first);

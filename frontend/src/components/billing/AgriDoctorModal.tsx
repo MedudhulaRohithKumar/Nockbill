@@ -52,9 +52,9 @@ const QUICK_SYMPTOM_EXAMPLES: Array<{ label: string; crop: string; symptom: stri
     symptom: 'Chilli leaves curling upward like a boat with silvery bronzing on young shoots.',
   },
   {
-    label: 'Microgreens Tray Mold',
-    crop: 'Microgreens',
-    symptom: 'Microgreens seedlings have slimy water-soaked stem rot and cobweb mold at tray base.',
+    label: 'Tomato Early Blight',
+    crop: 'Tomato',
+    symptom: 'Tomato lower leaves show dark concentric bullseye target spots with yellow halo and stem lesions.',
   },
 ];
 

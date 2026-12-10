@@ -494,7 +494,6 @@ _KNOWN_CROPS = (
     "Potato",
     "Grapes",
     "Banana",
-    "Microgreens",
 )
 _KEY_USED_MOLECULES = "used_molecules"
 _KEY_RECENT_SALES = "recent_sales"

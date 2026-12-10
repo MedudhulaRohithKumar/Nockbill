@@ -39,58 +39,58 @@ export const OrbitalLoader: React.FC<OrbitalLoaderProps> = ({
           : 'w-full py-12 text-white'
       }`}
     >
-      {/* ─── ORBITAL ROTATING RINGS SYSTEM ─────────────────────────────────── */}
-      <div className="relative w-44 h-44 sm:w-52 sm:h-52 flex items-center justify-center">
+      {/* ─── COMPACT ORBITAL ROTATING RINGS SYSTEM ─────────────────────────── */}
+      <div className="relative w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center">
         {/* Outer Orbit Track */}
         <div className="absolute inset-0 rounded-full border border-emerald-500/20 border-dashed animate-[spin_16s_linear_infinite]" />
 
         {/* Orbit Ring 1 (Emerald Satellites - Clockwise) */}
-        <div className="absolute inset-2 rounded-full border border-emerald-400/35 animate-[spin_7s_linear_infinite]">
-          <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-emerald-400 shadow-[0_0_12px_#34d399]" />
-          <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-emerald-300 shadow-[0_0_8px_#6ee7b7]" />
+        <div className="absolute inset-1.5 rounded-full border border-emerald-400/35 animate-[spin_7s_linear_infinite]">
+          <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+          <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-emerald-300 shadow-[0_0_6px_#6ee7b7]" />
         </div>
 
         {/* Orbit Ring 2 (Teal Satellites - Counter-Clockwise, Tilted) */}
         <div
-          className="absolute inset-6 rounded-full border border-teal-300/40 animate-[spin_4.5s_linear_infinite_reverse]"
+          className="absolute inset-3.5 rounded-full border border-teal-300/40 animate-[spin_4.5s_linear_infinite_reverse]"
           style={{ transform: 'rotate(45deg)' }}
         >
-          <span className="absolute top-1/2 -left-1.5 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-teal-300 shadow-[0_0_10px_#5eead4]" />
-          <span className="absolute top-1/2 -right-1 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-teal-200" />
+          <span className="absolute top-1/2 -left-1 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-teal-300 shadow-[0_0_8px_#5eead4]" />
+          <span className="absolute top-1/2 -right-0.5 -translate-y-1/2 w-1 h-1 rounded-full bg-teal-200" />
         </div>
 
         {/* Orbit Ring 3 (Inner Amber Orbit) */}
-        <div className="absolute inset-11 rounded-full border border-amber-300/40 border-dotted animate-[spin_3s_linear_infinite]">
-          <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-amber-300 shadow-[0_0_8px_#fcd34d]" />
+        <div className="absolute inset-6 rounded-full border border-amber-300/40 border-dotted animate-[spin_3s_linear_infinite]">
+          <span className="absolute -top-0.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-amber-300 shadow-[0_0_6px_#fcd34d]" />
         </div>
 
         {/* Pulsing Core Aura */}
-        <div className="absolute w-20 h-20 rounded-full bg-emerald-500/25 blur-xl animate-pulse" />
+        <div className="absolute w-10 h-10 rounded-full bg-emerald-500/25 blur-md animate-pulse" />
 
         {/* Center Progress Telemetry */}
         <div className="relative z-10 flex flex-col items-center justify-center text-center">
-          <div className="font-mono text-2xl sm:text-3xl font-black text-white tracking-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+          <div className="font-mono text-base sm:text-lg font-black text-white tracking-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
             {Math.round(displayProgress)}
-            <span className="text-emerald-400 text-sm ml-0.5 font-bold">%</span>
+            <span className="text-emerald-400 text-[10px] ml-0.5 font-bold">%</span>
           </div>
-          <span className="text-[9px] uppercase tracking-widest text-emerald-300 font-mono font-bold mt-0.5">
+          <span className="text-[8px] uppercase tracking-widest text-emerald-300 font-mono font-bold">
             SYNCING
           </span>
         </div>
       </div>
 
       {/* ─── TEXT TELEMETRY ─────────────────────────────────────────────────── */}
-      <div className="mt-6 text-center space-y-1 px-4 max-w-sm">
-        <h3 className="font-['Grandstander'] text-lg sm:text-xl font-black text-white tracking-tight drop-shadow-sm">
+      <div className="mt-3.5 text-center space-y-0.5 px-4 max-w-xs">
+        <h3 className="font-['Grandstander'] text-sm sm:text-base font-black text-white tracking-tight drop-shadow-sm">
           {label}
         </h3>
-        <p className="font-mono text-xs text-emerald-200/80 leading-relaxed">
+        <p className="font-mono text-[11px] text-emerald-200/80 leading-snug">
           {subtext}
         </p>
       </div>
 
       {/* Progress Bar Indicator */}
-      <div className="w-48 sm:w-56 h-1.5 bg-emerald-950/80 rounded-full overflow-hidden mt-5 border border-emerald-800/60">
+      <div className="w-32 sm:w-40 h-1 bg-emerald-950/80 rounded-full overflow-hidden mt-3 border border-emerald-800/60">
         <div
           className="h-full bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-300 transition-all duration-300 rounded-full"
           style={{ width: `${Math.min(100, Math.max(0, displayProgress))}%` }}

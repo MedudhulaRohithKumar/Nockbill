@@ -24,21 +24,20 @@ function assertArrayEqual(actual: string[], expected: string[], message: string)
 export function runInventoryCategoryTests(): number {
   let passed = 0;
 
-  // 1. All 8 regulatory categories defined (including Microgreens)
+  // 1. All 7 regulatory categories defined
   assertArrayEqual(
     INVENTORY_CATEGORIES,
-    ['Fertilizer', 'Pesticide', 'Seeds', 'Micronutrients', 'Bio-Fertilizer', 'Microgreens', 'Organic', 'Others'],
-    'All 8 agri categories present'
+    ['Fertilizer', 'Pesticide', 'Seeds', 'Micronutrients', 'Bio-Fertilizer', 'Organic', 'Others'],
+    'All 7 agri categories present'
   );
   passed += 1;
 
-  // 2. Category normalization (case-insensitive legacy Bio-fertilizer & Microgreens)
+  // 2. Category normalization (case-insensitive legacy Bio-fertilizer & seeds)
   assertEqual(normalizeCategory('Bio-fertilizer'), 'Bio-Fertilizer', 'Normalize Bio-fertilizer');
-  assertEqual(normalizeCategory('microgreens'), 'Microgreens', 'Normalize lowercase microgreens');
-  assertEqual(normalizeCategory('microgreen'), 'Microgreens', 'Normalize singular microgreen');
   assertEqual(normalizeCategory('seeds'), 'Seeds', 'Normalize lowercase seeds');
+  assertEqual(normalizeCategory('organic'), 'Organic', 'Normalize lowercase organic');
   assertEqual(normalizeCategory(undefined), 'Fertilizer', 'Fallback undefined to Fertilizer');
-  passed += 5;
+  passed += 4;
 
   // 3. Allowed Primary Units, Default GST % & Batch Rotation Rules per category
   const fert = getCategoryConfig('Fertilizer');
@@ -77,12 +76,6 @@ export function runInventoryCategoryTests(): number {
   assertEqual(bio.dateFields.mfgRequired, true, 'Bio-Fertilizer mfg mandatory');
   assertEqual(bio.dateFields.expiryRequired, true, 'Bio-Fertilizer expiry mandatory');
 
-  const microgreens = getCategoryConfig('Microgreens');
-  assertArrayEqual(microgreens.allowedUnits, ['Grams', 'Kg', 'Packets', 'Punnets', 'Trays'], 'Microgreens units');
-  assertEqual(microgreens.defaultGstRate, 5, 'Microgreens GST 5%');
-  assertEqual(microgreens.batchRotation, 'FEFO', 'Microgreens uses FEFO');
-  assertEqual(microgreens.dateFields.expiryRequired, true, 'Microgreens expiry mandatory');
-
   const org = getCategoryConfig('Organic');
   assertArrayEqual(org.allowedUnits, ['Kg', 'Bags', 'Tons', 'Litre'], 'Organic units');
   assertEqual(org.defaultGstRate, 0, 'Organic default GST 0%');
@@ -96,7 +89,7 @@ export function runInventoryCategoryTests(): number {
   assertEqual(others.dateFields.showExpiryDate, false, 'Others hides expiry date');
   assertEqual(others.dateFields.showWarrantyField, true, 'Others shows warranty field');
   assertEqual(others.packagingVariantsMode, 'optional_collapsed', 'Others collapses packaging variants');
-  passed += 36;
+  passed += 32;
 
   // 4. Smart unit filtering for Packaging & Size Variants
   assertArrayEqual(getAllowedVariantUnits('Kg', 'Fertilizer'), ['Grams', 'Kg'], 'Kg -> weight variants only');
@@ -104,11 +97,8 @@ export function runInventoryCategoryTests(): number {
   assertArrayEqual(getAllowedVariantUnits('ml', 'Pesticide'), ['ml', 'Litre'], 'ml -> volume variants only');
   assertArrayEqual(getAllowedVariantUnits('Litre', 'Bio-Fertilizer'), ['ml', 'Litre'], 'Litre -> volume variants only');
   assertArrayEqual(getAllowedVariantUnits('Litres', 'Bio-Fertilizer'), ['ml', 'Litre'], 'Legacy Litres -> volume variants only');
-  assertArrayEqual(getAllowedVariantUnits('Punnets', 'Microgreens'), ['Grams', 'Kg', 'Packets', 'Punnets', 'Trays'], 'Microgreens punnet variants');
   assertEqual(normalizeUnit('pcs'), 'Pieces', 'Legacy pcs -> Pieces');
-  assertEqual(normalizeUnit('punnet'), 'Punnets', 'Singular punnet -> Punnets');
-  assertEqual(normalizeUnit('tray'), 'Trays', 'Singular tray -> Trays');
-  passed += 9;
+  passed += 6;
 
   // 5. Seeds +9 months validity calculation
   assertEqual(addMonthsToDateString('2026-01-15', 9), '2026-10-15', 'Seeds +9 months validity');

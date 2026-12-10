@@ -90,6 +90,10 @@ interface StagedFastTillItem {
   discount_percent: number;
 }
 
+const SkeletonBlock: React.FC<{ className: string }> = ({ className }) => (
+  <span aria-hidden="true" className={`skeleton-shimmer inline-block rounded-lg ${className}`} />
+);
+
 export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -602,10 +606,18 @@ export const DashboardPage: React.FC = () => {
                   />
                 </div>
                 <div className="mt-0.5 text-lg sm:text-xl font-black text-white font-mono">
-                  ₹{formatCurrency(summary?.today_sales || 0, 0)}
+                  {isLoading && !summary ? (
+                    <SkeletonBlock className="h-6 w-24 opacity-45" />
+                  ) : (
+                    `₹${formatCurrency(summary?.today_sales || 0, 0)}`
+                  )}
                 </div>
                 <div className="text-[11px] text-emerald-200">
-                  {summary?.today_bills || 0} bills today
+                  {isLoading && !summary ? (
+                    <SkeletonBlock className="h-3.5 w-16 opacity-35 mt-1" />
+                  ) : (
+                    `${summary?.today_bills || 0} bills today`
+                  )}
                 </div>
               </div>
 
@@ -619,7 +631,11 @@ export const DashboardPage: React.FC = () => {
                   />
                 </div>
                 <div className="mt-0.5 text-lg sm:text-xl font-black text-white font-mono">
-                  ₹{formatCurrency(summary?.month_sales || 0, 0)}
+                  {isLoading && !summary ? (
+                    <SkeletonBlock className="h-6 w-28 opacity-45" />
+                  ) : (
+                    `₹${formatCurrency(summary?.month_sales || 0, 0)}`
+                  )}
                 </div>
                 <div className="text-[11px] text-emerald-200">
                   Current month turnover
@@ -637,10 +653,18 @@ export const DashboardPage: React.FC = () => {
                   />
                 </div>
                 <div className="mt-0.5 text-lg sm:text-xl font-black text-white font-mono">
-                  ₹{formatCurrency(summary?.total_inventory_value || 0, 0)}
+                  {isLoading && !summary ? (
+                    <SkeletonBlock className="h-6 w-28 opacity-45" />
+                  ) : (
+                    `₹${formatCurrency(summary?.total_inventory_value || 0, 0)}`
+                  )}
                 </div>
                 <div className="text-[11px] text-emerald-200">
-                  {summary?.low_stock_count || 0} items low on stock
+                  {isLoading && !summary ? (
+                    <SkeletonBlock className="h-3.5 w-24 opacity-35 mt-1" />
+                  ) : (
+                    `${summary?.low_stock_count || 0} items low on stock`
+                  )}
                 </div>
               </div>
 
@@ -656,10 +680,18 @@ export const DashboardPage: React.FC = () => {
                   />
                 </div>
                 <div className="mt-0.5 text-lg sm:text-xl font-black text-white font-mono">
-                  ₹{formatCurrency(khataSummary?.total_outstanding_udhar || 0, 0)}
+                  {isLoading && !khataSummary ? (
+                    <SkeletonBlock className="h-6 w-24 opacity-45" />
+                  ) : (
+                    `₹${formatCurrency(khataSummary?.total_outstanding_udhar || 0, 0)}`
+                  )}
                 </div>
                 <div className="text-[11px] text-emerald-200">
-                  {khataSummary?.total_customers || 0} Registered Growers
+                  {isLoading && !khataSummary ? (
+                    <SkeletonBlock className="h-3.5 w-24 opacity-35 mt-1" />
+                  ) : (
+                    `${khataSummary?.total_customers || 0} Registered Growers`
+                  )}
                 </div>
               </div>
             </div>
@@ -687,18 +719,30 @@ export const DashboardPage: React.FC = () => {
               </div>
             </div>
             <div className="flex items-baseline gap-2">
-              <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">
-                ₹{formatCurrency(summary?.today_sales || 0, 2)}
-              </span>
-              <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                {summary?.today_bills ? `+${summary.today_bills} bills` : 'Ready'}
-              </span>
+              {isLoading && !summary ? (
+                <SkeletonBlock className="h-8 w-36" />
+              ) : (
+                <>
+                  <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">
+                    ₹{formatCurrency(summary?.today_sales || 0, 2)}
+                  </span>
+                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                    {summary?.today_bills ? `+${summary.today_bills} bills` : 'Ready'}
+                  </span>
+                </>
+              )}
             </div>
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              {summary?.today_bills || 0} Invoices • Avg Basket ₹
-              {summary?.today_bills && summary.today_bills > 0
-                ? formatCurrency(summary.today_sales / summary.today_bills, 2)
-                : '0.00'}
+              {isLoading && !summary ? (
+                <SkeletonBlock className="h-3.5 w-32 mt-1" />
+              ) : (
+                <>
+                  {summary?.today_bills || 0} Invoices • Avg Basket ₹
+                  {summary?.today_bills && summary.today_bills > 0
+                    ? formatCurrency(summary.today_sales / summary.today_bills, 2)
+                    : '0.00'}
+                </>
+              )}
             </p>
             {/* Multi-segment Payment Bar */}
             <div className="mt-3">
@@ -732,15 +776,25 @@ export const DashboardPage: React.FC = () => {
               </div>
             </div>
             <div className="flex items-baseline gap-2">
-              <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">
-                {displayedExpiryProducts.length} Batches
-              </span>
-              <span className="rounded-full bg-red-100 dark:bg-red-950/60 px-2 py-0.5 text-[10px] font-black text-red-700 dark:text-red-300">
-                &lt;30 Days
-              </span>
+              {isLoading && allProducts.length === 0 ? (
+                <SkeletonBlock className="h-8 w-28" />
+              ) : (
+                <>
+                  <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">
+                    {displayedExpiryProducts.length} Batches
+                  </span>
+                  <span className="rounded-full bg-red-100 dark:bg-red-950/60 px-2 py-0.5 text-[10px] font-black text-red-700 dark:text-red-300">
+                    &lt;30 Days
+                  </span>
+                </>
+              )}
             </div>
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              Value at Risk: <strong className="text-slate-800 dark:text-slate-200">₹{formatCurrency(valueAtRisk, 2)}</strong>
+              {isLoading && allProducts.length === 0 ? (
+                <SkeletonBlock className="h-3.5 w-36 mt-1" />
+              ) : (
+                <>Value at Risk: <strong className="text-slate-800 dark:text-slate-200">₹{formatCurrency(valueAtRisk, 2)}</strong></>
+              )}
             </p>
             <div className="mt-3 flex items-center justify-between rounded-xl bg-red-50/60 dark:bg-red-950/40 border border-red-100 dark:border-red-900/60 p-2 text-[11px]">
               <span className="truncate font-semibold text-slate-800 dark:text-slate-200">
@@ -771,12 +825,18 @@ export const DashboardPage: React.FC = () => {
               </div>
             </div>
             <div className="flex items-baseline gap-2">
-              <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">
-                ₹{formatCurrency(khataSummary?.total_outstanding_udhar || 0, 0)}
-              </span>
-              <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-black text-emerald-800 dark:text-emerald-300">
-                {khataSummary?.total_customers || 0} Growers
-              </span>
+              {isLoading && !khataSummary ? (
+                <SkeletonBlock className="h-8 w-32" />
+              ) : (
+                <>
+                  <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">
+                    ₹{formatCurrency(khataSummary?.total_outstanding_udhar || 0, 0)}
+                  </span>
+                  <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-black text-emerald-800 dark:text-emerald-300">
+                    {khataSummary?.total_customers || 0} Growers
+                  </span>
+                </>
+              )}
             </div>
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
               Today Cash Inward: <strong className="text-emerald-700 dark:text-emerald-400 font-mono">₹{formatCurrency(todayCashAmount, 0)}</strong>
@@ -805,12 +865,18 @@ export const DashboardPage: React.FC = () => {
               </div>
             </div>
             <div className="flex items-center justify-between text-xs">
-              <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">
-                {inventoryMetrics.totalSkus} SKUs
-              </span>
-              <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full">
-                {inventoryMetrics.inStockCount} In Stock
-              </span>
+              {isLoading && allProducts.length === 0 ? (
+                <SkeletonBlock className="h-8 w-32" />
+              ) : (
+                <>
+                  <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">
+                    {inventoryMetrics.totalSkus} SKUs
+                  </span>
+                  <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full">
+                    {inventoryMetrics.inStockCount} In Stock
+                  </span>
+                </>
+              )}
             </div>
             <div className="mt-3 space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
               <div className="flex justify-between">
@@ -1336,7 +1402,18 @@ export const DashboardPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {displayedExpiryProducts.length > 0 ? (
+                  {isLoading && displayedExpiryProducts.length === 0 ? (
+                    [1, 2, 3].map((rowIdx) => (
+                      <tr key={`exp-skel-${rowIdx}`}>
+                        <td className="py-3 px-3"><SkeletonBlock className="h-4 w-32" /></td>
+                        <td className="py-3 px-3"><SkeletonBlock className="h-4 w-24" /></td>
+                        <td className="py-3 px-3"><SkeletonBlock className="h-4 w-20" /></td>
+                        <td className="py-3 px-3"><SkeletonBlock className="h-5 w-24" /></td>
+                        <td className="py-3 px-3"><SkeletonBlock className="h-4 w-16" /></td>
+                        <td className="py-3 px-3 text-right"><SkeletonBlock className="h-7 w-24" /></td>
+                      </tr>
+                    ))
+                  ) : displayedExpiryProducts.length > 0 ? (
                     displayedExpiryProducts.slice(0, 5).map((prod) => {
                       const days = prod.calculatedDays ?? 30;
                       const isCritical = days <= 30;
@@ -1520,7 +1597,20 @@ export const DashboardPage: React.FC = () => {
 
             {/* List of Recent Sales */}
             <div className="mt-4 space-y-3">
-              {recentSales.length > 0 ? (
+              {isLoading && recentSales.length === 0 ? (
+                [1, 2, 3].map((sIdx) => (
+                  <div
+                    key={`sale-skel-${sIdx}`}
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 p-4"
+                  >
+                    <div className="space-y-2 flex-1">
+                      <SkeletonBlock className="h-4 w-48" />
+                      <SkeletonBlock className="h-3 w-64" />
+                    </div>
+                    <SkeletonBlock className="h-7 w-24" />
+                  </div>
+                ))
+              ) : recentSales.length > 0 ? (
                 recentSales.map((sale) => {
                   const mode = (sale.payment_mode || 'Cash').toLowerCase();
                   const isUpi = mode.includes('upi');

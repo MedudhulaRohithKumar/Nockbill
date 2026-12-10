@@ -8,7 +8,9 @@ import {
   ChevronRight,
   Clock,
   ExternalLink,
+  FileText,
   FlaskConical,
+  History,
   IndianRupee,
   MapPin,
   MessageSquare,
@@ -34,6 +36,7 @@ import {
   FarmerWhatsAppSendResponse,
 } from '../types';
 import { formatCurrency, isValidPhone, sanitizePhoneInput } from '../utils/formatters';
+import { previewPdfFromApi } from '../utils/pdfExport';
 
 type FarmerSegmentFilter =
   | 'all'
@@ -74,6 +77,23 @@ const SEGMENT_TABS: Array<{ id: FarmerSegmentFilter; label: string }> = [
   { id: 'wa_ready', label: 'WhatsApp Ready' },
   { id: 'wa_unsupported', label: 'Not on WhatsApp' },
 ];
+
+const COMMON_CROP_OPTIONS = [
+  'Cotton',
+  'Paddy',
+  'Wheat',
+  'Chilli',
+  'Tomato',
+  'Maize',
+  'Soybean',
+  'Sugarcane',
+  'Groundnut',
+  'Onion',
+  'Potato',
+  'Grapes',
+];
+
+type FarmerDetailTab = 'history' | 'ai' | 'whatsapp';
 
 const EMPTY_SUMMARY: FarmersDirectorySummary = {
   total_farmers: 0,
@@ -147,6 +167,8 @@ export const FarmersInfoPage: React.FC = () => {
   const [hoveredPreview, setHoveredPreview] = useState<HoveredFarmerPreview | null>(null);
   const hoverCloseTimerRef = useRef<number | null>(null);
   const [selectedFarmerKey, setSelectedFarmerKey] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<FarmerDetailTab>('history');
+  const [savingCrops, setSavingCrops] = useState(false);
 
   // AI prediction state per selected farmer
   const [aiInsights, setAiInsights] = useState<FarmerAiInsightsResponse | null>(null);
@@ -285,11 +307,42 @@ export const FarmersInfoPage: React.FC = () => {
 
   const handleSelectFarmer = (
     farmer: FarmerDirectoryEntry,
-    focusComposer: boolean = false
+    targetTab: FarmerDetailTab = 'history'
   ) => {
     setSelectedFarmerKey(farmer.farmer_key);
-    if (focusComposer) {
+    setDetailTab(targetTab);
+    if (targetTab === 'whatsapp') {
       window.setTimeout(() => composerTextareaRef.current?.focus(), 80);
+    }
+  };
+
+  const handleToggleFarmerCrop = async (cropName: string) => {
+    if (!selectedFarmer || savingCrops) return;
+    const prevCrops = selectedFarmer.crops || [];
+    const exists = prevCrops.some((c) => c.toLowerCase() === cropName.toLowerCase());
+    const nextCrops = exists
+      ? prevCrops.filter((c) => c.toLowerCase() !== cropName.toLowerCase())
+      : [...prevCrops, cropName];
+
+    setSavingCrops(true);
+    setFarmers((prev) =>
+      prev.map((f) => (f.farmer_key === selectedFarmer.farmer_key ? { ...f, crops: nextCrops } : f))
+    );
+    try {
+      const updated = await farmersApi.updateCrops(selectedFarmer.farmer_key, nextCrops);
+      setFarmers((prev) =>
+        prev.map((f) =>
+          f.farmer_key === selectedFarmer.farmer_key ? { ...f, crops: updated.crops } : f
+        )
+      );
+      showToast(`Saved crop profile for ${selectedFarmer.customer_name}.`, 'success');
+    } catch (err) {
+      setFarmers((prev) =>
+        prev.map((f) => (f.farmer_key === selectedFarmer.farmer_key ? { ...f, crops: prevCrops } : f))
+      );
+      showToast(getErrorMessage(err, 'Could not update farmer crop profile.'), 'error');
+    } finally {
+      setSavingCrops(false);
     }
   };
 
@@ -684,7 +737,7 @@ export const FarmersInfoPage: React.FC = () => {
                         onMouseLeave={() => scheduleCloseHoverPreview(farmer.farmer_key)}
                         onFocus={(e) => openHoverPreview(farmer, e.currentTarget)}
                         onBlur={() => scheduleCloseHoverPreview(farmer.farmer_key)}
-                        onClick={() => handleSelectFarmer(farmer, false)}
+                        onClick={() => handleSelectFarmer(farmer, 'history')}
                         className="text-left flex-1 min-w-0 space-y-1.5 cursor-pointer"
                       >
                         <div className="flex items-center gap-2 flex-wrap">
@@ -748,7 +801,7 @@ export const FarmersInfoPage: React.FC = () => {
                       <div className="flex sm:flex-col items-center sm:items-end gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => handleSelectFarmer(farmer, false)}
+                          onClick={() => handleSelectFarmer(farmer, 'ai')}
                           className="px-2.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                         >
                           <Brain className="w-3.5 h-3.5" />
@@ -756,7 +809,7 @@ export const FarmersInfoPage: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleSelectFarmer(farmer, true)}
+                          onClick={() => handleSelectFarmer(farmer, 'whatsapp')}
                           className="px-2.5 py-1.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-800 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-slate-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                         >
                           <MessageSquare className="w-3.5 h-3.5" />
@@ -989,10 +1042,233 @@ export const FarmersInfoPage: React.FC = () => {
                     </div>
                   </div>
                 )}
+                {/* Panel Mode Switcher: Crops & Invoices | AI Predictions | WhatsApp */}
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-surface-container-low dark:bg-slate-800 border border-outline-variant/20 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab('history')}
+                    className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                      detailTab === 'history'
+                        ? 'bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-300 shadow-xs'
+                        : 'text-on-surface-variant dark:text-slate-400 hover:text-on-surface dark:hover:text-white'
+                    }`}
+                  >
+                    <History className="w-3.5 h-3.5" />
+                    <span>Crops &amp; Invoices</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab('ai')}
+                    className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                      detailTab === 'ai'
+                        ? 'bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-300 shadow-xs'
+                        : 'text-on-surface-variant dark:text-slate-400 hover:text-on-surface dark:hover:text-white'
+                    }`}
+                  >
+                    <Brain className="w-3.5 h-3.5" />
+                    <span>AI Insights</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetailTab('whatsapp');
+                      window.setTimeout(() => composerTextareaRef.current?.focus(), 60);
+                    }}
+                    className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                      detailTab === 'whatsapp'
+                        ? 'bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-300 shadow-xs'
+                        : 'text-on-surface-variant dark:text-slate-400 hover:text-on-surface dark:hover:text-white'
+                    }`}
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>WhatsApp</span>
+                  </button>
+                </div>
               </section>
 
-              {/* 2. AI Purchase Analysis & Predictions */}
-              <section className="rounded-2xl bg-surface-container-lowest dark:bg-slate-900 border border-emerald-300/70 dark:border-emerald-800/70 p-4 space-y-3">
+              {/* TAB 1: FARMER CROP & HISTORY + INVOICES HISTORY */}
+              {detailTab === 'history' && (
+                <section className="rounded-2xl bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant/30 dark:border-slate-800 p-4 space-y-4 text-xs">
+                  <div className="flex items-center justify-between gap-2 border-b border-outline-variant/20 dark:border-slate-800 pb-2.5">
+                    <div>
+                      <h3 className="text-sm font-black text-on-surface dark:text-white flex items-center gap-1.5">
+                        <History className="w-4 h-4 text-emerald-600" />
+                        <span>Farmer Crop &amp; History</span>
+                      </h3>
+                      <p className="text-[11px] text-on-surface-variant dark:text-slate-400 mt-0.5">
+                        {selectedFarmer.customer_name} •{' '}
+                        {selectedFarmer.customer_phone ? `+91 ${selectedFarmer.customer_phone}` : 'No Mobile'}
+                      </p>
+                    </div>
+                    {selectedFarmer.customer_phone && (
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/pos?phone=${encodeURIComponent(selectedFarmer.customer_phone || '')}`)}
+                        className="px-2.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Receipt className="w-3.5 h-3.5" />
+                        <span>Bill in POS</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Khata Due + Lifetime Spend Telemetry */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="p-3 rounded-xl bg-surface-container-low dark:bg-slate-800/70 border border-outline-variant/20 dark:border-slate-700">
+                      <span className="text-[10px] font-mono uppercase text-amber-700 dark:text-amber-400 font-bold block">
+                        Khata Due
+                      </span>
+                      <span className="font-mono text-base font-black text-on-surface dark:text-white">
+                        ₹{formatCurrency(selectedFarmer.outstanding_balance)}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-surface-container-low dark:bg-slate-800/70 border border-outline-variant/20 dark:border-slate-700">
+                      <span className="text-[10px] font-mono uppercase text-emerald-700 dark:text-emerald-400 font-bold block">
+                        Lifetime Spend
+                      </span>
+                      <span className="font-mono text-base font-black text-on-surface dark:text-white">
+                        ₹{formatCurrency(selectedFarmer.total_spend)} ({selectedFarmer.bill_count} Bills)
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Interactive Farmer Crop Profile */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant dark:text-slate-400">
+                        Farmer Crop Profile
+                      </span>
+                      <span className="text-[10px] text-primary font-semibold">
+                        {(selectedFarmer.crops || []).length} selected
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {Array.from(
+                        new Set([...COMMON_CROP_OPTIONS, ...(selectedFarmer.crops || [])])
+                      ).map((crop) => {
+                        const active = (selectedFarmer.crops || []).some(
+                          (c) => c.toLowerCase() === crop.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={crop}
+                            type="button"
+                            disabled={savingCrops}
+                            onClick={() => void handleToggleFarmerCrop(crop)}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer disabled:opacity-60 ${
+                              active
+                                ? 'bg-emerald-700 text-white border-emerald-700'
+                                : 'bg-surface-container-low dark:bg-slate-800 text-on-surface-variant dark:text-slate-300 border-outline-variant/30 dark:border-slate-700 hover:bg-emerald-50 dark:hover:bg-slate-700'
+                            }`}
+                          >
+                            {active ? `✓ ${crop}` : crop}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Previously Used Molecules */}
+                  <div className="space-y-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant dark:text-slate-400 block">
+                      Previously Used Molecules ({selectedFarmer.used_molecules.length})
+                    </span>
+                    {selectedFarmer.used_molecules.length === 0 ? (
+                      <p className="text-[11px] text-on-surface-variant dark:text-slate-400 p-3 rounded-xl bg-surface-container-low dark:bg-slate-800/60 border border-outline-variant/20 dark:border-slate-700">
+                        No prior molecule history recorded for this farmer yet.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                        {selectedFarmer.used_molecules.map((mol, idx) => (
+                          <div
+                            key={`${mol.molecule}-${idx}`}
+                            className="p-2.5 rounded-xl bg-surface-container-low dark:bg-slate-800/60 border border-outline-variant/20 dark:border-slate-700 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold text-on-surface dark:text-white truncate">{mol.molecule}</p>
+                              <p className="text-[10px] text-on-surface-variant dark:text-slate-400">
+                                {mol.category} · Used {mol.purchase_count}x · Last {mol.days_since_last_use}d ago
+                              </p>
+                            </div>
+                            {mol.resistance_risk && (
+                              <span className="text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border border-amber-300/70 dark:border-amber-800 shrink-0">
+                                Resistance Watch
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Full Invoices History */}
+                  <div className="space-y-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant dark:text-slate-400 block">
+                      Invoices History ({selectedFarmer.recent_sales.length})
+                    </span>
+                    {selectedFarmer.recent_sales.length === 0 ? (
+                      <p className="text-[11px] text-on-surface-variant dark:text-slate-400 p-3 rounded-xl bg-surface-container-low dark:bg-slate-800/60 border border-outline-variant/20 dark:border-slate-700">
+                        No past invoices recorded yet.
+                      </p>
+                    ) : (
+                      <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+                        {selectedFarmer.recent_sales.map((rs) => (
+                          <div
+                            key={rs.id}
+                            className="p-3 rounded-xl bg-surface-container-low dark:bg-slate-800/60 border border-outline-variant/20 dark:border-slate-700 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <span className="font-mono font-bold text-primary">{rs.invoice_number}</span>
+                                <span className="text-[10px] text-on-surface-variant dark:text-slate-400 block">
+                                  {formatShortDate(rs.sale_date)} · {rs.payment_method}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono font-black text-sm text-on-surface dark:text-white">
+                                  ₹{formatCurrency(rs.grand_total)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void previewPdfFromApi(
+                                      `/invoices/${rs.id}/pdf`,
+                                      `Tax_Invoice_${rs.invoice_number}.pdf`,
+                                      { regenerate: true },
+                                      `Invoice #${rs.invoice_number}`
+                                    );
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-outline-variant/40 dark:border-slate-700 hover:bg-emerald-50 dark:hover:bg-slate-800 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1 cursor-pointer"
+                                  title="Open invoice PDF in built-in viewer"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  <span>PDF</span>
+                                </button>
+                              </div>
+                            </div>
+                            {rs.items.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {rs.items.map((it, iIdx) => (
+                                  <span
+                                    key={`${rs.id}-${iIdx}`}
+                                    className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-outline-variant/20 dark:border-slate-700 text-[10px] font-semibold text-on-surface dark:text-slate-200"
+                                  >
+                                    {it.product_name} × {it.quantity}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {/* TAB 2: AI Purchase Analysis & Predictions */}
+              {detailTab === 'ai' && (
+                <section className="rounded-2xl bg-surface-container-lowest dark:bg-slate-900 border border-emerald-300/70 dark:border-emerald-800/70 p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2 border-b border-outline-variant/20 dark:border-slate-800 pb-2.5">
                   <div className="flex items-center gap-2">
                     <Brain className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
@@ -1126,7 +1402,8 @@ export const FarmersInfoPage: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setWaMessage(aiInsights.whatsapp_draft);
-                        composerTextareaRef.current?.focus();
+                        setDetailTab('whatsapp');
+                        window.setTimeout(() => composerTextareaRef.current?.focus(), 60);
                       }}
                       className="w-full py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 text-xs font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                     >
@@ -1135,10 +1412,12 @@ export const FarmersInfoPage: React.FC = () => {
                     </button>
                   </div>
                 ) : null}
-              </section>
+                </section>
+              )}
 
-              {/* 3. Direct WhatsApp Message Composer */}
-              <section className="rounded-2xl bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant/30 dark:border-slate-800 p-4 space-y-3">
+              {/* TAB 3: Direct WhatsApp Message Composer */}
+              {detailTab === 'whatsapp' && (
+                <section className="rounded-2xl bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant/30 dark:border-slate-800 p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <MessageSquare className="w-4 h-4 text-emerald-600" />
@@ -1237,39 +1516,6 @@ export const FarmersInfoPage: React.FC = () => {
                     {lastWaResult.message}
                   </p>
                 )}
-              </section>
-
-              {/* 4. Recent 5 Bills Summary */}
-              {selectedFarmer.recent_sales.length > 0 && (
-                <section className="rounded-2xl bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant/30 dark:border-slate-800 p-4 space-y-2.5">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-on-surface-variant dark:text-slate-400">
-                    Last {selectedFarmer.recent_sales.length} Purchase Bills
-                  </h3>
-                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                    {selectedFarmer.recent_sales.map((rs) => (
-                      <div
-                        key={rs.id}
-                        className="p-2.5 rounded-xl bg-surface-container-low dark:bg-slate-800/60 border border-outline-variant/20 dark:border-slate-700 text-[11px]"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono font-bold text-primary">
-                            {rs.invoice_number}
-                          </span>
-                          <span className="font-mono font-black text-on-surface dark:text-white">
-                            ₹{formatCurrency(rs.grand_total)}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                          {formatShortDate(rs.sale_date)} • {rs.payment_method}
-                        </div>
-                        {rs.items.length > 0 && (
-                          <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-1">
-                            {rs.items.map((it) => `${it.product_name} (${it.quantity})`).join(', ')}
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
                 </section>
               )}
             </>
