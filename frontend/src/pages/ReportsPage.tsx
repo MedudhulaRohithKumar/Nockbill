@@ -1303,7 +1303,7 @@ export const ReportsPage: React.FC = () => {
             {/* Category & Search Filters */}
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">
               <div className="flex flex-wrap items-center gap-3 flex-1">
-                <div className="min-w-[180px]">
+                <div className="w-full sm:w-auto sm:min-w-[180px]">
                   <label
                     htmlFor="gst-prod-category"
                     className="block text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400 mb-1"
@@ -1325,7 +1325,7 @@ export const ReportsPage: React.FC = () => {
                   </select>
                 </div>
 
-                <div className="flex-1 min-w-[220px]">
+                <div className="w-full sm:flex-1 sm:min-w-[220px]">
                   <label
                     htmlFor="gst-prod-search"
                     className="block text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400 mb-1"

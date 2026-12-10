@@ -499,7 +499,7 @@ passwords across unencrypted emails or chat messages.
   };
 
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-[#031b0f] text-white flex flex-col justify-center items-center py-1.5 px-3 sm:px-6 lg:py-1.5 lg:px-6 relative select-none w-full max-w-full overflow-x-hidden">
+    <div className="min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden bg-[#031b0f] text-white flex flex-col justify-center items-center py-2 px-3 sm:px-6 lg:py-1.5 lg:px-6 relative select-none w-full max-w-full overflow-x-clip">
       {/* ─── PASTORAL MEADOW STAGE BACKDROP & GOLDEN SEEDS CANVAS ──────────── */}
       <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden">
         <img 

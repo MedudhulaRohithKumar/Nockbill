@@ -422,7 +422,7 @@ export const LeaderboardPage: React.FC = () => {
             onSubmit={(e) => void handleSavePhone(e)}
             className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 flex flex-wrap items-end gap-3 text-xs"
           >
-            <div className="flex-1 min-w-[200px]">
+            <div className="w-full sm:flex-1 sm:min-w-[200px]">
               <label
                 htmlFor="leaderboard-replace-phone"
                 className="block font-bold text-amber-900 dark:text-amber-200 mb-1"

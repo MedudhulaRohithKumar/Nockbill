@@ -1,12 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  createInitialRigState,
-  FarmerActiveField,
-  renderFarmerFrame,
-  stepFarmerRig,
-} from './farmer3dRenderer';
 
-export type LoginActiveField = FarmerActiveField;
+export type LoginActiveField = 'idle' | 'shopId' | 'username' | 'password' | 'captcha';
 
 export interface NamaskaramFarmerCompanionProps {
   activeField: LoginActiveField;
@@ -17,6 +11,15 @@ export interface NamaskaramFarmerCompanionProps {
   loginMode: 'owner' | 'iam';
 }
 
+type SequenceStage = 'walk1' | 'walk2' | 'namaskaram' | 'bow';
+
+const STAGE_TRANSFORM: Record<SequenceStage, string> = {
+  walk1: 'translate3d(0, 6px, 0) scale(0.84)',
+  walk2: 'translate3d(0, 2px, 0) scale(0.94)',
+  namaskaram: 'translate3d(0, 0, 0) scale(1)',
+  bow: 'translate3d(0, 4px, 0) scale(1.01)',
+};
+
 export const NamaskaramFarmerCompanion: React.FC<NamaskaramFarmerCompanionProps> = ({
   activeField,
   showPassword,
@@ -25,140 +28,76 @@ export const NamaskaramFarmerCompanion: React.FC<NamaskaramFarmerCompanionProps>
   hasError,
   loginMode,
 }) => {
-  const [greetPulseCount, setGreetPulseCount] = useState(0);
-  const [hasArrived, setHasArrived] = useState(false);
-
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const pointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const bowPulseStartRef = useRef<number | null>(null);
-  const propsRef = useRef<NamaskaramFarmerCompanionProps>({
-    activeField,
-    showPassword,
-    usernameLength,
-    isLoading,
-    hasError,
-    loginMode,
+  const [sequenceStage, setSequenceStage] = useState<SequenceStage>(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+    ) {
+      return 'namaskaram';
+    }
+    return 'walk1';
   });
+  const [greetPulseCount, setGreetPulseCount] = useState(0);
+  const bowTimeoutRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    propsRef.current = {
-      activeField,
-      showPassword,
-      usernameLength,
-      isLoading,
-      hasError,
-      loginMode,
-    };
-  }, [activeField, showPassword, usernameLength, isLoading, hasError, loginMode]);
-
+  // Choreographed realistic arrival: Walk forward -> Approach raising hands -> Namaskaram -> Respectful Bow -> Settle
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
-    const rig = createInitialRigState(reducedMotion);
-    if (reducedMotion) {
-      setHasArrived(true);
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+      setSequenceStage('namaskaram');
+      return;
     }
 
-    const syncCanvasSize = () => {
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const targetW = Math.max(260, Math.round(rect.width * dpr));
-      const targetH = Math.max(300, Math.round(rect.height * dpr));
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
-      }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      return { logicalW: Math.max(260, rect.width), logicalH: Math.max(300, rect.height) };
-    };
-
-    let dims = syncCanvasSize();
-    const startMs = performance.now();
-    let prevMs = startMs;
-    let arrivedNotified = reducedMotion;
-    let rafId: number | null = null;
-
-    const frame = (nowMs: number) => {
-      const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - prevMs) / 1000));
-      prevMs = nowMs;
-      const elapsedSec = (nowMs - startMs) / 1000;
-
-      if (!arrivedNotified && elapsedSec >= 1.85) {
-        arrivedNotified = true;
-        setHasArrived(true);
-      }
-
-      const cur = propsRef.current;
-      const bowPulseElapsedSec =
-        bowPulseStartRef.current !== null ? (nowMs - bowPulseStartRef.current) / 1000 : null;
-
-      stepFarmerRig(
-        rig,
-        {
-          elapsedSec,
-          activeField: cur.activeField,
-          showPassword: cur.showPassword,
-          usernameLength: cur.usernameLength,
-          isLoading: cur.isLoading,
-          hasError: cur.hasError,
-          pointerX: pointerRef.current.x,
-          pointerY: pointerRef.current.y,
-          bowPulseElapsedSec,
-        },
-        dtSec,
-        reducedMotion
-      );
-
-      renderFarmerFrame(ctx, dims.logicalW, dims.logicalH, rig, elapsedSec);
-
-      if (!reducedMotion) {
-        rafId = window.requestAnimationFrame(frame);
-      }
-    };
-
-    const handleResize = () => {
-      dims = syncCanvasSize();
-    };
-    window.addEventListener('resize', handleResize, { passive: true });
-    rafId = window.requestAnimationFrame(frame);
+    const t1 = window.setTimeout(() => setSequenceStage('walk2'), 750);
+    const t2 = window.setTimeout(() => setSequenceStage('namaskaram'), 1550);
+    const t3 = window.setTimeout(() => setSequenceStage('bow'), 2350);
+    const t4 = window.setTimeout(() => setSequenceStage('namaskaram'), 3400);
 
     return () => {
-      window.removeEventListener('resize', handleResize);
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      window.clearTimeout(t4);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (bowTimeoutRef.current !== null) {
+        window.clearTimeout(bowTimeoutRef.current);
       }
     };
   }, []);
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const el = containerRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-    pointerRef.current = {
-      x: Math.max(-1, Math.min(1, nx)),
-      y: Math.max(-1, Math.min(1, ny)),
-    };
-  };
-
-  const handlePointerLeave = () => {
-    pointerRef.current = { x: 0, y: 0 };
-  };
-
-  const handleGreetClick = () => {
-    bowPulseStartRef.current = performance.now();
+  const handleGreetReplay = () => {
     setGreetPulseCount((c) => c + 1);
+    setSequenceStage('bow');
+    if (bowTimeoutRef.current !== null) {
+      window.clearTimeout(bowTimeoutRef.current);
+    }
+    bowTimeoutRef.current = window.setTimeout(() => {
+      setSequenceStage('namaskaram');
+    }, 1050);
   };
 
-  const isHidingEyes = activeField === 'password' && !showPassword;
-  let speechTitle = hasArrived ? 'Namaskaram!' : 'Welcome...';
+  const isPrivacyLookAway = activeField === 'password' && !showPassword;
+  const isLookingAtForm = activeField === 'username' || activeField === 'shopId' || activeField === 'captcha';
+
+  let activeFrame: SequenceStage = sequenceStage;
+  if (isPrivacyLookAway) {
+    activeFrame = 'bow';
+  } else if (isLoading && sequenceStage !== 'walk1') {
+    activeFrame = 'bow';
+  }
+
+  let orientationTransform = STAGE_TRANSFORM[activeFrame];
+  if (isLookingAtForm && activeFrame === 'namaskaram') {
+    const leanDeg = Math.min(4.5, 2 + usernameLength * 0.18).toFixed(1);
+    orientationTransform = `perspective(900px) rotateY(${leanDeg}deg) scale(1)`;
+  }
+
+  let speechTitle =
+    sequenceStage === 'walk1' || sequenceStage === 'walk2' ? 'Welcome...' : 'Namaskaram!';
   let speechLine =
     loginMode === 'iam'
       ? 'Counter Terminal Ready — enter Shop ID and Staff credentials.'
@@ -170,11 +109,11 @@ export const NamaskaramFarmerCompanion: React.FC<NamaskaramFarmerCompanionProps>
   } else if (hasError) {
     speechTitle = 'Check Details & Retry';
     speechLine = 'Double-check your credentials or refresh the security code.';
-  } else if (isHidingEyes) {
-    speechTitle = 'Hands Over Eyes!';
+  } else if (isPrivacyLookAway) {
+    speechTitle = 'Looking Away Politely';
     speechLine = 'Password privacy active — your keystrokes stay hidden.';
   } else if (activeField === 'password' && showPassword) {
-    speechTitle = 'Quick Peek!';
+    speechTitle = 'Quick Check!';
     speechLine = 'Password visibility is on — ensure your screen is private.';
   } else if (activeField === 'captcha') {
     speechTitle = 'Final Check!';
@@ -195,19 +134,16 @@ export const NamaskaramFarmerCompanion: React.FC<NamaskaramFarmerCompanionProps>
 
   return (
     <div
-      ref={containerRef}
-      onPointerMove={handlePointerMove}
-      onPointerLeave={handlePointerLeave}
       className="flex flex-col items-center text-center select-none w-full max-w-sm mx-auto"
       data-purpose="namaskaram-farmer-companion"
     >
       {/* Dynamic Speech Bubble */}
       <div
         key={`${speechTitle}-${hasError}-${isLoading}`}
-        className={`relative mb-1 px-3.5 py-2 rounded-2xl border backdrop-blur-md shadow-xl transition-all duration-300 max-w-xs ${
+        className={`relative mb-2 px-3.5 py-2 rounded-2xl border backdrop-blur-md shadow-xl transition-all duration-300 max-w-xs ${
           hasError
             ? 'bg-rose-950/90 border-rose-400/50 text-rose-100'
-            : isHidingEyes
+            : isPrivacyLookAway
             ? 'bg-emerald-950/90 border-amber-400/55 text-emerald-50'
             : 'bg-emerald-950/85 border-emerald-400/40 text-emerald-50'
         }`}
@@ -224,17 +160,78 @@ export const NamaskaramFarmerCompanion: React.FC<NamaskaramFarmerCompanionProps>
         />
       </div>
 
-      {/* Full-Body Walking & Namaskaram 3D Canvas Stage (Zero helper prompt text) */}
+      {/* Photorealistic Farmer Walking Forward & Performing Namaskaram (Zero helper text) */}
       <button
         type="button"
-        onClick={handleGreetClick}
-        aria-label="Animated 3D Indian farmer walking forward and greeting with Namaskaram"
-        className="group relative flex items-center justify-center rounded-3xl focus:outline-none focus:ring-2 focus:ring-emerald-400/60 cursor-pointer"
+        onClick={handleGreetReplay}
+        aria-label="Indian farmer walking forward and greeting with Namaskaram"
+        className="group relative flex items-center justify-center rounded-full p-1 focus:outline-none focus:ring-2 focus:ring-emerald-400/60 cursor-pointer"
       >
-        <canvas
-          ref={canvasRef}
-          className="w-[270px] h-[300px] sm:w-[320px] sm:h-[350px] lg:w-[335px] lg:h-[375px] block"
+        <div
+          aria-hidden="true"
+          className="absolute inset-4 rounded-full bg-gradient-to-tr from-emerald-500/20 via-amber-400/15 to-emerald-300/20 blur-2xl pointer-events-none"
         />
+
+        <div
+          style={{ transform: orientationTransform }}
+          className="relative w-44 h-44 sm:w-64 sm:h-64 lg:w-72 lg:h-72 transition-transform duration-700 ease-out"
+        >
+          <img
+            src="/images/farmer_real_walk1.webp"
+            alt="Indian farmer walking forward toward the store counter"
+            width={512}
+            height={512}
+            decoding="async"
+            {...({ fetchPriority: 'high' } as Record<string, string>)}
+            className={`farmer-real-vignette absolute inset-0 w-full h-full object-contain drop-shadow-[0_22px_32px_rgba(0,0,0,0.6)] transition-opacity duration-500 ${
+              activeFrame === 'walk1' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+            }`}
+            aria-hidden={activeFrame !== 'walk1'}
+          />
+
+          <img
+            src="/images/farmer_real_walk2.webp"
+            alt="Indian farmer approaching and raising hands for Namaskaram greeting"
+            width={512}
+            height={512}
+            decoding="async"
+            className={`farmer-real-vignette absolute inset-0 w-full h-full object-contain drop-shadow-[0_22px_32px_rgba(0,0,0,0.6)] transition-opacity duration-500 ${
+              activeFrame === 'walk2' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+            }`}
+            aria-hidden={activeFrame !== 'walk2'}
+          />
+
+          <img
+            src="/images/farmer_real_namaskaram.webp"
+            alt="Indian farmer greeting warmly with joined Namaskaram hands"
+            width={512}
+            height={512}
+            decoding="async"
+            {...({ fetchPriority: 'high' } as Record<string, string>)}
+            className={`farmer-real-vignette absolute inset-0 w-full h-full object-contain drop-shadow-[0_22px_32px_rgba(0,0,0,0.6)] transition-opacity duration-500 ${
+              activeFrame === 'namaskaram' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+            }`}
+            aria-hidden={activeFrame !== 'namaskaram'}
+          />
+
+          <img
+            src="/images/farmer_real_bow.webp"
+            alt="Indian farmer bowing politely in respectful Namaskaram"
+            width={512}
+            height={512}
+            decoding="async"
+            className={`farmer-real-vignette absolute inset-0 w-full h-full object-contain drop-shadow-[0_22px_32px_rgba(0,0,0,0.6)] transition-opacity duration-500 ${
+              activeFrame === 'bow' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+            }`}
+            aria-hidden={activeFrame !== 'bow'}
+          />
+
+          {isPrivacyLookAway && (
+            <span className="absolute bottom-3 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-mono text-[10px] font-black uppercase tracking-wider shadow-lg whitespace-nowrap">
+              Privacy Mode Active
+            </span>
+          )}
+        </div>
       </button>
     </div>
   );

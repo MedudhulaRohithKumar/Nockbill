@@ -1850,7 +1850,7 @@ export const DashboardPage: React.FC = () => {
       {isDockVisible && (
         <aside
           aria-label="Counter status"
-          className="fixed bottom-20 md:bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-40 flex items-center justify-between sm:justify-start gap-3 rounded-2xl bg-emerald-950 text-white px-4 py-2.5 shadow-2xl border border-emerald-800/80 backdrop-blur"
+          className="fixed bottom-4 right-4 z-40 hidden md:flex items-center justify-start gap-3 rounded-2xl bg-emerald-950 text-white px-4 py-2.5 shadow-2xl border border-emerald-800/80 backdrop-blur"
         >
           <span className="relative flex h-2.5 w-2.5">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75"></span>

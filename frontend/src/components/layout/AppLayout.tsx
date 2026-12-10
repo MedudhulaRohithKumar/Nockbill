@@ -669,7 +669,7 @@ export const AppLayout: React.FC = () => {
         className={`fixed top-0 left-0 ${desktopSidebarOpen ? 'md:left-60' : 'md:left-20'} right-0 h-16 z-30 bg-surface/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-outline-variant/30 dark:border-slate-800 pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] sm:px-6 flex items-center justify-between gap-2 sm:gap-4 transition-all duration-200`}
       >
         {/* Left: Sidebar/Mobile Toggles & Store Credentials */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 flex-1">
           {/* Desktop Open/Close Left Panel Button */}
           <button
             type="button"
@@ -688,19 +688,19 @@ export const AppLayout: React.FC = () => {
             type="button"
             aria-label="Toggle Mobile Menu"
             onClick={() => setMobileMenuOpen(prev => !prev)}
-            className="md:hidden min-h-[44px] min-w-[44px] flex items-center justify-center text-on-surface-variant dark:text-slate-300 hover:text-primary rounded-xl shrink-0"
+            className="md:hidden min-h-[40px] min-w-[40px] flex items-center justify-center text-on-surface-variant dark:text-slate-300 hover:text-primary rounded-xl shrink-0"
           >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
 
           {/* Store Credentials */}
           <div className="flex flex-col min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
               <span className="relative flex h-2 w-2 shrink-0">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-forest-emerald" />
               </span>
-              <span className="text-xs sm:text-sm font-black text-on-surface dark:text-white tracking-tight truncate max-w-[130px] xs:max-w-[190px] sm:max-w-xs">
+              <span className="text-xs sm:text-sm font-black text-on-surface dark:text-white tracking-tight truncate max-w-[105px] xs:max-w-[145px] sm:max-w-xs">
                 {shopNameDisplay}
               </span>
               <span className="hidden sm:inline-block rounded-md bg-surface-container-high dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono font-bold text-on-surface-variant dark:text-slate-300 shrink-0">
@@ -725,7 +725,7 @@ export const AppLayout: React.FC = () => {
         </div>
 
         {/* Right: Live Telemetry Controls */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
           {/* Central Govt Cloud Sync Indicator + NockBill Docs Button */}
           <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/40 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
             <ShieldCheck className="h-4 w-4 text-forest-emerald" />
@@ -741,7 +741,7 @@ export const AppLayout: React.FC = () => {
             title="NockBill Docs, Step-by-Step Guides & FAQs"
             onMouseEnter={() => prefetchRouteChunk('/docs')}
             onFocus={() => prefetchRouteChunk('/docs')}
-            className={`min-h-[36px] sm:min-h-0 inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition-all active:scale-95 shrink-0 ${
+            className={`min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border px-2 sm:px-2.5 py-1.5 text-xs font-bold transition-all active:scale-95 shrink-0 ${
               location.pathname === '/docs'
                 ? 'border-emerald-600 bg-emerald-700 text-white shadow-sm'
                 : 'border-outline-variant/40 dark:border-slate-700 bg-surface-container-lowest dark:bg-slate-800 text-on-surface dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300'
@@ -757,18 +757,18 @@ export const AppLayout: React.FC = () => {
             onClick={toggleDarkMode}
             aria-label={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 flex items-center justify-center rounded-xl border border-outline-variant/30 dark:border-slate-800 bg-surface-container-lowest dark:bg-slate-800 p-2 text-on-surface-variant dark:text-amber-400 hover:text-primary transition-all active:scale-95 shrink-0"
+            className="w-9 h-9 sm:w-auto sm:h-auto flex items-center justify-center rounded-xl border border-outline-variant/30 dark:border-slate-800 bg-surface-container-lowest dark:bg-slate-800 p-2 text-on-surface-variant dark:text-amber-400 hover:text-primary transition-all active:scale-95 shrink-0"
           >
             {isDarkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-slate-600" />}
           </button>
 
-          {/* Refresh Telemetry Action */}
+          {/* Refresh Telemetry Action (hidden on narrow phones to keep top bar unclipped) */}
           <button
             type="button"
             onClick={() => void fetchTelemetry()}
             disabled={isRefreshingTelemetry}
             aria-label="Refresh Counter Telemetry"
-            className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 flex items-center justify-center rounded-xl border border-outline-variant/30 dark:border-slate-800 bg-surface-container-lowest dark:bg-slate-800 p-2 text-on-surface-variant dark:text-slate-300 hover:text-primary transition-all active:scale-95 disabled:opacity-50 shrink-0"
+            className="hidden sm:flex items-center justify-center rounded-xl border border-outline-variant/30 dark:border-slate-800 bg-surface-container-lowest dark:bg-slate-800 p-2 text-on-surface-variant dark:text-slate-300 hover:text-primary transition-all active:scale-95 disabled:opacity-50 shrink-0"
             title="Refresh Live Telemetry"
           >
             <RefreshCw className={`h-4 w-4 ${isRefreshingTelemetry ? 'animate-spin text-primary' : ''}`} />
@@ -784,7 +784,7 @@ export const AppLayout: React.FC = () => {
                 setShowProfileMenu(false);
                 setShowNotificationToast((prev) => !prev);
               }}
-              className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 flex items-center justify-center rounded-xl border border-outline-variant/30 dark:border-slate-800 bg-surface-container-lowest dark:bg-slate-800 p-2 text-on-surface-variant dark:text-slate-300 hover:text-primary transition-all relative"
+              className="w-9 h-9 sm:w-auto sm:h-auto flex items-center justify-center rounded-xl border border-outline-variant/30 dark:border-slate-800 bg-surface-container-lowest dark:bg-slate-800 p-2 text-on-surface-variant dark:text-slate-300 hover:text-primary transition-all relative"
             >
               <Bell className="h-4 w-4" />
               {unreadNotifications.length > 0 && (
@@ -1017,7 +1017,7 @@ export const AppLayout: React.FC = () => {
       {/* =========================================================================
           3. RECLAIMED CANVAS WORKSTATION
       ========================================================================= */}
-      <main className={`${desktopSidebarOpen ? 'md:pl-60' : 'md:pl-20'} md:pt-16 min-h-screen bg-surface dark:bg-slate-950 text-on-surface dark:text-slate-100 flex-1 w-full max-w-full min-w-0 pt-16 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-6 transition-all duration-200`}>
+      <main className={`${desktopSidebarOpen ? 'md:pl-60' : 'md:pl-20'} md:pt-16 min-h-screen bg-surface dark:bg-slate-950 text-on-surface dark:text-slate-100 flex-1 w-full max-w-full min-w-0 overflow-x-clip pt-16 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-6 transition-all duration-200`}>
         <Outlet />
       </main>
 

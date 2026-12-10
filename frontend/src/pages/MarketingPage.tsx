@@ -629,7 +629,7 @@ export const MarketingPage: React.FC = () => {
               }}
               className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex flex-wrap items-end gap-2 text-xs"
             >
-              <div className="flex-1 min-w-[190px]">
+              <div className="w-full sm:flex-1 sm:min-w-[190px]">
                 <label htmlFor="marketing-replace-phone-input" className="block font-bold text-amber-900 dark:text-amber-200 mb-1">
                   New WhatsApp Number for {editingUnsupportedPhone.name || 'Customer'} (+91 {editingUnsupportedPhone.phone})
                 </label>

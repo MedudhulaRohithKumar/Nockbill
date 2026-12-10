@@ -57,10 +57,8 @@
 
 /* Stacking scroll cards & 3D tilt-in reveal for Landing Page Platform Features */
 .stacking-feature-card {
-  position: sticky;
-  top: calc(4.25rem + var(--stack-index, 0) * 0.7rem);
-  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease, box-shadow 0.3s ease;
-  will-change: transform;
+  transition: opacity 0.25s ease, box-shadow 0.25s ease;
+  will-change: transform, opacity;
 }
 
 .stacking-deck-header {
@@ -68,10 +66,10 @@
   z-index: 20;
 }
 
-@media (min-width: 768px) {
-  .stacking-feature-card {
-    top: calc(4.75rem + var(--stack-index, 0) * 1.15rem);
-  }
+/* Soft edge-feathering mask for realistic studio farmer sequence on /login */
+.farmer-real-vignette {
+  -webkit-mask-image: radial-gradient(ellipse 68% 72% at 50% 48%, #000 54%, rgba(0, 0, 0, 0.72) 72%, transparent 94%);
+  mask-image: radial-gradient(ellipse 68% 72% at 50% 48%, #000 54%, rgba(0, 0, 0, 0.72) 72%, transparent 94%);
 }
 
 .feature-tilt-card {
@@ -668,11 +666,16 @@ input:not([type="search"]):not([type="checkbox"]):not([type="radio"]):user-valid
 
 /* ─── Unified Mobile Form-Factor, Safe-Area & Dynamic Viewport Layer ─── */
 html {
+  max-width: 100%;
+  overflow-x: clip;
   scroll-padding-top: calc(4.5rem + env(safe-area-inset-top, 0px));
   scroll-padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
 }
 
-body {
+body,
+#root {
+  max-width: 100%;
+  overflow-x: clip;
   overflow-wrap: break-word;
 }
 

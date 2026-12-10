@@ -639,26 +639,28 @@ async function runFrontendSuite() {
   totalAssertions += 2;
   console.log('✓ [Test 3u] Full-stack frontend performance gates verified');
 
-  // Test 3v: 3D Articulated Walking Namaskaram Canvas, Non-Scrollable Login & GSI Singleton Guard, Stacked Scroller HomePage
-  const farmerRendererTs = fs.readFileSync(path.join(SRC_DIR, 'components/auth/farmer3dRenderer.ts'), 'utf8');
+  // Test 3v: Photorealistic Walk-In Namaskaram Farmer, Mobile Rendering Hygiene, GIS Singleton & One-By-One Stacked Scroller
   assert.ok(
     loginCheck.includes('lg:h-[100dvh]') &&
       loginCheck.includes('lg:overflow-hidden') &&
       loginCheck.includes('initializedGisClientId') &&
-      namaskaramTsx.includes('<canvas') &&
-      namaskaramTsx.includes('renderFarmerFrame') &&
+      namaskaramTsx.includes('/images/farmer_real_walk1.webp') &&
+      namaskaramTsx.includes('/images/farmer_real_walk2.webp') &&
+      namaskaramTsx.includes('/images/farmer_real_namaskaram.webp') &&
+      namaskaramTsx.includes('/images/farmer_real_bow.webp') &&
       !namaskaramTsx.includes('Move cursor') &&
       !namaskaramTsx.includes('Tap to greet') &&
-      !namaskaramTsx.includes('/images/farmer_3d_') &&
-      farmerRendererTs.includes('walkProgress') &&
-      farmerRendererTs.includes('drawNamaskaramPalms') &&
-      homeTsx.includes('--stack-index') &&
+      !fs.existsSync(path.join(SRC_DIR, 'components/auth/farmer3dRenderer.ts')) &&
+      homeTsx.includes('deckTrackRef') &&
+      homeTsx.includes('deckProgress') &&
       homeTsx.includes('stacking-feature-card') &&
-      homeTsx.includes('feature-tilt-card'),
-    'LoginPage must fit desktop viewport with singleton GIS init, live walking 3D Namaskaram canvas without cursor prompt text, and compact stacked scroller'
+      homeTsx.includes('feature-tilt-card') &&
+      indexCss.includes('overflow-x: clip') &&
+      indexCss.includes('farmer-real-vignette'),
+    'LoginPage must render photorealistic walk-in Namaskaram sequence without prompt text, HomePage one-by-one pinned deck scroller, and overflow-x clip mobile framing'
   );
   totalAssertions += 1;
-  console.log('✓ [Test 3v] Walking 3D Namaskaram canvas, non-scrollable Login, GIS singleton & stacked scroller verified');
+  console.log('✓ [Test 3v] Photorealistic Walk-In Namaskaram, Mobile Framing, GIS Singleton & One-By-One Stacked Scroller verified');
 
   // Test 3w: Navbar Docs Link Next to Cloud Sync, Searchable Docs & FAQs Page, and Docs-Grounded AI Support Chatbot
   const docsPageTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/DocsPage.tsx'), 'utf8');

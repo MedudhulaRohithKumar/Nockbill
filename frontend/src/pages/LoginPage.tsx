@@ -402,7 +402,7 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="login-atmosphere min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden text-slate-100 font-sans selection:bg-emerald-500 selection:text-white relative flex flex-col select-none">
+    <div className="login-atmosphere min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] text-slate-100 font-sans selection:bg-emerald-500 selection:text-white relative flex flex-col select-none">
       
       {/* ─── AMBIENT BACKGROUND PARTICLES (NO IMAGES) ────────────────────────── */}
       <div aria-hidden="true" className="fixed inset-0 overflow-hidden pointer-events-none z-0">
