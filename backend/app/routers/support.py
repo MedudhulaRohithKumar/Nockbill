@@ -10,14 +10,20 @@ from datetime import datetime, timezone
 import secrets
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, selectinload
 
 from app.database.base import get_db
 from app.models.models import ShopSettings, SupportTicket, SupportTicketMessage, User
+from app.services.support_ai import (
+    answer_support_question,
+    get_docs_catalog,
+    has_ticket_status_intent,
+)
 from app.utils.auth import get_current_user, get_user_shop_id
 from app.utils.helpers import sanitize_text
+from app.utils.rate_limit import enforce_rate_limit
 
 router = APIRouter(prefix="/api/support", tags=["Customer Support Tickets"])
 
@@ -28,6 +34,8 @@ _STATUS_OPEN = "OPEN"
 _STATUS_RESOLVED = "RESOLVED"
 _STATUS_CLOSED = "CLOSED"
 _SENDER_CUSTOMER = "CUSTOMER"
+_ASSISTANT_RATE_LIMIT = 30
+_ASSISTANT_RATE_WINDOW = 300
 
 
 class SupportTicketCreateRequest(BaseModel):
@@ -41,6 +49,16 @@ class SupportTicketCreateRequest(BaseModel):
 
 class SupportTicketReplyRequest(BaseModel):
     message: str = Field(..., min_length=2, max_length=3000)
+
+
+class SupportAssistantTurn(BaseModel):
+    role: str = Field(default="user", max_length=20)
+    content: str = Field(default="", max_length=1500)
+
+
+class SupportAssistantRequest(BaseModel):
+    question: str = Field(..., min_length=3, max_length=1000)
+    history: List[SupportAssistantTurn] = Field(default_factory=list, max_length=10)
 
 
 def _to_iso(dt: Optional[datetime]) -> Optional[str]:
@@ -209,6 +227,76 @@ def create_support_ticket(
     return _serialize_customer_ticket(ticket)
 
 
+@router.get("/docs")
+def get_support_documentation(
+    search: Optional[str] = Query(default=None, max_length=120),
+    current_user: User = Depends(get_current_user),
+):
+    """Return comprehensive NockBill feature documentation & FAQs for the in-app Docs center."""
+    _ = current_user
+    return get_docs_catalog(search)
+
+
+@router.post("/assistant")
+def ask_support_assistant(
+    payload: SupportAssistantRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Docs-grounded Support Chatbot endpoint.
+    Checks shop rate limit, optionally attaches customer-visible ticket statuses
+    (strictly excluding internal admin notes), releases the DB connection before any
+    external LLM call, and returns actionable Docs steps + 1-click Admin escalation metadata.
+    """
+    _ = request
+    shop_id = get_user_shop_id(current_user)
+    enforce_rate_limit(
+        db=db,
+        action="support_assistant",
+        key=f"shop:{shop_id}:user:{current_user.id}",
+        limit=_ASSISTANT_RATE_LIMIT,
+        window_seconds=_ASSISTANT_RATE_WINDOW,
+    )
+
+    ticket_snapshots: List[Dict[str, Any]] = []
+    if has_ticket_status_intent(payload.question):
+        recent_tickets = (
+            db.query(SupportTicket)
+            .filter(SupportTicket.shop_id == shop_id)
+            .order_by(SupportTicket.last_message_at.desc(), SupportTicket.id.desc())
+            .limit(5)
+            .all()
+        )
+        ticket_snapshots = [
+            {
+                "id": t.id,
+                "ticket_number": t.ticket_number,
+                "status": t.status,
+                "priority": t.priority,
+                "category": t.category,
+                "subject": t.subject,
+                "unread_by_customer": bool(t.unread_by_customer),
+                "last_message_at": _to_iso(t.last_message_at),
+            }
+            for t in recent_tickets
+        ]
+
+    # Release DB connection before external Gemini/Groq network I/O
+    db.close()
+
+    history_dicts = [
+        {"role": turn.role, "content": turn.content}
+        for turn in payload.history[-6:]
+    ]
+    return answer_support_question(
+        question=payload.question,
+        history=history_dicts,
+        shop_tickets=ticket_snapshots,
+    )
+
+
 def _get_tenant_ticket_or_404(db: Session, ticket_id: int, shop_id: int) -> SupportTicket:
     ticket = (
         db.query(SupportTicket)
@@ -271,3 +359,73 @@ def reply_to_support_ticket(
     db.commit()
     db.refresh(ticket)
     return _serialize_customer_ticket(ticket)
+
+
+@router.get("/docs")
+def get_support_documentation(
+    search: Optional[str] = Query(default=None, max_length=120),
+    current_user: User = Depends(get_current_user),
+):
+    """Return comprehensive NockBill feature documentation & FAQs for the in-app Docs center."""
+    _ = current_user
+    return get_docs_catalog(search)
+
+
+@router.post("/assistant")
+def ask_support_assistant(
+    payload: SupportAssistantRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Docs-grounded Support Chatbot endpoint.
+    Checks shop rate limit, optionally attaches customer-visible ticket statuses
+    (strictly excluding internal admin notes), releases the DB connection before any
+    external LLM call, and returns actionable Docs steps + 1-click Admin escalation metadata.
+    """
+    _ = request
+    shop_id = get_user_shop_id(current_user)
+    enforce_rate_limit(
+        db=db,
+        action="support_assistant",
+        key=f"shop:{shop_id}:user:{current_user.id}",
+        limit=_ASSISTANT_RATE_LIMIT,
+        window_seconds=_ASSISTANT_RATE_WINDOW,
+    )
+
+    ticket_snapshots: List[Dict[str, Any]] = []
+    if has_ticket_status_intent(payload.question):
+        recent_tickets = (
+            db.query(SupportTicket)
+            .filter(SupportTicket.shop_id == shop_id)
+            .order_by(SupportTicket.last_message_at.desc(), SupportTicket.id.desc())
+            .limit(5)
+            .all()
+        )
+        ticket_snapshots = [
+            {
+                "id": t.id,
+                "ticket_number": t.ticket_number,
+                "status": t.status,
+                "priority": t.priority,
+                "category": t.category,
+                "subject": t.subject,
+                "unread_by_customer": bool(t.unread_by_customer),
+                "last_message_at": _to_iso(t.last_message_at),
+            }
+            for t in recent_tickets
+        ]
+
+    # Release DB connection before external Gemini/Groq network I/O
+    db.close()
+
+    history_dicts = [
+        {"role": turn.role, "content": turn.content}
+        for turn in payload.history[-6:]
+    ]
+    return answer_support_question(
+        question=payload.question,
+        history=history_dicts,
+        shop_tickets=ticket_snapshots,
+    )

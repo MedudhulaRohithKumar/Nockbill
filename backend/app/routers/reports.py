@@ -6,7 +6,7 @@ import io
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import extract, func, text
+from sqlalchemy import and_, case, extract, func, text
 from sqlalchemy.orm import Session, selectinload
 
 from app.database.base import get_db
@@ -1153,16 +1153,64 @@ def dashboard_summary(
     today_end = _ist_end_to_utc_naive(today)
     month_start = _ist_start_to_utc_naive(date(today.year, today.month, 1))
 
-    today_gross_sales = db.query(func.sum(Sale.grand_total)).filter(
-        Sale.shop_id == shop_id,
-        Sale.sale_date >= today_start,
-        Sale.sale_date <= today_end,
-    ).scalar() or Decimal("0")
-    today_returns = db.query(func.sum(SalesReturn.refund_grand_total)).filter(
-        SalesReturn.shop_id == shop_id,
-        SalesReturn.return_date >= today_start,
-        SalesReturn.return_date <= today_end,
-    ).scalar() or Decimal("0")
+    # Single conditional-aggregation query for today & month sales metrics
+    sale_aggs = (
+        db.query(
+            func.coalesce(func.sum(Sale.grand_total), Decimal("0")).label("month_grand"),
+            func.coalesce(func.sum(Sale.subtotal), Decimal("0")).label("month_taxable"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (and_(Sale.sale_date >= today_start, Sale.sale_date <= today_end), Sale.grand_total),
+                        else_=Decimal("0"),
+                    )
+                ),
+                Decimal("0"),
+            ).label("today_grand"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (and_(Sale.sale_date >= today_start, Sale.sale_date <= today_end), 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("today_bills"),
+        )
+        .filter(
+            Sale.shop_id == shop_id,
+            Sale.sale_date >= month_start,
+        )
+        .first()
+    )
+
+    # Single conditional-aggregation query for today & month sales returns
+    ret_aggs = (
+        db.query(
+            func.coalesce(func.sum(SalesReturn.refund_grand_total), Decimal("0")).label("month_grand"),
+            func.coalesce(func.sum(SalesReturn.refund_subtotal), Decimal("0")).label("month_taxable"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(SalesReturn.return_date >= today_start, SalesReturn.return_date <= today_end),
+                            SalesReturn.refund_grand_total,
+                        ),
+                        else_=Decimal("0"),
+                    )
+                ),
+                Decimal("0"),
+            ).label("today_grand"),
+        )
+        .filter(
+            SalesReturn.shop_id == shop_id,
+            SalesReturn.return_date >= month_start,
+        )
+        .first()
+    )
+
+    today_gross_sales = Decimal(str(sale_aggs.today_grand or 0)) if sale_aggs else Decimal("0")
+    today_returns = Decimal(str(ret_aggs.today_grand or 0)) if ret_aggs else Decimal("0")
     today_sales = today_gross_sales - today_returns
 
     today_gst = db.query(func.sum(GstTransaction.gst_amount)).filter(
@@ -1171,33 +1219,15 @@ def dashboard_summary(
         GstTransaction.transaction_date <= today_end,
     ).scalar() or Decimal("0")
 
-    today_bills = db.query(func.count(Sale.id)).filter(
-        Sale.shop_id == shop_id,
-        Sale.sale_date >= today_start,
-        Sale.sale_date <= today_end,
-    ).scalar() or 0
+    today_bills = int(sale_aggs.today_bills or 0) if sale_aggs else 0
 
-    monthly_sale_sums = db.query(
-        func.coalesce(func.sum(Sale.grand_total), Decimal("0")).label("grand"),
-        func.coalesce(func.sum(Sale.subtotal), Decimal("0")).label("taxable"),
-    ).filter(
-        Sale.shop_id == shop_id,
-        Sale.sale_date >= month_start,
-    ).first()
-    monthly_ret_sums = db.query(
-        func.coalesce(func.sum(SalesReturn.refund_grand_total), Decimal("0")).label("grand"),
-        func.coalesce(func.sum(SalesReturn.refund_subtotal), Decimal("0")).label("taxable"),
-    ).filter(
-        SalesReturn.shop_id == shop_id,
-        SalesReturn.return_date >= month_start,
-    ).first()
     monthly_sales = (
-        (Decimal(str(monthly_sale_sums.grand or 0)) if monthly_sale_sums else Decimal("0"))
-        - (Decimal(str(monthly_ret_sums.grand or 0)) if monthly_ret_sums else Decimal("0"))
+        (Decimal(str(sale_aggs.month_grand or 0)) if sale_aggs else Decimal("0"))
+        - (Decimal(str(ret_aggs.month_grand or 0)) if ret_aggs else Decimal("0"))
     )
     monthly_taxable_sales = (
-        (Decimal(str(monthly_sale_sums.taxable or 0)) if monthly_sale_sums else Decimal("0"))
-        - (Decimal(str(monthly_ret_sums.taxable or 0)) if monthly_ret_sums else Decimal("0"))
+        (Decimal(str(sale_aggs.month_taxable or 0)) if sale_aggs else Decimal("0"))
+        - (Decimal(str(ret_aggs.month_taxable or 0)) if ret_aggs else Decimal("0"))
     )
 
     monthly_expenses = db.query(func.sum(Expense.amount)).filter(
@@ -1229,40 +1259,81 @@ def dashboard_summary(
 
     month_net_profit = monthly_taxable_sales - month_cogs - monthly_expenses
 
-    total_products = db.query(func.count(Product.id)).filter(
-        Product.shop_id == shop_id,
-        Product.is_active == True,
-    ).scalar() or 0
-
-    stock_value = db.query(
-        func.sum(Product.current_stock * Product.selling_price)
-    ).filter(
-        Product.shop_id == shop_id,
-        Product.is_active == True,
-    ).scalar() or Decimal("0")
-
-    low_stock_query = db.query(Product).filter(
-        Product.shop_id == shop_id,
-        Product.is_active == True,
-        Product.current_stock <= Product.minimum_stock,
-    )
-    low_stock = low_stock_query.count()
-    low_stock_prods = low_stock_query.limit(10).all()
-
     next_m = today.month + 3
     next_y = today.year + (next_m - 1) // 12
     next_m = ((next_m - 1) % 12) + 1
     limit_ym = f"{next_y:04d}-{next_m:02d}"
 
-    near_expiry_query = db.query(Product).filter(
-        Product.shop_id == shop_id,
-        Product.is_active == True,
-        Product.expiry_date.isnot(None),
-        Product.expiry_date != "",
-        Product.expiry_date <= limit_ym,
+    # Single conditional-aggregation query for all product inventory counts & valuation
+    prod_aggs = (
+        db.query(
+            func.count(Product.id).label("total_products"),
+            func.coalesce(func.sum(Product.current_stock * Product.selling_price), Decimal("0")).label("stock_value"),
+            func.coalesce(
+                func.sum(case((Product.current_stock <= Product.minimum_stock, 1), else_=0)),
+                0,
+            ).label("low_stock"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                Product.expiry_date.isnot(None),
+                                Product.expiry_date != "",
+                                Product.expiry_date <= limit_ym,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("near_expiry"),
+            func.coalesce(
+                func.sum(case((Product.current_stock == 0, 1), else_=0)),
+                0,
+            ).label("out_of_stock"),
+        )
+        .filter(
+            Product.shop_id == shop_id,
+            Product.is_active == True,
+        )
+        .first()
     )
-    near_expiry = near_expiry_query.count()
-    near_expiry_prods = near_expiry_query.limit(10).all()
+
+    total_products = int(prod_aggs.total_products or 0) if prod_aggs else 0
+    stock_value = Decimal(str(prod_aggs.stock_value or 0)) if prod_aggs else Decimal("0")
+    low_stock = int(prod_aggs.low_stock or 0) if prod_aggs else 0
+    near_expiry = int(prod_aggs.near_expiry or 0) if prod_aggs else 0
+    out_of_stock = int(prod_aggs.out_of_stock or 0) if prod_aggs else 0
+
+    low_stock_prods = (
+        db.query(Product)
+        .filter(
+            Product.shop_id == shop_id,
+            Product.is_active == True,
+            Product.current_stock <= Product.minimum_stock,
+        )
+        .limit(10)
+        .all()
+        if low_stock > 0
+        else []
+    )
+
+    near_expiry_prods = (
+        db.query(Product)
+        .filter(
+            Product.shop_id == shop_id,
+            Product.is_active == True,
+            Product.expiry_date.isnot(None),
+            Product.expiry_date != "",
+            Product.expiry_date <= limit_ym,
+        )
+        .limit(10)
+        .all()
+        if near_expiry > 0
+        else []
+    )
 
     recent_sales_list = (
         db.query(Sale)
@@ -1329,12 +1400,6 @@ def dashboard_summary(
             **issuer,
             "items": [],
         }
-
-    out_of_stock = db.query(func.count(Product.id)).filter(
-        Product.shop_id == shop_id,
-        Product.is_active == True,
-        Product.current_stock == 0,
-    ).scalar() or 0
 
     return {
         "today_sales": float(today_sales),

@@ -29,6 +29,8 @@ export default defineConfig({
     },
   },
   build: {
+    target: 'es2020',
+    cssCodeSplit: true,
     // Split large vendor graphs for better browser cache hit ratio & LCP (B11)
     rollupOptions: {
       output: {
@@ -42,6 +44,12 @@ export default defineConfig({
           }
           if (id.includes('/lucide-react/')) {
             return 'icons-vendor';
+          }
+          if (id.includes('/axios/')) {
+            return 'http-vendor';
+          }
+          if (id.includes('/jsbarcode/')) {
+            return 'barcode-vendor';
           }
           return undefined;
         },

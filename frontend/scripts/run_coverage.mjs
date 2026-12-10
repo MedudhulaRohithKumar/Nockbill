@@ -132,7 +132,12 @@ async function runFrontendSuite() {
   const homeTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/HomePage.tsx'), 'utf8');
   assert.ok(homeTsx.includes('<main id="main-content">'), 'HomePage.tsx must include a <main> landmark');
   assert.ok(homeTsx.includes('kind="captions"'), 'HomePage.tsx <video> must include a captions <track>');
-  assert.ok(homeTsx.includes('/images/pos_3d.webp'), 'HomePage.tsx must serve compressed WebP images');
+  assert.ok(
+    !homeTsx.includes('/images/pos_3d') &&
+      !homeTsx.includes('/images/agri_doctor_3d') &&
+      !homeTsx.includes('/images/compliance_3d'),
+    'HomePage.tsx must omit the removed 3 pillar pictures'
+  );
   assert.ok(!homeTsx.includes('htmlFor="crop-select-label"'), 'HomePage.tsx must not point <label htmlFor> at a non-control element');
   assert.ok(indexHtml.includes('viewport-fit=cover'), 'index.html must enable viewport-fit=cover for notched mobile safe areas');
   const indexCss = fs.readFileSync(path.join(SRC_DIR, 'index.css'), 'utf8');
@@ -604,6 +609,78 @@ async function runFrontendSuite() {
   );
   totalAssertions += 2;
   console.log('✓ [Test 3t] Zero Microgreens, Namaskaram Login, Dashboard Shimmer & Compact OrbitalLoader verified');
+
+  // Test 3u: Full-Stack Performance Gates (Lazy HomePage, Deferred Video, GPU Shimmer, No Redundant Dashboard Fetch, Unused Asset Cleanup)
+  const indexHtmlPerf = fs.readFileSync(path.join(FRONTEND_DIR, 'index.html'), 'utf8');
+  const legacyAgritechImg = path.join(FRONTEND_DIR, 'public/images/agritech_3d.jpg');
+  const legacyMeadowHtml = path.join(FRONTEND_DIR, 'public/meadowbell.html');
+
+  assert.ok(
+    appTsx.includes("const HomePage = lazy(() => import('./pages/HomePage')") &&
+      !appTsx.includes("import { HomePage } from './pages/HomePage'") &&
+      !homeTsx.includes('setTimeout(() => setEnableAmbientVideo(true)') &&
+      homeTsx.includes('pointerdown') &&
+      homeTsx.includes('decoding="async"') &&
+      homeTsx.includes('hero-ambient-video') &&
+      homeTsx.includes('kind="captions"'),
+    'HomePage must be lazy-loaded, defer ambient video until user interaction, and decode hero image async'
+  );
+  assert.ok(
+    !appLayoutTsx.includes('reportsApi.getDashboard()') &&
+      appLayoutTsx.includes('prefetchRouteChunk') &&
+      dashboardTsx.includes('productsApi\n      .getAll({ limit: 120 })') &&
+      indexCss.includes('transform: translateX(100%)') &&
+      !indexCss.includes('background-position: 200% 0') &&
+      !indexHtmlPerf.includes('Epilogue') &&
+      !fs.existsSync(legacyAgritechImg) &&
+      !fs.existsSync(legacyMeadowHtml),
+    'AppLayout must skip redundant dashboard fetches & prefetch routes, shimmer must use GPU transform, Epilogue & unused public assets must be removed'
+  );
+  totalAssertions += 2;
+  console.log('✓ [Test 3u] Full-stack frontend performance gates verified');
+
+  // Test 3v: 3D Namaskaram Farmer Poses, Non-Scrollable Login & GSI Singleton Guard, Stacked Scroller HomePage
+  assert.ok(
+    loginCheck.includes('lg:h-[100dvh]') &&
+      loginCheck.includes('lg:overflow-hidden') &&
+      loginCheck.includes('initializedGisClientId') &&
+      namaskaramTsx.includes('farmer-3d-stage') &&
+      indexCss.includes('preserve-3d') &&
+      namaskaramTsx.includes('/images/farmer_3d_namaskaram.webp') &&
+      namaskaramTsx.includes('/images/farmer_3d_hide_eyes.webp') &&
+      namaskaramTsx.includes('/images/farmer_3d_peek.webp') &&
+      homeTsx.includes('--stack-index') &&
+      homeTsx.includes('stacking-feature-card') &&
+      homeTsx.includes('feature-tilt-card'),
+    'LoginPage must fit desktop viewport with singleton GIS init, 3D WebP farmer poses, and HomePage compact stacked scroller'
+  );
+  totalAssertions += 1;
+  console.log('✓ [Test 3v] Non-scrollable 3D Login, GIS singleton & compact stacked scroller verified');
+
+  // Test 3w: Navbar Docs Link Next to Cloud Sync, Searchable Docs & FAQs Page, and Docs-Grounded AI Support Chatbot
+  const docsPageTsx = fs.readFileSync(path.join(SRC_DIR, 'pages/DocsPage.tsx'), 'utf8');
+  assert.ok(
+    appLayoutTsx.includes('to="/docs"') &&
+      appLayoutTsx.indexOf('to="/docs"') > appLayoutTsx.indexOf('Cloud Sync') &&
+      appTsx.includes('path="/docs"') &&
+      appTsx.includes("const DocsPage = lazy(() => import('./pages/DocsPage')") &&
+      docsPageTsx.includes('docs-search-input') &&
+      docsPageTsx.includes('Frequently Asked Questions (FAQs)') &&
+      !microgreenRegex.test(docsPageTsx) &&
+      !/godown/i.test(docsPageTsx),
+    'Navbar Docs button must sit next to Cloud Sync and link to searchable Docs & FAQs page without Microgreens/Godown'
+  );
+  assert.ok(
+    supportTsx.includes('supportApi.askAssistant') &&
+      supportTsx.includes('id="support-ai-input"') &&
+      supportTsx.includes('Not Satisfied — Send to Admin Portal') &&
+      supportTsx.includes('Yes, this solved my issue') &&
+      apiIndexTs.includes('/support/docs') &&
+      apiIndexTs.includes('/support/assistant'),
+    'SupportPage must host Docs-grounded AI Chatbot with Admin Portal escalation flow'
+  );
+  totalAssertions += 2;
+  console.log('✓ [Test 3w] Navbar Docs, Searchable Docs & FAQs Page, and AI Support Chatbot verified');
 
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;

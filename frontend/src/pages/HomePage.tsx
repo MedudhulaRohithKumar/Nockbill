@@ -496,29 +496,40 @@ export const HomePage: React.FC = () => {
   const [publicQaResult, setPublicQaResult] = useState<PublicAgriQuestionResponse | null>(null);
   const lastCompositionEndRef = useRef<number | null>(null);
 
-  // Defer decorative background video until after initial page load to protect LCP & network budget
+  // Defer decorative background video until genuine desktop interaction to keep initial payload lean
   const [enableAmbientVideo, setEnableAmbientVideo] = useState<boolean>(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    if (window.innerWidth < 1024) return;
     const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-    const saveData = (navigator as any)?.connection?.saveData === true;
-    if (prefersReducedMotion || saveData) return;
+    const conn = (navigator as unknown as { connection?: { saveData?: boolean; effectiveType?: string } })?.connection;
+    const saveData = conn?.saveData === true;
+    const slowNet = ['slow-2g', '2g', '3g'].includes((conn?.effectiveType || '').toLowerCase());
+    if (prefersReducedMotion || saveData || slowNet) return;
 
-    let timerId: ReturnType<typeof setTimeout> | null = null;
-    const scheduleVideo = () => {
-      timerId = setTimeout(() => setEnableAmbientVideo(true), 1200);
+    let activated = false;
+    const activateVideo = () => {
+      if (activated) return;
+      activated = true;
+      setEnableAmbientVideo(true);
+      cleanup();
+    };
+    const onScroll = () => {
+      if (window.scrollY > 160) {
+        activateVideo();
+      }
+    };
+    const cleanup = () => {
+      window.removeEventListener('pointerdown', activateVideo);
+      window.removeEventListener('keydown', activateVideo);
+      window.removeEventListener('scroll', onScroll);
     };
 
-    if (document.readyState === 'complete') {
-      scheduleVideo();
-    } else {
-      window.addEventListener('load', scheduleVideo, { once: true });
-    }
-    return () => {
-      window.removeEventListener('load', scheduleVideo);
-      if (timerId) clearTimeout(timerId);
-    };
+    window.addEventListener('pointerdown', activateVideo, { passive: true, once: true });
+    window.addEventListener('keydown', activateVideo, { passive: true, once: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return cleanup;
   }, []);
 
   const scrollToDeckCard = (idx: number) => {
@@ -747,7 +758,7 @@ export const HomePage: React.FC = () => {
             alt="Sunny pastoral meadow hillside with soft cumulus clouds and gentle breeze"
             width={1920}
             height={1080}
-            decoding="sync"
+            decoding="async"
             {...({ fetchPriority: 'high' } as any)}
             className="absolute inset-0 w-full h-full object-cover object-center"
           />
@@ -835,146 +846,8 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* ─── CORE PILLARS OF NOCKBILL (Dedicated Section Below Hero Frame) ───────── */}
-      <section className="relative z-20 bg-gradient-to-b from-[#02180c] via-slate-900 to-slate-950 border-t border-emerald-900/40 border-b border-slate-800 py-14 sm:py-16 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-8">
-            <div className="flex items-center gap-2.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
-              <h2 className="font-mono text-xs sm:text-sm font-black text-white uppercase tracking-wider">
-                CORE PILLARS OF NOCKBILL
-              </h2>
-            </div>
-            <a
-              href="#platform-features"
-              className="font-mono text-[11px] sm:text-xs text-emerald-300 hover:text-white flex items-center gap-1 transition-colors group"
-            >
-              <span>browse all 23 modules</span>
-              <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
-            </a>
-          </div>
-
-          {/* 3 Compact 3D Pastoral Feature Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {/* Card 1: 3D POS Counter */}
-            <button
-              type="button"
-              onClick={() => scrollToDeckCard(0)}
-              className="group relative rounded-2xl overflow-hidden shadow-2xl bg-slate-900/95 transition-all duration-300 hover:-translate-y-1.5 hover:shadow-emerald-950/50 cursor-pointer border border-white/20 text-left w-full"
-            >
-              <div className="h-36 sm:h-40 w-full overflow-hidden relative bg-emerald-950/60">
-                <picture>
-                  <source srcSet="/images/pos_3d.webp" type="image/webp" />
-                  <img
-                    src="/images/pos_3d.jpg"
-                    alt="3D POS billing counter with 80mm thermal printer, barcode gun, and fertilizer sack in sunny pastoral meadow"
-                    width={800}
-                    height={450}
-                    loading="lazy"
-                    decoding="async"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                  />
-                </picture>
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent" />
-                <div className="absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-full bg-emerald-800 text-white border border-emerald-400/40 font-mono text-[9px] font-black uppercase shadow-xs">
-                  RETAIL CHECKOUT
-                </div>
-              </div>
-              <div className="p-4 bg-slate-900 border-t border-white/10">
-                <span className="font-mono text-[10px] text-emerald-300 uppercase tracking-wider font-bold block">
-                  Fast Counter POS
-                </span>
-                <h3 className="text-sm font-bold text-white line-clamp-1 group-hover:text-emerald-300 transition-colors mt-0.5">
-                  3-Second Rapid Billing &amp; 80mm ESC/POS
-                </h3>
-                <p className="text-xs text-slate-300 line-clamp-2 mt-1">
-                  Barcode gun scanning, split Cash + UPI payments in one receipt.
-                </p>
-              </div>
-            </button>
-
-            {/* Card 2: 3D Agri Doctor */}
-            <button
-              type="button"
-              onClick={() => {
-                const el = document.getElementById('agri-doctor-section');
-                if (el) el.scrollIntoView({ behavior: 'smooth' });
-              }}
-              className="group relative rounded-2xl overflow-hidden shadow-2xl bg-slate-900/95 transition-all duration-300 hover:-translate-y-1.5 hover:shadow-sky-950/50 cursor-pointer border border-white/20 text-left w-full"
-            >
-              <div className="h-36 sm:h-40 w-full overflow-hidden relative bg-emerald-950/60">
-                <picture>
-                  <source srcSet="/images/agri_doctor_3d.webp" type="image/webp" />
-                  <img
-                    src="/images/agri_doctor_3d.jpg"
-                    alt="3D Agri Doctor laboratory setup with modern microscope and leaf telemetry rings in sunny oak meadow"
-                    width={800}
-                    height={450}
-                    loading="lazy"
-                    decoding="async"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                  />
-                </picture>
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent" />
-                <div className="absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-full bg-sky-800 text-white border border-sky-400/40 font-mono text-[9px] font-black uppercase shadow-xs">
-                  AI TELEMETRY
-                </div>
-              </div>
-              <div className="p-4 bg-slate-900 border-t border-white/10">
-                <span className="font-mono text-[10px] text-sky-300 uppercase tracking-wider font-bold block">
-                  Crop Diagnostic Engine
-                </span>
-                <h3 className="text-sm font-bold text-white line-clamp-1 group-hover:text-sky-300 transition-colors mt-0.5">
-                  Agri Doctor &amp; Chemical Formulations
-                </h3>
-                <p className="text-xs text-slate-300 line-clamp-2 mt-1">
-                  Instant pest/disease diagnosis and approved spray dosage guidelines.
-                </p>
-              </div>
-            </button>
-
-            {/* Card 3: 3D Khata & Compliance */}
-            <button
-              type="button"
-              onClick={() => scrollToDeckCard(1)}
-              className="group relative rounded-2xl overflow-hidden shadow-2xl bg-slate-900/95 transition-all duration-300 hover:-translate-y-1.5 hover:shadow-amber-950/50 cursor-pointer border border-white/20 text-left w-full"
-            >
-              <div className="h-36 sm:h-40 w-full overflow-hidden relative bg-emerald-950/60">
-                <picture>
-                  <source srcSet="/images/compliance_3d.webp" type="image/webp" />
-                  <img
-                    src="/images/compliance_3d.jpg"
-                    alt="3D agricultural compliance emblem with Form O certificate, ledger book, rupee coin, and UPI smartphone in sunny meadow"
-                    width={800}
-                    height={450}
-                    loading="lazy"
-                    decoding="async"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                  />
-                </picture>
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent" />
-                <div className="absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-full bg-amber-300 text-slate-950 font-mono text-[9px] font-black uppercase shadow-xs">
-                  STATUTORY RECOVERY
-                </div>
-              </div>
-              <div className="p-4 bg-slate-900 border-t border-white/10">
-                <span className="font-mono text-[10px] text-amber-300 uppercase tracking-wider font-bold block">
-                  Statutory &amp; Credit Ledger
-                </span>
-                <h3 className="text-sm font-bold text-white line-clamp-1 group-hover:text-amber-300 transition-colors mt-0.5">
-                  Farmer Khata &amp; Form O Register
-                </h3>
-                <p className="text-xs text-slate-300 line-clamp-2 mt-1">
-                  WhatsApp payment reminders, shift handovers, and FCO Form O ledgers.
-                </p>
-              </div>
-            </button>
-          </div>
-        </div>
-      </section>
-
       {/* ─── COMPANY MISSION & VISION SECTION (Stats removed per user request) ─── */}
-      <section id="mission-vision" className="w-full py-16 px-4 sm:px-6 lg:px-8 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 transition-colors">
+      <section id="mission-vision" className="cv-auto w-full py-16 px-4 sm:px-6 lg:px-8 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 transition-colors">
         <div className="max-w-7xl mx-auto">
           <div className="text-center max-w-3xl mx-auto mb-12">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 font-mono text-xs uppercase tracking-widest font-black mb-3 border border-emerald-200 dark:border-emerald-700/60">
@@ -1094,11 +967,13 @@ export const HomePage: React.FC = () => {
             </div>
           </div>
 
-          {/* ─── INTERACTIVE STICKY STACKING CARDS CONTAINER ─────────────────── */}
-          <div className="relative space-y-8 sm:space-y-10 pb-8">
+          {/* ─── INTERACTIVE STICKY STACKED CARD SCROLLER ────────────────────── */}
+          <div className="relative space-y-10 sm:space-y-14 lg:space-y-20 pb-14">
             {STACKED_CARDS.map((card, cardIdx) => {
               const isSelected = activeCardIndex === cardIdx;
               const isStackedBehind = cardIdx < activeCardIndex;
+              const stackDepth = isStackedBehind ? Math.min(3, activeCardIndex - cardIdx) : 0;
+              const stackScale = isStackedBehind ? Number((1 - stackDepth * 0.022).toFixed(3)) : 1;
               return (
                 <div
                   key={card.id}
@@ -1106,31 +981,37 @@ export const HomePage: React.FC = () => {
                   ref={(el) => {
                     stackCardRefs.current[cardIdx] = el;
                   }}
-                  className="scroll-mt-24"
+                  className="scroll-mt-20"
                 >
                   <div
-                    style={{ '--stack-index': cardIdx, zIndex: 10 + cardIdx } as React.CSSProperties}
-                    className={`stacking-feature-card rounded-3xl border overflow-hidden ${
+                    style={
+                      {
+                        '--stack-index': cardIdx,
+                        zIndex: 10 + cardIdx,
+                        transform: `scale(${stackScale})`,
+                      } as React.CSSProperties
+                    }
+                    className={`stacking-feature-card rounded-3xl border origin-top overflow-hidden ${
                       isSelected
-                        ? `bg-white dark:bg-slate-900 shadow-2xl ${card.accentBorder} ring-2 ring-emerald-500/30 scale-100 opacity-100`
+                        ? `bg-white dark:bg-slate-900 shadow-2xl ${card.accentBorder} ring-2 ring-emerald-500/35 opacity-100`
                         : isStackedBehind
-                        ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-lg md:scale-[0.985] opacity-95'
-                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 shadow-md scale-100 opacity-100'
+                        ? 'bg-white/95 dark:bg-slate-900/95 border-slate-200 dark:border-slate-800 shadow-xl opacity-95'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 shadow-lg opacity-100'
                     }`}
                   >
-                    {/* Card Header Banner */}
+                    {/* Stacked Card Header Strip (Peeks cleanly when tucked behind newer cards) */}
                     <button
                       type="button"
                       onClick={() => scrollToDeckCard(cardIdx)}
-                      className={`stacking-deck-header w-full text-left p-4 sm:p-6 flex items-center justify-between cursor-pointer border-b transition-colors ${
+                      className={`stacking-deck-header w-full text-left px-4 py-3.5 sm:px-5 sm:py-4 flex items-center justify-between cursor-pointer border-b transition-colors ${
                         isSelected
                           ? 'bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 text-white border-emerald-800/60'
                           : 'bg-gradient-to-r from-slate-800 via-slate-900 to-emerald-950/90 text-white border-slate-700/80 hover:from-slate-900 hover:via-emerald-950 hover:to-slate-900'
                       }`}
                     >
-                      <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
+                      <div className="flex items-center gap-3 min-w-0">
                         <div
-                          className={`w-9 h-9 rounded-xl flex items-center justify-center font-mono font-black text-sm shrink-0 shadow-sm ${
+                          className={`w-8 h-8 rounded-xl flex items-center justify-center font-mono font-black text-xs shrink-0 shadow-sm ${
                             isSelected
                               ? 'bg-emerald-400 text-emerald-950'
                               : 'bg-emerald-900 text-emerald-200 border border-emerald-500/40'
@@ -1139,67 +1020,63 @@ export const HomePage: React.FC = () => {
                           {card.index}
                         </div>
                         <div className="min-w-0">
-                          <h3 className="text-sm sm:text-lg font-bold tracking-tight text-white">
+                          <h3 className="text-sm sm:text-base font-bold tracking-tight text-white truncate">
                             {card.title}
                           </h3>
-                          <p className="text-xs mt-0.5 text-emerald-200/90 line-clamp-2 sm:line-clamp-1">
+                          <p className="text-[11px] text-emerald-200/85 truncate">
                             {card.subtitle}
                           </p>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0 ml-2">
-                        <span className="text-[11px] font-mono font-bold px-2.5 py-1 rounded-full hidden sm:inline bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
+                        <span className="text-[10px] font-mono font-bold px-2.5 py-0.5 rounded-full hidden sm:inline bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
                           {card.features.length} Modules
                         </span>
                       </div>
                     </button>
 
-                    {/* Open Scroll-Readable Subcategory Cards (3D Tilt-In on Scroll, Zero Clicking Needed) */}
-                    <div className="p-4 sm:p-6 bg-white dark:bg-slate-900 grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
+                    {/* Compact Stacked Body: Scannable Multi-Column Tilt Tiles */}
+                    <div className="p-3.5 sm:p-4 bg-white dark:bg-slate-900 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
                       {card.features.map((feat, fIdx) => (
                         <article
                           key={feat.id}
-                          style={{ '--tilt-delay': `${Math.min(fIdx, 4) * 55}ms` } as React.CSSProperties}
-                          className="feature-tilt-card rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/85 dark:bg-slate-800/85 p-4 sm:p-5 flex flex-col justify-between gap-3 shadow-xs hover:shadow-md hover:border-emerald-300 dark:hover:border-emerald-600/70"
+                          style={{ '--tilt-delay': `${Math.min(fIdx, 4) * 45}ms` } as React.CSSProperties}
+                          className="feature-tilt-card rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/85 dark:bg-slate-800/85 p-3 flex flex-col justify-between gap-2 shadow-xs hover:shadow-md hover:border-emerald-300 dark:hover:border-emerald-600/70"
                         >
-                          <div className="space-y-2.5">
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-mono text-[11px] font-black text-emerald-800 dark:text-emerald-300 bg-emerald-100/80 dark:bg-emerald-950 px-2 py-0.5 rounded-md">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-mono text-[10px] font-black text-emerald-800 dark:text-emerald-300 bg-emerald-100/80 dark:bg-emerald-950 px-1.5 py-0.5 rounded">
                                   {feat.code}
                                 </span>
-                                <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${feat.badgeColor}`}>
+                                <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-full border ${feat.badgeColor}`}>
                                   {feat.badge}
                                 </span>
                                 {feat.gstRate && (
-                                  <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/90 text-emerald-900 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700/60">
+                                  <span className="text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/90 text-emerald-900 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700/60">
                                     GST: {feat.gstRate}
                                   </span>
                                 )}
                                 {feat.shortcut && (
-                                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100">
+                                  <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100">
                                     {feat.shortcut}
                                   </span>
                                 )}
                               </div>
-                              <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
                             </div>
 
-                            <h4 className="text-base font-extrabold text-slate-900 dark:text-white leading-snug">
+                            <h4 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white leading-snug">
                               {feat.name}
                             </h4>
 
-                            <p className="text-xs sm:text-[13px] font-medium text-slate-800 dark:text-slate-200 leading-relaxed">
+                            <p className="text-[11px] text-slate-700 dark:text-slate-300 leading-snug line-clamp-2">
                               {feat.summary}
-                            </p>
-
-                            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                              {feat.detail}
                             </p>
                           </div>
 
-                          <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-700/70 flex items-center justify-between gap-2 text-[11px]">
+                          <div className="pt-1.5 border-t border-slate-200/80 dark:border-slate-700/70 flex items-center justify-between gap-2 text-[10px]">
                             <code className="font-mono text-slate-600 dark:text-emerald-300 font-semibold truncate">
                               {feat.path}
                             </code>
@@ -1219,7 +1096,7 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* ─── PUBLIC AGRI DOCTOR ADVISORY & UPCOMING AI INTEGRATION ───────────── */}
-      <section id="agri-doctor-section" className="w-full py-20 px-4 sm:px-6 lg:px-8 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 transition-colors">
+      <section id="agri-doctor-section" className="cv-auto w-full py-20 px-4 sm:px-6 lg:px-8 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 transition-colors">
         <div className="max-w-7xl mx-auto">
           {/* Section Heading */}
           <div className="text-center max-w-3xl mx-auto mb-12">
@@ -1563,7 +1440,7 @@ export const HomePage: React.FC = () => {
       </main>
 
       {/* ─── PUBLIC FOOTER (STRICTLY NOCKBILL) ─────────────────────────────────── */}
-      <footer className="w-full bg-emerald-950 text-slate-100 pt-16 pb-12 border-t border-white/10">
+      <footer className="cv-auto w-full bg-emerald-950 text-slate-100 pt-16 pb-12 border-t border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-8 pb-12 border-b border-white/10">
             <div className="md:col-span-1">

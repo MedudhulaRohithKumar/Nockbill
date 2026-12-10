@@ -6,9 +6,8 @@ import { ToastProvider } from './context/ToastContext';
 import { ModulePermissionKey } from './types';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { OrbitalLoader } from './components/common/OrbitalLoader';
-import { HomePage } from './pages/HomePage';
-
-// Route-level code splitting: keep initial landing page lightweight and fast
+// Route-level code splitting: keep initial entry bundle lightweight across all routes
+const HomePage = lazy(() => import('./pages/HomePage').then(m => ({ default: m.HomePage })));
 const AppLayout = lazy(() => import('./components/layout/AppLayout').then(m => ({ default: m.AppLayout })));
 const LoginPage = lazy(() => import('./pages/LoginPage').then(m => ({ default: m.LoginPage })));
 const RegisterPage = lazy(() => import('./pages/RegisterPage').then(m => ({ default: m.RegisterPage })));
@@ -27,6 +26,7 @@ const KhataPage = lazy(() => import('./pages/KhataPage').then(m => ({ default: m
 const MarketingPage = lazy(() => import('./pages/MarketingPage').then(m => ({ default: m.MarketingPage })));
 const FarmersInfoPage = lazy(() => import('./pages/FarmersInfoPage').then(m => ({ default: m.FarmersInfoPage })));
 const SupportPage = lazy(() => import('./pages/SupportPage').then(m => ({ default: m.SupportPage })));
+const DocsPage = lazy(() => import('./pages/DocsPage').then(m => ({ default: m.DocsPage })));
 
 const RouteLoading: React.FC = () => (
   <OrbitalLoader
@@ -168,6 +168,10 @@ const ROUTE_META: Record<string, { title: string; description: string }> = {
     title: 'Support Desk — NockBill Solutions',
     description: 'Raise a support request or chat directly with NockBill platform support team.',
   },
+  '/docs': {
+    title: 'Docs & FAQs — NockBill Solutions',
+    description: 'Step-by-step documentation, how-to guides, shortcuts, and FAQs for every NockBill ERP feature.',
+  },
 };
 
 const RouteMetaSync: React.FC = () => {
@@ -225,6 +229,7 @@ export const App: React.FC = () => {
                   <Route path="/leaderboard" element={<PermissionRoute permission="reports"><LeaderboardPage /></PermissionRoute>} />
                   <Route path="/analytics" element={<PermissionRoute permission="reports"><AnalyticsPage /></PermissionRoute>} />
                   <Route path="/support" element={<ErrorBoundary><SupportPage /></ErrorBoundary>} />
+                  <Route path="/docs" element={<ErrorBoundary><DocsPage /></ErrorBoundary>} />
                   <Route path="/settings" element={<PermissionRoute ownerOnly><SettingsPage /></PermissionRoute>} />
                 </Route>
 

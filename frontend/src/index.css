@@ -57,24 +57,20 @@
 
 /* Stacking scroll cards & 3D tilt-in reveal for Landing Page Platform Features */
 .stacking-feature-card {
-  position: relative;
-  transition: transform 0.3s ease, opacity 0.3s ease, box-shadow 0.3s ease;
+  position: sticky;
+  top: calc(4.25rem + var(--stack-index, 0) * 0.7rem);
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease, box-shadow 0.3s ease;
   will-change: transform;
 }
 
 .stacking-deck-header {
-  position: sticky;
-  top: 4.1rem;
+  position: relative;
   z-index: 20;
 }
 
 @media (min-width: 768px) {
   .stacking-feature-card {
-    position: sticky;
     top: calc(4.75rem + var(--stack-index, 0) * 1.15rem);
-  }
-  .stacking-deck-header {
-    position: static;
   }
 }
 
@@ -88,11 +84,17 @@
 .feature-tilt-card.is-visible {
   opacity: 1;
   transform: perspective(900px) rotateX(0deg) translateY(0) scale(1);
+  will-change: auto;
   transition:
     transform 0.55s cubic-bezier(0.22, 1, 0.36, 1) var(--tilt-delay, 0ms),
     opacity 0.45s ease var(--tilt-delay, 0ms),
     box-shadow 0.25s ease,
     border-color 0.25s ease;
+}
+
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 760px;
 }
 
 @media (hover: hover) {
@@ -101,25 +103,34 @@
   }
 }
 
-/* Overview Dashboard Skeleton Shimmer */
+/* Overview Dashboard Skeleton Shimmer (GPU-composited transform) */
 @keyframes skeletonShimmer {
-  0% {
-    background-position: 200% 0;
-  }
   100% {
-    background-position: -200% 0;
+    transform: translateX(100%);
   }
 }
 
 .skeleton-shimmer {
-  background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
-  background-size: 200% 100%;
+  position: relative;
+  overflow: hidden;
+  background-color: #e2e8f0;
+}
+
+.skeleton-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
   animation: skeletonShimmer 1.45s ease-in-out infinite;
 }
 
 .dark .skeleton-shimmer {
-  background: linear-gradient(90deg, #1e293b 25%, #334155 50%, #1e293b 75%);
-  background-size: 200% 100%;
+  background-color: #1e293b;
+}
+
+.dark .skeleton-shimmer::after {
+  background: linear-gradient(90deg, transparent, rgba(148, 163, 184, 0.18), transparent);
 }
 
 /* Interactive Namaskaram Farmer Animations */
@@ -150,6 +161,50 @@
   transform-origin: center 70%;
 }
 
+/* Interactive 3D Namaskaram Farmer Companion keyframes */
+@keyframes farmerOrbitSpin {
+  0% {
+    transform: rotateX(74deg) rotateZ(0deg);
+  }
+  100% {
+    transform: rotateX(74deg) rotateZ(360deg);
+  }
+}
+
+@keyframes farmerGrainPulse {
+  0%, 100% {
+    transform: translate3d(0, 0, 28px) scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translate3d(0, -6px, 42px) scale(1.12);
+    opacity: 1;
+  }
+}
+
+.farmer-3d-stage {
+  perspective: 1100px;
+}
+
+.farmer-3d-card {
+  transform-style: preserve-3d;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.farmer-3d-orbit-ring {
+  transform-style: preserve-3d;
+  animation: farmerOrbitSpin 16s linear infinite;
+}
+
+.farmer-3d-spark {
+  animation: farmerGrainPulse 3.2s ease-in-out infinite;
+}
+
+.farmer-3d-feather-mask {
+  -webkit-mask-image: radial-gradient(ellipse 68% 68% at 50% 48%, #000 54%, rgba(0, 0, 0, 0.65) 72%, transparent 94%);
+  mask-image: radial-gradient(ellipse 68% 68% at 50% 48%, #000 54%, rgba(0, 0, 0, 0.65) 72%, transparent 94%);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .stacking-feature-card {
     transition: none;
@@ -160,9 +215,11 @@
     transform: none;
     transition: none;
   }
-  .skeleton-shimmer,
+  .skeleton-shimmer::after,
   .animate-farmer-float,
-  .animate-farmer-bow {
+  .animate-farmer-bow,
+  .farmer-3d-orbit-ring,
+  .farmer-3d-spark {
     animation: none;
   }
 }

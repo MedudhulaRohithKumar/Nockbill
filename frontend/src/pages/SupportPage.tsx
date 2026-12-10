@@ -1,5 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
+  ArrowRight,
+  BookOpen,
+  Bot,
   CheckCircle2,
   Clock,
   LifeBuoy,
@@ -9,15 +13,31 @@ import {
   RefreshCw,
   Search,
   Send,
+  ShieldAlert,
   ShieldCheck,
+  Sparkles,
+  ThumbsUp,
   X,
 } from 'lucide-react';
 import { getErrorMessage, supportApi } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useShop } from '../context/ShopContext';
 import { useToast } from '../context/ToastContext';
-import { SupportTicket } from '../types';
+import {
+  SupportAssistantResponse,
+  SupportAssistantSuggestedTicket,
+  SupportAssistantTurn,
+  SupportTicket,
+} from '../types';
 import { sanitizePhoneInput } from '../utils/formatters';
+
+interface ChatMessageItem {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  response?: SupportAssistantResponse;
+  satisfaction?: 'solved' | 'escalated';
+}
 
 type TicketStatusFilter = 'ALL' | 'OPEN' | 'IN_PROGRESS' | 'WAITING_ON_CUSTOMER' | 'RESOLVED';
 
@@ -107,6 +127,100 @@ export const SupportPage: React.FC = () => {
   // Reply state
   const [replyText, setReplyText] = useState('');
   const [sendingReply, setSendingReply] = useState(false);
+
+  // Docs-grounded AI Support Chatbot state
+  const [quickPrompts, setQuickPrompts] = useState<string[]>([
+    'How do I take Cash + UPI + Partial Khata split payment on one bill?',
+    'How does Park / Hold Bill (F9) multi-cart work?',
+    'How do automatic WhatsApp invoice PDFs and non-WhatsApp numbers work?',
+    'How do I export Tally Prime XML or Busy Excel for my CA?',
+  ]);
+  const [chatMessages, setChatMessages] = useState<ChatMessageItem[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [askingAi, setAskingAi] = useState(false);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    supportApi
+      .getDocs()
+      .then((docs) => {
+        if (active && Array.isArray(docs.quick_prompts) && docs.quick_prompts.length > 0) {
+          setQuickPrompts(docs.quick_prompts.slice(0, 5));
+        }
+      })
+      .catch(() => {
+        // Fallback quick prompts remain active
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [chatMessages, askingAi]);
+
+  const askSupportChatbot = async (rawQuestion: string) => {
+    const cleanQ = rawQuestion.trim();
+    if (cleanQ.length < 3 || askingAi) {
+      if (cleanQ.length < 3) {
+        showToast('Please enter at least 3 characters to ask NockBill AI Support.', 'warning');
+      }
+      return;
+    }
+
+    const userMsg: ChatMessageItem = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      content: cleanQ,
+    };
+    const historyForApi: SupportAssistantTurn[] = chatMessages.slice(-6).map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
+
+    setChatMessages((prev) => [...prev, userMsg]);
+    setChatInput('');
+    setAskingAi(true);
+
+    try {
+      const aiRes = await supportApi.askAssistant(cleanQ, historyForApi);
+      const botMsg: ChatMessageItem = {
+        id: `a-${Date.now()}`,
+        role: 'assistant',
+        content: aiRes.answer,
+        response: aiRes,
+      };
+      setChatMessages((prev) => [...prev, botMsg]);
+    } catch (err) {
+      showToast(getErrorMessage(err, 'AI Support Assistant is unavailable right now.'), 'error');
+    } finally {
+      setAskingAi(false);
+    }
+  };
+
+  const handleMarkChatSolved = (msgId: string) => {
+    setChatMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, satisfaction: 'solved' } : m))
+    );
+    showToast('Glad that helped! Let us know anytime if you need anything else.', 'success');
+  };
+
+  const handleEscalateFromChat = (msgId: string, suggested?: SupportAssistantSuggestedTicket) => {
+    setChatMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, satisfaction: 'escalated' } : m))
+    );
+    if (suggested) {
+      setSubject(suggested.subject || 'Assistance needed from Support Team');
+      setCategory(suggested.category || 'OTHER');
+      setPriority(suggested.priority || 'MEDIUM');
+      setDescription(suggested.description || '');
+    }
+    setShowCreateModal(true);
+  };
 
   useEffect(() => {
     const defaultPhone = sanitizePhoneInput(user?.phone || settings.phone || '');
@@ -228,7 +342,14 @@ export const SupportPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/docs"
+            className="px-3 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 flex items-center gap-1.5"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Docs &amp; FAQs</span>
+          </Link>
           <button
             type="button"
             onClick={() => void loadTickets()}
@@ -248,6 +369,208 @@ export const SupportPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Docs-Grounded AI Support Chatbot + Escalation Bar */}
+      <section
+        aria-label="NockBill AI Support Chatbot"
+        className="rounded-2xl border border-emerald-300/70 dark:border-emerald-800/70 bg-gradient-to-br from-emerald-50/80 via-white to-slate-50 dark:from-emerald-950/40 dark:via-slate-900 dark:to-slate-950 p-4 sm:p-5 shadow-xs space-y-3.5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-emerald-700 text-white flex items-center justify-center shadow-xs shrink-0">
+              <Bot className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-sm sm:text-base font-black text-on-surface dark:text-white">
+                  NockBill AI Support Assistant
+                </h2>
+                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase bg-emerald-100 text-emerald-800 dark:bg-emerald-900/70 dark:text-emerald-200 border border-emerald-300/70 dark:border-emerald-700">
+                  Docs &amp; FAQ Grounded
+                </span>
+              </div>
+              <p className="text-[11px] sm:text-xs text-on-surface-variant dark:text-slate-400">
+                Ask how any NockBill feature works — if you are still not satisfied, escalate straight to the Admin Portal in 1 click.
+              </p>
+            </div>
+          </div>
+
+          <Link
+            to="/docs"
+            className="self-start sm:self-auto text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:underline inline-flex items-center gap-1 shrink-0"
+          >
+            <span>Browse Full Docs</span>
+            <ArrowRight className="w-3 h-3" />
+          </Link>
+        </div>
+
+        {/* Quick Question Starter Chips */}
+        <div className="flex flex-wrap gap-1.5">
+          {quickPrompts.map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              disabled={askingAi}
+              onClick={() => void askSupportChatbot(prompt)}
+              className="px-2.5 py-1 rounded-full bg-white dark:bg-slate-800 border border-emerald-200 dark:border-slate-700 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 hover:border-emerald-500 hover:bg-emerald-50 dark:hover:bg-slate-700 transition-colors cursor-pointer disabled:opacity-50 text-left"
+            >
+              <Sparkles className="w-3 h-3 inline mr-1 text-emerald-600 dark:text-emerald-400" />
+              {prompt}
+            </button>
+          ))}
+        </div>
+
+        {/* Conversation Feed */}
+        {chatMessages.length > 0 && (
+          <div
+            ref={chatScrollRef}
+            className="max-h-96 overflow-y-auto space-y-3 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-outline-variant/30 dark:border-slate-800 p-3.5"
+          >
+            {chatMessages.map((msg) => (
+              <div
+                key={msg.id}
+                className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
+              >
+                <div
+                  className={`max-w-[92%] sm:max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs space-y-2 ${
+                    msg.role === 'user'
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'bg-surface-container-low dark:bg-slate-800 border border-outline-variant/25 dark:border-slate-700 text-on-surface dark:text-slate-100'
+                  }`}
+                >
+                  <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+
+                  {msg.response?.steps && msg.response.steps.length > 0 && (
+                    <div className="rounded-xl bg-white/80 dark:bg-slate-900/70 border border-emerald-200/70 dark:border-slate-700 p-2.5 space-y-1">
+                      <span className="text-[10px] font-mono font-bold uppercase text-emerald-800 dark:text-emerald-300 block">
+                        Step-by-Step Guide
+                      </span>
+                      <ol className="list-decimal list-inside space-y-1 text-[11px] text-on-surface dark:text-slate-200">
+                        {msg.response.steps.map((st, idx) => (
+                          <li key={`${msg.id}-s-${idx}`} className="leading-snug">
+                            {st}
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
+
+                  {msg.response?.ticket_status_snapshot && msg.response.ticket_status_snapshot.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      {msg.response.ticket_status_snapshot.map((tkt) => (
+                        <div
+                          key={tkt.id}
+                          className="rounded-lg bg-white dark:bg-slate-900 border border-outline-variant/30 dark:border-slate-700 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <span className="font-mono font-bold text-primary">{tkt.ticket_number}</span>
+                          <span className="truncate flex-1">{tkt.subject}</span>
+                          <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                            {tkt.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {msg.response?.matched_docs && msg.response.matched_docs.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <span className="text-[10px] font-bold text-on-surface-variant dark:text-slate-400">
+                        Related Docs:
+                      </span>
+                      {msg.response.matched_docs.map((doc) => (
+                        <Link
+                          key={doc.id}
+                          to={`/docs?article=${doc.id}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100/80 dark:bg-emerald-950/70 text-[10px] font-bold text-emerald-800 dark:text-emerald-300 hover:underline"
+                        >
+                          <BookOpen className="w-2.5 h-2.5" />
+                          <span>{doc.title}</span>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+
+                  {msg.role === 'assistant' && msg.response && (
+                    <div className="pt-2 border-t border-outline-variant/25 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-2">
+                      {msg.satisfaction === 'solved' ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Glad this solved your question!</span>
+                        </span>
+                      ) : msg.satisfaction === 'escalated' ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          <span>Ticket draft opened for NockBill Admin Portal</span>
+                        </span>
+                      ) : (
+                        <>
+                          <span className="text-[10px] font-semibold text-on-surface-variant dark:text-slate-400">
+                            Did this solve your issue?
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleMarkChatSolved(msg.id)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-950/70 dark:hover:bg-emerald-900 text-emerald-900 dark:text-emerald-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <ThumbsUp className="w-3 h-3" />
+                              <span>Yes, this solved my issue</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleEscalateFromChat(msg.id, msg.response?.suggested_ticket)}
+                              className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer shadow-xs"
+                            >
+                              <ShieldAlert className="w-3 h-3" />
+                              <span>Not Satisfied — Send to Admin Portal</span>
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+            {askingAi && (
+              <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                <span>Searching NockBill Docs &amp; FAQs...</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Chat Question Form */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void askSupportChatbot(chatInput);
+          }}
+          className="flex flex-col sm:flex-row gap-2"
+        >
+          <label htmlFor="support-ai-input" className="sr-only">
+            Ask NockBill AI Support Assistant a question
+          </label>
+          <input
+            id="support-ai-input"
+            type="text"
+            maxLength={1000}
+            value={chatInput}
+            onChange={(e) => setChatInput(e.target.value)}
+            placeholder="Ask anything from NockBill Docs (e.g., How to enable auto WhatsApp invoice PDF or Tally export?)..."
+            className="flex-1 h-10 px-3.5 rounded-xl border border-emerald-300/80 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-on-surface dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+          <button
+            type="submit"
+            disabled={askingAi || chatInput.trim().length < 3}
+            className="h-10 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>{askingAi ? 'Thinking...' : 'Ask AI Support'}</span>
+          </button>
+        </form>
+      </section>
 
       {/* Summary & Filters */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

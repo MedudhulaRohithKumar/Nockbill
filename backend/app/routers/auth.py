@@ -1309,7 +1309,7 @@ def logout(
         ))
         db.commit()
     clear_auth_cookie(response)
-    response.headers["Clear-Site-Data"] = '"cookies", "storage", "cache"'
+    response.headers["Clear-Site-Data"] = '"cookies", "storage"'
     return {"success": True, "message": "Successfully logged out"}
 
 

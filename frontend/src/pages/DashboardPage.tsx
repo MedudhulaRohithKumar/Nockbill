@@ -110,8 +110,20 @@ export const DashboardPage: React.FC = () => {
   } | null>(null);
   const [advisories, setAdvisories] = useState<AgriDoctorAdvisory[]>([]);
 
-  const [isLoading, setIsLoading] = useState(true);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [salesLoading, setSalesLoading] = useState(true);
+  const [expiryLoading, setExpiryLoading] = useState(true);
+  const [productsLoading, setProductsLoading] = useState(true);
+  const [khataLoading, setKhataLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // ─── MODAL CONTROLS ─────────────────────────────────────────────────────────
   const [isScannerOpen, setIsScannerOpen] = useState(false);
@@ -157,47 +169,111 @@ export const DashboardPage: React.FC = () => {
   // ─── EXPIRY FILTER STATE ───────────────────────────────────────────────────
   const [expiryFilter, setExpiryFilter] = useState<'critical' | 'all'>('critical');
 
-  // ─── DATA FETCHING ─────────────────────────────────────────────────────────
-  const fetchAllData = async () => {
-    setIsLoading(true);
+  // ─── PROGRESSIVE PARALLEL DATA FETCHING ──────────────────────────────────
+  const fetchAllData = () => {
+    setSummaryLoading(true);
+    setSalesLoading(true);
+    setExpiryLoading(true);
+    setProductsLoading(true);
+    setKhataLoading(true);
     setLoadError(null);
-    try {
-      const [dashRes, salesRes, expiryRes, productsRes, khataRes, advRes] =
-        await Promise.allSettled([
-          reportsApi.getDashboard(),
-          salesApi.getAll({ limit: 5 }),
-          inventoryApi.getNearExpiry(60),
-          productsApi.getAll({ limit: 300 }),
-          khataApi.listCustomers(),
-          agriDoctorApi.getAdvisories(),
-        ]);
 
-      if (dashRes.status === 'fulfilled') {
-        setSummary(dashRes.value);
-      }
-      if (salesRes.status === 'fulfilled') {
-        setRecentSales(Array.isArray(salesRes.value) ? salesRes.value : []);
-      }
-      if (expiryRes.status === 'fulfilled') {
-        setNearExpiryProducts(Array.isArray(expiryRes.value) ? expiryRes.value : []);
-      }
-      if (productsRes.status === 'fulfilled') {
-        setAllProducts(Array.isArray(productsRes.value) ? productsRes.value : []);
-      }
-      if (khataRes.status === 'fulfilled') {
-        setKhataSummary({
-          total_customers: khataRes.value.total_customers || 0,
-          total_outstanding_udhar: khataRes.value.total_outstanding_udhar || 0,
-        });
-      }
-      if (advRes.status === 'fulfilled') {
-        setAdvisories(Array.isArray(advRes.value) ? advRes.value : []);
-      }
-    } catch (err) {
-      setLoadError(getErrorMessage(err, 'Failed to sync live store telemetry.'));
-    } finally {
-      setIsLoading(false);
-    }
+    const dashPromise = reportsApi
+      .getDashboard()
+      .then((dash) => {
+        if (!isMountedRef.current) return;
+        setSummary(dash);
+        if (Array.isArray(dash?.recent_sales) && dash.recent_sales.length > 0) {
+          setRecentSales((prev) => (prev.length === 0 ? dash.recent_sales : prev));
+          setSalesLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!isMountedRef.current) return;
+        setLoadError(getErrorMessage(err, 'Failed to sync live store telemetry.'));
+      })
+      .finally(() => {
+        if (isMountedRef.current) setSummaryLoading(false);
+      });
+
+    const salesPromise = salesApi
+      .getAll({ limit: 5 })
+      .then((sales) => {
+        if (isMountedRef.current) {
+          setRecentSales(Array.isArray(sales) ? sales : []);
+        }
+      })
+      .catch(() => {
+        // Handled cleanly via empty state fallback
+      })
+      .finally(() => {
+        if (isMountedRef.current) setSalesLoading(false);
+      });
+
+    const expiryPromise = inventoryApi
+      .getNearExpiry(60)
+      .then((expiry) => {
+        if (isMountedRef.current) {
+          setNearExpiryProducts(Array.isArray(expiry) ? expiry : []);
+        }
+      })
+      .catch(() => {
+        // Handled cleanly via empty state fallback
+      })
+      .finally(() => {
+        if (isMountedRef.current) setExpiryLoading(false);
+      });
+
+    const productsPromise = productsApi
+      .getAll({ limit: 120 })
+      .then((prods) => {
+        if (isMountedRef.current) {
+          setAllProducts(Array.isArray(prods) ? prods : []);
+        }
+      })
+      .catch(() => {
+        // Handled cleanly via empty state fallback
+      })
+      .finally(() => {
+        if (isMountedRef.current) setProductsLoading(false);
+      });
+
+    const khataPromise = khataApi
+      .listCustomers()
+      .then((khata) => {
+        if (isMountedRef.current) {
+          setKhataSummary({
+            total_customers: khata.total_customers || 0,
+            total_outstanding_udhar: khata.total_outstanding_udhar || 0,
+          });
+        }
+      })
+      .catch(() => {
+        // Handled cleanly via empty state fallback
+      })
+      .finally(() => {
+        if (isMountedRef.current) setKhataLoading(false);
+      });
+
+    const advisoriesPromise = agriDoctorApi
+      .getAdvisories()
+      .then((adv) => {
+        if (isMountedRef.current) {
+          setAdvisories(Array.isArray(adv) ? adv : []);
+        }
+      })
+      .catch(() => {
+        // Handled cleanly via empty state fallback
+      });
+
+    return Promise.allSettled([
+      dashPromise,
+      salesPromise,
+      expiryPromise,
+      productsPromise,
+      khataPromise,
+      advisoriesPromise,
+    ]);
   };
 
   useEffect(() => {
@@ -606,14 +682,14 @@ export const DashboardPage: React.FC = () => {
                   />
                 </div>
                 <div className="mt-0.5 text-lg sm:text-xl font-black text-white font-mono">
-                  {isLoading && !summary ? (
+                  {summaryLoading && !summary ? (
                     <SkeletonBlock className="h-6 w-24 opacity-45" />
                   ) : (
                     `₹${formatCurrency(summary?.today_sales || 0, 0)}`
                   )}
                 </div>
                 <div className="text-[11px] text-emerald-200">
-                  {isLoading && !summary ? (
+                  {summaryLoading && !summary ? (
                     <SkeletonBlock className="h-3.5 w-16 opacity-35 mt-1" />
                   ) : (
                     `${summary?.today_bills || 0} bills today`
@@ -631,7 +707,7 @@ export const DashboardPage: React.FC = () => {
                   />
                 </div>
                 <div className="mt-0.5 text-lg sm:text-xl font-black text-white font-mono">
-                  {isLoading && !summary ? (
+                  {summaryLoading && !summary ? (
                     <SkeletonBlock className="h-6 w-28 opacity-45" />
                   ) : (
                     `₹${formatCurrency(summary?.month_sales || 0, 0)}`
@@ -653,14 +729,14 @@ export const DashboardPage: React.FC = () => {
                   />
                 </div>
                 <div className="mt-0.5 text-lg sm:text-xl font-black text-white font-mono">
-                  {isLoading && !summary ? (
+                  {summaryLoading && !summary ? (
                     <SkeletonBlock className="h-6 w-28 opacity-45" />
                   ) : (
                     `₹${formatCurrency(summary?.total_inventory_value || 0, 0)}`
                   )}
                 </div>
                 <div className="text-[11px] text-emerald-200">
-                  {isLoading && !summary ? (
+                  {summaryLoading && !summary ? (
                     <SkeletonBlock className="h-3.5 w-24 opacity-35 mt-1" />
                   ) : (
                     `${summary?.low_stock_count || 0} items low on stock`
@@ -680,14 +756,14 @@ export const DashboardPage: React.FC = () => {
                   />
                 </div>
                 <div className="mt-0.5 text-lg sm:text-xl font-black text-white font-mono">
-                  {isLoading && !khataSummary ? (
+                  {khataLoading && !khataSummary ? (
                     <SkeletonBlock className="h-6 w-24 opacity-45" />
                   ) : (
                     `₹${formatCurrency(khataSummary?.total_outstanding_udhar || 0, 0)}`
                   )}
                 </div>
                 <div className="text-[11px] text-emerald-200">
-                  {isLoading && !khataSummary ? (
+                  {khataLoading && !khataSummary ? (
                     <SkeletonBlock className="h-3.5 w-24 opacity-35 mt-1" />
                   ) : (
                     `${khataSummary?.total_customers || 0} Registered Growers`
@@ -719,7 +795,7 @@ export const DashboardPage: React.FC = () => {
               </div>
             </div>
             <div className="flex items-baseline gap-2">
-              {isLoading && !summary ? (
+              {summaryLoading && !summary ? (
                 <SkeletonBlock className="h-8 w-36" />
               ) : (
                 <>
@@ -733,7 +809,7 @@ export const DashboardPage: React.FC = () => {
               )}
             </div>
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              {isLoading && !summary ? (
+              {summaryLoading && !summary ? (
                 <SkeletonBlock className="h-3.5 w-32 mt-1" />
               ) : (
                 <>
@@ -776,7 +852,7 @@ export const DashboardPage: React.FC = () => {
               </div>
             </div>
             <div className="flex items-baseline gap-2">
-              {isLoading && allProducts.length === 0 ? (
+              {expiryLoading && productsLoading && displayedExpiryProducts.length === 0 ? (
                 <SkeletonBlock className="h-8 w-28" />
               ) : (
                 <>
@@ -790,7 +866,7 @@ export const DashboardPage: React.FC = () => {
               )}
             </div>
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              {isLoading && allProducts.length === 0 ? (
+              {expiryLoading && productsLoading && displayedExpiryProducts.length === 0 ? (
                 <SkeletonBlock className="h-3.5 w-36 mt-1" />
               ) : (
                 <>Value at Risk: <strong className="text-slate-800 dark:text-slate-200">₹{formatCurrency(valueAtRisk, 2)}</strong></>
@@ -825,7 +901,7 @@ export const DashboardPage: React.FC = () => {
               </div>
             </div>
             <div className="flex items-baseline gap-2">
-              {isLoading && !khataSummary ? (
+              {khataLoading && !khataSummary ? (
                 <SkeletonBlock className="h-8 w-32" />
               ) : (
                 <>
@@ -865,7 +941,7 @@ export const DashboardPage: React.FC = () => {
               </div>
             </div>
             <div className="flex items-center justify-between text-xs">
-              {isLoading && allProducts.length === 0 ? (
+              {productsLoading && allProducts.length === 0 ? (
                 <SkeletonBlock className="h-8 w-32" />
               ) : (
                 <>
@@ -1402,7 +1478,7 @@ export const DashboardPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {isLoading && displayedExpiryProducts.length === 0 ? (
+                  {expiryLoading && displayedExpiryProducts.length === 0 ? (
                     [1, 2, 3].map((rowIdx) => (
                       <tr key={`exp-skel-${rowIdx}`}>
                         <td className="py-3 px-3"><SkeletonBlock className="h-4 w-32" /></td>
@@ -1597,7 +1673,7 @@ export const DashboardPage: React.FC = () => {
 
             {/* List of Recent Sales */}
             <div className="mt-4 space-y-3">
-              {isLoading && recentSales.length === 0 ? (
+              {salesLoading && recentSales.length === 0 ? (
                 [1, 2, 3].map((sIdx) => (
                   <div
                     key={`sale-skel-${sIdx}`}

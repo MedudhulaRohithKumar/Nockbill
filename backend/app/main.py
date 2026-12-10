@@ -1,5 +1,6 @@
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy.orm import Session
 
 from app.config.settings import settings
@@ -31,6 +32,7 @@ if settings.auto_migrate_on_startup:
 
 # ── Security & Caching Middleware ─────────────────────────────────────────────
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 # ── CORS: explicit allowlist (credentials are enabled, so a wildcard is never acceptable) ──
 app.add_middleware(

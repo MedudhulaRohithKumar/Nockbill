@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export type LoginActiveField = 'idle' | 'shopId' | 'username' | 'password' | 'captcha';
 
@@ -11,6 +11,8 @@ export interface NamaskaramFarmerCompanionProps {
   loginMode: 'owner' | 'iam';
 }
 
+type FarmerPose = 'namaskaram' | 'hideEyes' | 'peek';
+
 export const NamaskaramFarmerCompanion: React.FC<NamaskaramFarmerCompanionProps> = ({
   activeField,
   showPassword,
@@ -20,326 +22,268 @@ export const NamaskaramFarmerCompanion: React.FC<NamaskaramFarmerCompanionProps>
   loginMode,
 }) => {
   const [greetPulseCount, setGreetPulseCount] = useState(0);
+  const [tilt, setTilt] = useState<{ rx: number; ry: number; tx: number; ty: number }>({
+    rx: 0,
+    ry: 0,
+    tx: 0,
+    ty: 0,
+  });
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const targetTiltRef = useRef<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
+  const currentTiltRef = useRef<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
+  const rafRef = useRef<number | null>(null);
 
   const isHidingEyes = activeField === 'password' && !showPassword;
-  const isPeeking = activeField === 'password' && showPassword;
+  const isPeeking = (activeField === 'password' && showPassword) || activeField === 'captcha';
 
-  // Eye pupil tracking while entering username or shopId
-  let pupilX = 0;
-  let pupilY = 0;
-  if (activeField === 'username' || activeField === 'shopId') {
-    pupilX = Math.min(4, Math.max(-4, (usernameLength - 7) * 0.4));
-    pupilY = 1.5;
-  } else if (activeField === 'captcha') {
-    pupilX = 2.5;
-    pupilY = 2.5;
+  let activePose: FarmerPose = 'namaskaram';
+  if (isHidingEyes) {
+    activePose = 'hideEyes';
   } else if (isPeeking) {
-    pupilX = 2;
-    pupilY = 1;
+    activePose = 'peek';
   }
+
+  // Smooth spring animation driven by pointer tracking + active input focus
+  useEffect(() => {
+    let fieldRx = 0;
+    let fieldRy = 0;
+
+    if (activeField === 'username' || activeField === 'shopId') {
+      const clampedLen = Math.min(18, Math.max(0, usernameLength));
+      fieldRy = 4 + (clampedLen - 6) * 0.45;
+      fieldRx = -2;
+    } else if (activeField === 'password') {
+      fieldRy = showPassword ? 6 : -3;
+      fieldRx = 2;
+    } else if (activeField === 'captcha') {
+      fieldRy = 7;
+      fieldRx = -3;
+    } else if (greetPulseCount > 0) {
+      fieldRx = -4;
+      fieldRy = 0;
+    }
+
+    targetTiltRef.current = { rx: fieldRx, ry: fieldRy };
+  }, [activeField, usernameLength, showPassword, greetPulseCount]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    if (reduced) return;
+
+    let active = true;
+    const tick = () => {
+      if (!active) return;
+      const cur = currentTiltRef.current;
+      const tgt = targetTiltRef.current;
+      const nextRx = cur.rx + (tgt.rx - cur.rx) * 0.14;
+      const nextRy = cur.ry + (tgt.ry - cur.ry) * 0.14;
+
+      if (Math.abs(nextRx - cur.rx) > 0.04 || Math.abs(nextRy - cur.ry) > 0.04) {
+        currentTiltRef.current = { rx: nextRx, ry: nextRy };
+        setTilt({
+          rx: Number(nextRx.toFixed(2)),
+          ry: Number(nextRy.toFixed(2)),
+          tx: Number((nextRy * 0.55).toFixed(2)),
+          ty: Number((-nextRx * 0.45).toFixed(2)),
+        });
+      }
+      rafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    rafRef.current = window.requestAnimationFrame(tick);
+    return () => {
+      active = false;
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+      }
+    };
+  }, []);
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = stageRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / rect.width - 0.5;
+    const ny = (e.clientY - rect.top) / rect.height - 0.5;
+    targetTiltRef.current = {
+      rx: Math.max(-10, Math.min(10, -ny * 18)),
+      ry: Math.max(-12, Math.min(12, nx * 22)),
+    };
+  };
+
+  const handlePointerLeave = () => {
+    targetTiltRef.current = { rx: 0, ry: 0 };
+  };
 
   let speechTitle = 'Namaskaram!';
   let speechLine =
     loginMode === 'iam'
-      ? 'Welcome to the Counter Terminal. Sign in with your Shop ID and Staff credentials.'
-      : 'Welcome back to NockBill! Sign in to manage billing, inventory, and farmers.';
+      ? 'Counter Terminal Ready — enter Shop ID and Staff credentials.'
+      : 'Welcome to NockBill! Sign in to run fast billing & inventory.';
 
   if (isLoading) {
     speechTitle = 'Opening Your Store...';
     speechLine = 'Verifying your credentials and preparing your live counter.';
   } else if (hasError) {
-    speechTitle = 'Need Another Try?';
-    speechLine = 'Please double-check your login details or refresh the verification code.';
+    speechTitle = 'Check Details & Retry';
+    speechLine = 'Double-check your credentials or refresh the security code.';
   } else if (isHidingEyes) {
     speechTitle = 'Hands Over Eyes!';
-    speechLine = 'Your password is safe and private—I am not looking.';
-  } else if (isPeeking) {
-    speechTitle = 'Quick Check!';
-    speechLine = 'Password visibility is on—make sure nobody is looking over your shoulder.';
+    speechLine = 'Password privacy mode active — your keystrokes are hidden.';
+  } else if (activeField === 'password' && showPassword) {
+    speechTitle = 'Quick Peek!';
+    speechLine = 'Password visibility is on — ensure your screen is private.';
+  } else if (activeField === 'captcha') {
+    speechTitle = 'Security Peek!';
+    speechLine = 'Type the 6 characters shown in the verification box.';
   } else if (activeField === 'shopId') {
     speechTitle = 'Store Code Ready';
-    speechLine = 'Enter your Shop Account ID (e.g. SHOP-00001) or store GSTIN.';
+    speechLine = 'Enter your Shop Account ID (e.g. SHOP-00001) or GSTIN.';
   } else if (activeField === 'username') {
     speechTitle = 'Namaskaram, Partner!';
     speechLine =
       loginMode === 'iam'
-        ? 'Enter your staff username assigned by your store owner.'
-        : 'Type your registered email, 10-digit mobile number, or GSTIN.';
-  } else if (activeField === 'captcha') {
-    speechTitle = 'Final Check!';
-    speechLine = 'Enter the 6 characters from the security image to enter.';
+        ? 'Enter your assigned staff username.'
+        : 'Type your registered email, 10-digit mobile, or GSTIN.';
   } else if (greetPulseCount > 0) {
     speechTitle = 'Namaskaram Ji!';
-    speechLine = 'Glad to see you! Wishing you a prosperous counter day ahead.';
+    speechLine = 'Wishing you a brisk & prosperous counter day ahead!';
   }
 
   return (
     <div
-      className="flex flex-col items-center text-center select-none w-full max-w-md mx-auto"
+      ref={stageRef}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
+      className="farmer-3d-stage flex flex-col items-center text-center select-none w-full max-w-sm mx-auto"
       data-purpose="namaskaram-farmer-companion"
     >
-      {/* Dynamic Speech Bubble */}
+      {/* Dynamic 3D Depth Speech Bubble */}
       <div
         key={`${activeField}-${showPassword}-${hasError}-${isLoading}-${greetPulseCount}`}
-        className={`relative mb-3 sm:mb-4 px-4 py-3 rounded-2xl border backdrop-blur-md shadow-xl transition-all duration-300 max-w-xs sm:max-w-sm ${
+        className={`relative mb-2 sm:mb-2.5 px-3.5 py-2 rounded-2xl border backdrop-blur-md shadow-xl transition-all duration-300 max-w-xs ${
           hasError
-            ? 'bg-rose-950/85 border-rose-400/50 text-rose-100'
+            ? 'bg-rose-950/90 border-rose-400/50 text-rose-100'
             : isHidingEyes
-            ? 'bg-emerald-950/90 border-amber-400/50 text-emerald-50'
+            ? 'bg-emerald-950/90 border-amber-400/55 text-emerald-50'
             : 'bg-emerald-950/85 border-emerald-400/40 text-emerald-50'
         }`}
       >
         <p className="text-xs sm:text-sm font-black tracking-tight text-amber-300">
           {speechTitle}
         </p>
-        <p className="text-[11px] sm:text-xs text-emerald-100/90 mt-0.5 leading-snug">
+        <p className="text-[11px] text-emerald-100/90 mt-0.5 leading-snug">
           {speechLine}
         </p>
         <span
           aria-hidden="true"
-          className="hidden sm:block absolute -bottom-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 rotate-45 bg-emerald-950 border-r border-b border-emerald-400/40"
+          className="hidden sm:block absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 rotate-45 bg-emerald-950 border-r border-b border-emerald-400/40"
         />
       </div>
 
-      {/* Interactive Namaskaram Farmer Avatar */}
+      {/* Interactive 3D Character Portrait Stage */}
       <button
         type="button"
         onClick={() => setGreetPulseCount((c) => c + 1)}
-        aria-label="Greet Farmer Companion with Namaskaram"
-        className="group relative flex flex-col items-center justify-center rounded-3xl p-2 sm:p-4 focus:outline-none focus:ring-2 focus:ring-emerald-400/70 cursor-pointer"
+        aria-label="Greet 3D Farmer Companion with Namaskaram"
+        className="group relative flex flex-col items-center justify-center rounded-full p-1 focus:outline-none focus:ring-2 focus:ring-emerald-400/70 cursor-pointer"
       >
-        {/* Warm Emerald & Gold Ambient Halo */}
+        {/* Warm Emerald & Gold Ambient Studio Glow */}
         <div
           aria-hidden="true"
-          className="absolute inset-4 rounded-full bg-gradient-to-tr from-emerald-500/25 via-amber-400/15 to-emerald-300/20 blur-2xl group-hover:scale-105 transition-transform duration-500 pointer-events-none"
+          className={`absolute inset-4 rounded-full blur-2xl transition-all duration-500 pointer-events-none ${
+            hasError
+              ? 'bg-gradient-to-tr from-rose-500/30 via-amber-400/15 to-emerald-400/15'
+              : 'bg-gradient-to-tr from-emerald-500/30 via-amber-400/20 to-emerald-300/25 group-hover:scale-110'
+          }`}
         />
 
-        <div className="relative w-44 h-44 sm:w-64 sm:h-64 lg:w-72 lg:h-72 animate-farmer-float">
-          <svg
-            viewBox="0 0 260 260"
-            className="w-full h-full drop-shadow-[0_18px_28px_rgba(0,0,0,0.45)]"
-            role="img"
-            aria-label="Animated Indian farmer greeting with folded Namaskaram hands"
-          >
-            <defs>
-              <linearGradient id="kurtaGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#fef9ec" />
-                <stop offset="100%" stopColor="#e7dfcb" />
-              </linearGradient>
-              <linearGradient id="turbanGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#fbbf24" />
-                <stop offset="55%" stopColor="#d97706" />
-                <stop offset="100%" stopColor="#92400e" />
-              </linearGradient>
-              <linearGradient id="gamchaGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#10b981" />
-                <stop offset="100%" stopColor="#047857" />
-              </linearGradient>
-              <linearGradient id="skinGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#e6a87c" />
-                <stop offset="100%" stopColor="#c77e52" />
-              </linearGradient>
-            </defs>
+        {/* Rotating 3D Orbital Pedestal Ring */}
+        <div
+          aria-hidden="true"
+          className={`farmer-3d-orbit-ring pointer-events-none absolute -bottom-1 w-48 sm:w-56 h-48 sm:h-56 rounded-full border-2 border-dashed ${
+            isLoading ? 'border-amber-300/65' : 'border-emerald-400/35'
+          }`}
+        />
 
-            {/* Grounded Shadow Oval */}
-            <ellipse cx="130" cy="242" rx="68" ry="10" fill="rgba(2, 24, 12, 0.45)" />
+        {/* Interactive 3D Transform Container */}
+        <div
+          style={{
+            transform: `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translate3d(${tilt.tx}px, ${tilt.ty}px, 14px)`,
+          }}
+          className={`farmer-3d-card relative w-52 h-52 sm:w-64 sm:h-64 lg:w-72 lg:h-72 ${
+            activeField === 'idle' || greetPulseCount > 0 ? 'animate-farmer-float' : ''
+          }`}
+        >
+          {/* Pose 1: 3D Namaskaram Greeting */}
+          <img
+            src="/images/farmer_3d_namaskaram.webp"
+            alt="3D Indian farmer companion greeting with folded Namaskaram hands"
+            width={512}
+            height={512}
+            decoding="async"
+            {...({ fetchPriority: 'high' } as Record<string, string>)}
+            className={`farmer-3d-feather-mask absolute inset-0 w-full h-full object-contain drop-shadow-[0_24px_34px_rgba(0,0,0,0.65)] transition-all duration-300 ${
+              activePose === 'namaskaram'
+                ? 'opacity-100 scale-100'
+                : 'opacity-0 scale-95 pointer-events-none'
+            }`}
+            aria-hidden={activePose !== 'namaskaram'}
+          />
 
-            {/* Golden Wheat / Rice Grain Accents Behind Shoulders */}
-            <g opacity="0.72" stroke="#fcd34d" strokeWidth="2.4" strokeLinecap="round">
-              <path d="M46 210 Q38 168 48 134" fill="none" />
-              <ellipse cx="42" cy="146" rx="4" ry="8" fill="#fbbf24" transform="rotate(-22 42 146)" />
-              <ellipse cx="49" cy="158" rx="4" ry="8" fill="#fbbf24" transform="rotate(18 49 158)" />
-              <ellipse cx="41" cy="168" rx="4" ry="8" fill="#fbbf24" transform="rotate(-22 41 168)" />
+          {/* Pose 2: 3D Privacy Hands Over Eyes */}
+          <img
+            src="/images/farmer_3d_hide_eyes.webp"
+            alt="3D Indian farmer companion politely covering eyes while entering password"
+            width={512}
+            height={512}
+            decoding="async"
+            className={`farmer-3d-feather-mask absolute inset-0 w-full h-full object-contain drop-shadow-[0_24px_34px_rgba(0,0,0,0.65)] transition-all duration-300 ${
+              activePose === 'hideEyes'
+                ? 'opacity-100 scale-105'
+                : 'opacity-0 scale-95 pointer-events-none'
+            }`}
+            aria-hidden={activePose !== 'hideEyes'}
+          />
 
-              <path d="M214 210 Q222 168 212 134" fill="none" />
-              <ellipse cx="218" cy="146" rx="4" ry="8" fill="#fbbf24" transform="rotate(22 218 146)" />
-              <ellipse cx="211" cy="158" rx="4" ry="8" fill="#fbbf24" transform="rotate(-18 211 158)" />
-              <ellipse cx="219" cy="168" rx="4" ry="8" fill="#fbbf24" transform="rotate(22 219 168)" />
-            </g>
+          {/* Pose 3: 3D Playful Peek */}
+          <img
+            src="/images/farmer_3d_peek.webp"
+            alt="3D Indian farmer companion playfully peeking between fingers"
+            width={512}
+            height={512}
+            decoding="async"
+            className={`farmer-3d-feather-mask absolute inset-0 w-full h-full object-contain drop-shadow-[0_24px_34px_rgba(0,0,0,0.65)] transition-all duration-300 ${
+              activePose === 'peek'
+                ? 'opacity-100 scale-105'
+                : 'opacity-0 scale-95 pointer-events-none'
+            }`}
+            aria-hidden={activePose !== 'peek'}
+          />
 
-            {/* Torso / Kurta */}
-            <g className={activeField === 'idle' || greetPulseCount > 0 ? 'animate-farmer-bow' : ''}>
-              <path
-                d="M66 238 C68 184 88 164 130 164 C172 164 192 184 194 238 Z"
-                fill="url(#kurtaGrad)"
-                stroke="#cbd5e1"
-                strokeWidth="1.5"
-              />
-              {/* Kurta Placket */}
-              <line x1="130" y1="168" x2="130" y2="210" stroke="#cbd5e1" strokeWidth="2" />
-              <circle cx="130" cy="182" r="2" fill="#059669" />
-              <circle cx="130" cy="194" r="2" fill="#059669" />
-
-              {/* Traditional Green Gamcha Scarf Over Shoulders */}
-              <path
-                d="M84 170 C92 204 102 224 104 238 L86 238 C82 216 74 196 72 178 Z"
-                fill="url(#gamchaGrad)"
-              />
-              <path
-                d="M176 170 C168 204 158 224 156 238 L174 238 C178 216 186 196 188 178 Z"
-                fill="url(#gamchaGrad)"
-              />
-              {/* Gold Border Stripes on Gamcha */}
-              <line x1="87" y1="228" x2="103" y2="228" stroke="#fbbf24" strokeWidth="2.5" />
-              <line x1="157" y1="228" x2="173" y2="228" stroke="#fbbf24" strokeWidth="2.5" />
-
-              {/* Neck */}
-              <rect x="118" y="144" width="24" height="24" rx="10" fill="url(#skinGrad)" />
-
-              {/* Ears */}
-              <ellipse cx="83" cy="116" rx="8" ry="12" fill="#d18859" />
-              <ellipse cx="177" cy="116" rx="8" ry="12" fill="#d18859" />
-
-              {/* Head / Face */}
-              <rect x="86" y="68" width="88" height="86" rx="42" fill="url(#skinGrad)" />
-
-              {/* Warm Cheeks */}
-              <ellipse cx="101" cy="126" rx="8" ry="4.5" fill="#e07a5f" opacity="0.35" />
-              <ellipse cx="159" cy="126" rx="8" ry="4.5" fill="#e07a5f" opacity="0.35" />
-
-              {/* Tilak on Forehead */}
-              <path d="M128 84 L132 84 L131 94 L129 94 Z" fill="#dc2626" />
-              <circle cx="130" cy="96" r="1.8" fill="#fbbf24" />
-
-              {/* Expressive Eyebrows */}
-              <path
-                d={hasError ? 'M100 101 Q110 105 119 100' : 'M100 102 Q110 96 119 101'}
-                fill="none"
-                stroke="#3f2718"
-                strokeWidth="3.2"
-                strokeLinecap="round"
-              />
-              <path
-                d={hasError ? 'M141 100 Q150 105 160 101' : 'M141 101 Q150 96 160 102'}
-                fill="none"
-                stroke="#3f2718"
-                strokeWidth="3.2"
-                strokeLinecap="round"
-              />
-
-              {/* Eyes with Dynamic Pupil Tracking */}
-              <g>
-                <ellipse cx="110" cy="113" rx="8.5" ry="7.5" fill="#ffffff" />
-                <circle cx={110 + pupilX} cy={113 + pupilY} r="4.2" fill="#1e293b" />
-                <circle cx={111.5 + pupilX} cy={111.5 + pupilY} r="1.4" fill="#ffffff" />
-
-                <ellipse cx="150" cy="113" rx="8.5" ry="7.5" fill="#ffffff" />
-                <circle cx={150 + pupilX} cy={113 + pupilY} r="4.2" fill="#1e293b" />
-                <circle cx={151.5 + pupilX} cy={111.5 + pupilY} r="1.4" fill="#ffffff" />
-              </g>
-
-              {/* Nose */}
-              <path d="M130 112 Q134 122 128 125" fill="none" stroke="#9f5a33" strokeWidth="2.2" strokeLinecap="round" />
-
-              {/* Friendly Mustache & Expression */}
-              <path
-                d="M113 132 Q122 126 130 132 Q138 126 147 132"
-                fill="none"
-                stroke="#291a10"
-                strokeWidth="4.2"
-                strokeLinecap="round"
-              />
-              {hasError ? (
-                <path d="M121 141 Q130 137 139 141" fill="none" stroke="#7c2d12" strokeWidth="2.5" strokeLinecap="round" />
-              ) : (
-                <path d="M120 137 Q130 145 140 137" fill="none" stroke="#7c2d12" strokeWidth="2.5" strokeLinecap="round" />
-              )}
-
-              {/* Layered Festive Saffron & Emerald Pagdi (Turban) */}
-              <g>
-                <path
-                  d="M78 90 C76 52 104 34 130 34 C156 34 184 52 182 90 C168 78 92 78 78 90 Z"
-                  fill="url(#turbanGrad)"
-                />
-                <path
-                  d="M80 78 Q130 52 180 78"
-                  fill="none"
-                  stroke="#fde68a"
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                  opacity="0.7"
-                />
-                <path
-                  d="M84 68 Q130 42 174 66"
-                  fill="none"
-                  stroke="#047857"
-                  strokeWidth="5"
-                  strokeLinecap="round"
-                />
-                {/* Turban Crest Kalgi */}
-                <ellipse cx="130" cy="36" rx="8" ry="12" fill="#10b981" stroke="#fde68a" strokeWidth="2" />
-                <circle cx="130" cy="46" r="4" fill="#fbbf24" />
-              </g>
-
-              {/* Animated Arms & Hands: Folded Namaskaram OR Privacy Eye Shield */}
-              {isHidingEyes || isPeeking ? (
-                <g className="transition-all duration-300">
-                  {/* Left Arm Shielding Left Eye */}
-                  <path
-                    d="M76 202 Q72 152 102 116"
-                    fill="none"
-                    stroke="url(#kurtaGrad)"
-                    strokeWidth="18"
-                    strokeLinecap="round"
-                  />
-                  <ellipse cx="107" cy="112" rx="14" ry="11" fill="url(#skinGrad)" stroke="#b4693e" strokeWidth="1.5" />
-
-                  {/* Right Arm Shielding Right Eye (or lowering slightly when Show Password clicked) */}
-                  <path
-                    d={isPeeking ? 'M184 202 Q188 166 164 136' : 'M184 202 Q188 152 158 116'}
-                    fill="none"
-                    stroke="url(#kurtaGrad)"
-                    strokeWidth="18"
-                    strokeLinecap="round"
-                  />
-                  <ellipse
-                    cx={isPeeking ? 160 : 153}
-                    cy={isPeeking ? 134 : 112}
-                    rx="14"
-                    ry="11"
-                    fill="url(#skinGrad)"
-                    stroke="#b4693e"
-                    strokeWidth="1.5"
-                  />
-                </g>
-              ) : (
-                /* Classic Namaskaram Folded Palms Gesture */
-                <g className="transition-all duration-300">
-                  {/* Left & Right Kurta Forearms coming inward */}
-                  <path
-                    d="M74 202 Q90 214 118 192"
-                    fill="none"
-                    stroke="url(#kurtaGrad)"
-                    strokeWidth="18"
-                    strokeLinecap="round"
-                  />
-                  <path
-                    d="M186 202 Q170 214 142 192"
-                    fill="none"
-                    stroke="url(#kurtaGrad)"
-                    strokeWidth="18"
-                    strokeLinecap="round"
-                  />
-                  {/* Folded Palms Joined Together in Namaskaram */}
-                  <path
-                    d="M122 198 C120 176 125 162 130 158 C135 162 140 176 138 198 Z"
-                    fill="url(#skinGrad)"
-                    stroke="#9f5a33"
-                    strokeWidth="1.6"
-                  />
-                  <line x1="130" y1="160" x2="130" y2="196" stroke="#9f5a33" strokeWidth="1.5" />
-                  {/* Subtle Sparkle Rays Around Folded Hands */}
-                  <line x1="108" y1="164" x2="102" y2="158" stroke="#fcd34d" strokeWidth="2" strokeLinecap="round" />
-                  <line x1="152" y1="164" x2="158" y2="158" stroke="#fcd34d" strokeWidth="2" strokeLinecap="round" />
-                  <line x1="130" y1="151" x2="130" y2="145" stroke="#fcd34d" strokeWidth="2" strokeLinecap="round" />
-                </g>
-              )}
-            </g>
-          </svg>
+          {/* Parallax 3D Golden Grain Sparkles & Privacy Shield Badge */}
+          <span
+            aria-hidden="true"
+            className="farmer-3d-spark absolute top-6 left-4 w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_12px_#fcd34d]"
+          />
+          <span
+            aria-hidden="true"
+            className="farmer-3d-spark absolute top-14 right-5 w-2 h-2 rounded-full bg-emerald-300 shadow-[0_0_10px_#6ee7b7] [animation-delay:0.9s]"
+          />
+          {isHidingEyes && (
+            <span
+              style={{ transform: 'translateZ(36px)' }}
+              className="absolute bottom-3 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-mono text-[10px] font-black uppercase tracking-wider shadow-lg whitespace-nowrap"
+            >
+              Privacy Shield Active
+            </span>
+          )}
         </div>
 
-        <span className="mt-1 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-900/60 border border-emerald-400/30 text-[10px] sm:text-[11px] font-mono font-bold text-emerald-200 group-hover:bg-emerald-800/80 transition-colors">
-          <span>Tap to greet • NockBill Sathi</span>
+        <span className="mt-1 inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-emerald-900/70 border border-emerald-400/35 text-[10px] font-mono font-bold text-emerald-200 group-hover:bg-emerald-800/90 transition-colors">
+          <span>Move cursor or tap • NockBill 3D Sathi</span>
         </span>
       </button>
     </div>

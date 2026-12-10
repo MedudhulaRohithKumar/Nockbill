@@ -7,13 +7,14 @@ Serves the Vite React single-page application (SPA):
 - Supports gzip compression and binary base64 encoding
 """
 import os
+import gzip
 import hashlib
 import logging
 import mimetypes
 import base64
 import json
 import uuid
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -45,6 +46,22 @@ MIME_OVERRIDES = {
 }
 
 BINARY_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".webm", ".ico", ".woff", ".woff2", ".ttf", ".eot"}
+
+_COMPRESSIBLE_EXTENSIONS = {
+    ".html",
+    ".css",
+    ".js",
+    ".mjs",
+    ".json",
+    ".svg",
+    ".txt",
+    ".xml",
+    ".webmanifest",
+    ".vtt",
+    ".map",
+}
+_GZIP_MIN_BYTES = 512
+_STATIC_ASSET_CACHE: Dict[str, Tuple[int, int, bytes, Optional[bytes], str]] = {}
 
 def _build_connect_src() -> str:
     """connect-src: 'self', exact ALLOWED_ORIGINS entries and Google auth endpoints (no blanket https:)."""
@@ -181,10 +198,12 @@ def _resolve_bridge_secret() -> str:
 
 
 def _static_cache_control(clean_path: str) -> str:
-    """Apply immutable caching only to hashed /assets/* bundles; revalidate unhashed root assets."""
+    """Apply immutable caching only to hashed /assets/* bundles; cache static images/scripts; revalidate unhashed root assets."""
     if clean_path.startswith("assets/"):
         return "public, max-age=31536000, immutable"
-    if clean_path.startswith(("images/", "captions/")):
+    if clean_path.startswith(("images/", "captions/")) or clean_path.endswith(
+        (".js", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff", ".woff2")
+    ):
         return "public, max-age=86400, stale-while-revalidate=3600"
     return "public, max-age=3600, must-revalidate"
 
@@ -192,6 +211,49 @@ def _static_cache_control(clean_path: str) -> str:
 def _compute_etag(raw_bytes: bytes) -> str:
     digest = hashlib.sha256(raw_bytes).hexdigest()[:16]
     return f'"{digest}"'
+
+
+def _accepts_gzip(event: Dict[str, Any]) -> bool:
+    """Return True when the client Accept-Encoding header allows gzip (q > 0)."""
+    accept = _get_header(event, "accept-encoding").lower()
+    if not accept or "gzip" not in accept:
+        return False
+    for part in accept.split(","):
+        token = part.strip()
+        if not token.startswith("gzip"):
+            continue
+        if ";q=" in token:
+            q_part = token.split(";q=", 1)[1].split(";", 1)[0].strip()
+            try:
+                if float(q_part) <= 0.0:
+                    return False
+            except ValueError:
+                return False
+        return True
+    return False
+
+
+def _load_cached_asset(file_path: str, compressible: bool) -> Tuple[bytes, Optional[bytes], str]:
+    """Read, ETag-hash, and pre-gzip static assets in-memory per Lambda container."""
+    stat_res = os.stat(file_path)
+    mtime_ns = stat_res.st_mtime_ns
+    size = stat_res.st_size
+    cached = _STATIC_ASSET_CACHE.get(file_path)
+    if cached and cached[0] == mtime_ns and cached[1] == size:
+        return cached[2], cached[3], cached[4]
+
+    with open(file_path, "rb") as f:
+        raw_bytes = f.read()
+
+    etag = _compute_etag(raw_bytes)
+    gzipped_bytes: Optional[bytes] = None
+    if compressible and len(raw_bytes) >= _GZIP_MIN_BYTES:
+        compressed = gzip.compress(raw_bytes, compresslevel=6)
+        if len(compressed) < len(raw_bytes):
+            gzipped_bytes = compressed
+
+    _STATIC_ASSET_CACHE[file_path] = (mtime_ns, size, raw_bytes, gzipped_bytes, etag)
+    return raw_bytes, gzipped_bytes, etag
 
 
 def _matches_if_none_match(event: Dict[str, Any], etag: str) -> bool:
@@ -522,25 +584,35 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         content_type = get_content_type(target_file)
         ext = os.path.splitext(target_file)[1].lower()
         is_binary = ext in BINARY_EXTENSIONS
+        compressible = (not is_binary) and (ext in _COMPRESSIBLE_EXTENSIONS)
         cache_control = _static_cache_control(clean_path)
 
         try:
-            with open(target_file, "rb") as f:
-                content = f.read()
-
-            etag = _compute_etag(content)
+            content, gzipped_content, etag = _load_cached_asset(target_file, compressible=compressible)
             headers = {
                 "Content-Type": content_type,
                 "Cache-Control": cache_control,
                 "ETag": etag,
                 **SECURITY_HEADERS,
             }
+            if compressible:
+                headers["Vary"] = "Accept-Encoding"
+
             if _matches_if_none_match(event, etag):
                 return {
                     "statusCode": 304,
                     "headers": headers,
                     "body": "",
                     "isBase64Encoded": False,
+                }
+
+            if compressible and _accepts_gzip(event) and gzipped_content is not None:
+                headers["Content-Encoding"] = "gzip"
+                return {
+                    "statusCode": 200,
+                    "headers": headers,
+                    "body": base64.b64encode(gzipped_content).decode("ascii"),
+                    "isBase64Encoded": True,
                 }
 
             if is_binary:
@@ -550,13 +622,12 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                     "body": base64.b64encode(content).decode("ascii"),
                     "isBase64Encoded": True,
                 }
-            else:
-                return {
-                    "statusCode": 200,
-                    "headers": headers,
-                    "body": content.decode("utf-8", errors="replace"),
-                    "isBase64Encoded": False,
-                }
+            return {
+                "statusCode": 200,
+                "headers": headers,
+                "body": content.decode("utf-8", errors="replace"),
+                "isBase64Encoded": False,
+            }
         except Exception:
             request_id = uuid.uuid4().hex[:12]
             logger.exception("Error reading asset [request_id=%s]", request_id)
@@ -572,16 +643,14 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         }
 
     try:
-        with open(index_path, "rb") as f:
-            html_bytes = f.read()
-
-        etag = _compute_etag(html_bytes)
+        html_bytes, gzipped_html, etag = _load_cached_asset(index_path, compressible=True)
         # Note: Avoid 'no-store' on HTML documents so browsers can restore pages from
         # back/forward cache (bfcache) while still revalidating fresh deployments on navigation.
         headers = {
             "Content-Type": "text/html; charset=utf-8",
             "Cache-Control": "no-cache, max-age=0, must-revalidate",
             "ETag": etag,
+            "Vary": "Accept-Encoding",
             **SECURITY_HEADERS,
         }
         if _matches_if_none_match(event, etag):
@@ -590,6 +659,15 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 "headers": headers,
                 "body": "",
                 "isBase64Encoded": False,
+            }
+
+        if _accepts_gzip(event) and gzipped_html is not None:
+            headers["Content-Encoding"] = "gzip"
+            return {
+                "statusCode": 200,
+                "headers": headers,
+                "body": base64.b64encode(gzipped_html).decode("ascii"),
+                "isBase64Encoded": True,
             }
 
         return {

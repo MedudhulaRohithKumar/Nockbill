@@ -9,6 +9,10 @@ import { useAuth } from '../context/AuthContext';
 import { authApi, getErrorMessage } from '../api';
 import { NamaskaramFarmerCompanion, LoginActiveField } from '../components/auth/NamaskaramFarmerCompanion';
 
+// Module-level singleton guard prevents duplicate google.accounts.id.initialize() calls in React StrictMode/re-mounts
+let initializedGisClientId: string | null = null;
+let activeGisCredentialHandler: ((credential: string) => Promise<void>) | null = null;
+
 export const LoginPage: React.FC = () => {
   const [loginMode, setLoginMode] = useState<'owner' | 'iam'>('owner');
   const [shopAccountId, setShopAccountId] = useState('');
@@ -127,9 +131,10 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  // Initialize Google Identity Services (GIS) on mount (lazy-loaded only on auth routes)
+  // Initialize Google Identity Services (GIS) once per client_id (deduplicates across StrictMode & remounts)
   useEffect(() => {
     if (!googleClientId) return;
+    activeGisCredentialHandler = completeGoogleLogin;
 
     if (!document.querySelector('script[src*="accounts.google.com/gsi/client"]')) {
       const script = document.createElement('script');
@@ -144,17 +149,20 @@ export const LoginPage: React.FC = () => {
       if (!google?.accounts?.id) return false;
 
       try {
-        google.accounts.id.initialize({
-          client_id: googleClientId,
-          callback: async (response: any) => {
-            if (response.credential) {
-              await completeGoogleLogin(response.credential);
-            }
-          },
-          auto_select: false,
-        });
+        if (initializedGisClientId !== googleClientId) {
+          initializedGisClientId = googleClientId;
+          google.accounts.id.initialize({
+            client_id: googleClientId,
+            callback: async (response: any) => {
+              if (response?.credential && activeGisCredentialHandler) {
+                await activeGisCredentialHandler(response.credential);
+              }
+            },
+            auto_select: false,
+          });
+        }
 
-        if (googleBtnRef.current) {
+        if (googleBtnRef.current && googleBtnRef.current.childElementCount === 0) {
           google.accounts.id.renderButton(googleBtnRef.current, {
             theme: 'outline',
             size: 'large',
@@ -174,8 +182,19 @@ export const LoginPage: React.FC = () => {
       const interval = setInterval(() => {
         if (initGIS()) clearInterval(interval);
       }, 400);
-      return () => clearInterval(interval);
+      return () => {
+        clearInterval(interval);
+        if (activeGisCredentialHandler === completeGoogleLogin) {
+          activeGisCredentialHandler = null;
+        }
+      };
     }
+
+    return () => {
+      if (activeGisCredentialHandler === completeGoogleLogin) {
+        activeGisCredentialHandler = null;
+      }
+    };
   }, [googleClientId]);
 
   // Handle Click on Continue with Google Button
@@ -383,7 +402,7 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="login-atmosphere min-h-screen text-slate-100 font-sans selection:bg-emerald-500 selection:text-white relative overflow-x-hidden flex flex-col justify-between select-none">
+    <div className="login-atmosphere min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden text-slate-100 font-sans selection:bg-emerald-500 selection:text-white relative flex flex-col select-none">
       
       {/* ─── AMBIENT BACKGROUND PARTICLES (NO IMAGES) ────────────────────────── */}
       <div aria-hidden="true" className="fixed inset-0 overflow-hidden pointer-events-none z-0">
@@ -399,40 +418,37 @@ export const LoginPage: React.FC = () => {
         <div className="particle w-3 h-3 top-[85%] left-[84%] [animation-duration:15s] [animation-delay:0.8s]" />
       </div>
 
-      {/* ─── TOP NAVIGATION BAR ──────────────────────────────────────────────── */}
-      <header className="relative z-20 w-full px-4 sm:px-6 py-3.5 flex items-center justify-between border-b border-emerald-900/40 bg-[#051c14]/70 backdrop-blur-md">
-        <div className="flex items-center space-x-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 via-emerald-600 to-forest-950 flex items-center justify-center shadow-lg shadow-emerald-500/20 border border-emerald-400/40 shrink-0">
-            <Sprout className="w-5 h-5 text-white" />
+      {/* ─── TOP NAVIGATION BAR (COMPACT SINGLE-VIEWPORT FIT) ────────────────── */}
+      <header className="relative z-20 shrink-0 w-full px-4 sm:px-6 py-2.5 flex items-center justify-between border-b border-emerald-900/40 bg-[#051c14]/75 backdrop-blur-md">
+        <div className="flex items-center space-x-2.5">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-400 via-emerald-600 to-forest-950 flex items-center justify-center shadow-lg shadow-emerald-500/20 border border-emerald-400/40 shrink-0">
+            <Sprout className="w-4 h-4 text-white" />
           </div>
-          <div className="flex flex-col">
-            <div className="flex items-center space-x-1.5">
-              <span className="text-lg font-black tracking-tight text-white">Nock<span className="text-emerald-400">Bill</span></span>
-              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30 uppercase">ERP</span>
-            </div>
-            <span className="text-[11px] font-medium text-emerald-300/70 tracking-wide">Agro Billing &amp; Statutory Compliance</span>
+          <div className="flex items-center space-x-2">
+            <span className="text-base font-black tracking-tight text-white">Nock<span className="text-emerald-400">Bill</span></span>
+            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30 uppercase">ERP</span>
           </div>
         </div>
 
-        <div className="flex items-center space-x-3 sm:space-x-4 text-emerald-300/70">
+        <div className="flex items-center space-x-3 text-emerald-300/70">
           <Link
             to="/"
-            className="inline-flex items-center gap-1.5 text-emerald-200/90 hover:text-white text-xs font-semibold px-3 py-1.5 rounded-full bg-forest-850/60 border border-emerald-500/20 transition-all hover:bg-forest-800"
+            className="inline-flex items-center gap-1.5 text-emerald-200/90 hover:text-white text-xs font-semibold px-3 py-1 rounded-full bg-forest-850/60 border border-emerald-500/20 transition-all hover:bg-forest-800"
           >
             <span>← Back to Store</span>
           </Link>
 
-          <div className="hidden sm:flex items-center space-x-2 text-xs font-mono text-emerald-300/80 px-3 py-1 rounded-full bg-forest-850/60 border border-emerald-500/20">
+          <div className="hidden sm:flex items-center space-x-2 text-[11px] font-mono text-emerald-300/80 px-2.5 py-1 rounded-full bg-forest-850/60 border border-emerald-500/20">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_#34d399]" />
             <span>Cloud Grid Online</span>
           </div>
         </div>
       </header>
 
-      {/* ─── INTERACTIVE NAMASKARAM FARMER + AUTH GRID ────────────────────── */}
-      <main className="relative z-10 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 lg:py-10 flex-1 flex flex-col justify-center">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
-          {/* ── LEFT / TOP INTERACTIVE NAMASKARAM FARMER ── */}
+      {/* ─── INTERACTIVE 3D NAMASKARAM FARMER + AUTH GRID (ZERO SCROLL DESKTOP) ─ */}
+      <main className="relative z-10 w-full max-w-5xl mx-auto px-4 sm:px-6 py-3 lg:py-0 flex-1 min-h-0 flex items-center justify-center">
+        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-8 items-center">
+          {/* ── LEFT / TOP 3D INTERACTIVE NAMASKARAM FARMER ── */}
           <section
             className="lg:col-span-6 flex flex-col items-center justify-center"
             data-purpose="farmer-namaskaram-stage"
@@ -447,26 +463,26 @@ export const LoginPage: React.FC = () => {
             />
           </section>
 
-          {/* ── RIGHT AUTH FORM CARD ── */}
+          {/* ── RIGHT AUTH FORM CARD (FIT WITHIN SINGLE SCREEN) ── */}
           <section className="lg:col-span-6 w-full max-w-md mx-auto" data-purpose="auth-modal-card">
-            <div className="glass-panel rounded-3xl p-6 sm:p-7 shadow-2xl relative">
-              
-              {/* Seedling Sprout Brand Icon Badge */}
-              <div className="w-14 h-14 mx-auto mb-3 rounded-2xl bg-gradient-to-br from-emerald-400 via-emerald-600 to-forest-950 flex items-center justify-center shadow-xl shadow-emerald-500/25 border border-emerald-300/40 relative">
-                <div className="absolute -inset-1 rounded-2xl bg-emerald-400/20 blur-sm pointer-events-none" />
-                <Sprout className="w-7 h-7 text-white relative z-10" />
-              </div>
-
-              {/* Card Header Texts */}
-              <div className="text-center mb-5">
-                <h2 className="text-2xl font-bold text-white tracking-tight">Welcome Back!</h2>
-                <p className="text-xs text-emerald-200/60 mt-1">
-                  Log in to manage your agro-store &amp; billing
-                </p>
+            <div className="glass-panel rounded-3xl p-4 sm:p-5 shadow-2xl relative">
+              {/* Compact Header */}
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div>
+                  <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Welcome Back!</h2>
+                  <p className="text-[11px] text-emerald-200/70">
+                    {loginMode === 'owner'
+                      ? 'Owner sign-in via Mobile, Email, GSTIN, or Google'
+                      : 'Staff terminal sign-in with Shop ID & credentials'}
+                  </p>
+                </div>
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 via-emerald-600 to-forest-950 flex items-center justify-center shadow-md shadow-emerald-500/20 border border-emerald-300/40 shrink-0">
+                  <Sprout className="w-4 h-4 text-white" />
+                </div>
               </div>
 
               {/* User Role Tab Switcher: Store Owner vs Staff / Cashier */}
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-forest-950/80 border border-emerald-900/60 mb-4" data-purpose="role-tab-selector">
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-forest-950/80 border border-emerald-900/60 mb-2.5" data-purpose="role-tab-selector">
                 <button
                   type="button"
                   id="tab-owner"
@@ -474,7 +490,7 @@ export const LoginPage: React.FC = () => {
                     setLoginMode('owner');
                     setError(null);
                   }}
-                  className={`py-2 text-xs font-semibold rounded-lg transition-all text-center cursor-pointer ${
+                  className={`py-1.5 text-xs font-semibold rounded-lg transition-all text-center cursor-pointer ${
                     loginMode === 'owner'
                       ? 'bg-emerald-900/60 border border-emerald-500/30 text-emerald-200 shadow-sm'
                       : 'text-emerald-300/70 hover:text-white'
@@ -489,7 +505,7 @@ export const LoginPage: React.FC = () => {
                     setLoginMode('iam');
                     setError(null);
                   }}
-                  className={`py-2 text-xs font-semibold rounded-lg transition-all text-center cursor-pointer ${
+                  className={`py-1.5 text-xs font-semibold rounded-lg transition-all text-center cursor-pointer ${
                     loginMode === 'iam'
                       ? 'bg-emerald-900/60 border border-emerald-500/30 text-emerald-200 shadow-sm'
                       : 'text-emerald-300/70 hover:text-white'
@@ -499,36 +515,9 @@ export const LoginPage: React.FC = () => {
                 </button>
               </div>
 
-              {/* Notice Banners */}
-              {loginMode === 'owner' ? (
-                <div className="rounded-xl bg-emerald-950/60 border border-emerald-500/25 p-2.5 mb-4 flex items-start space-x-2.5 transition-all duration-200">
-                  <div className="p-1 rounded-md bg-emerald-800/40 text-emerald-400 mt-0.5 shrink-0">
-                    <Globe className="w-3.5 h-3.5" />
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-bold text-emerald-200">Store Owner Master Account</p>
-                    <p className="text-[10px] text-emerald-300/70 leading-normal">
-                      Sign in with your registered Mobile Number, Email, or GSTIN to access the root store portal.
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-xl bg-emerald-950/60 border border-emerald-500/20 p-2.5 mb-4 flex items-start space-x-2.5 transition-all duration-200">
-                  <div className="p-1 rounded-md bg-emerald-800/40 text-emerald-400 mt-0.5 shrink-0">
-                    <KeyRound className="w-3.5 h-3.5" />
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-bold text-emerald-200">Staff &amp; Cashier Console Sign-In</p>
-                    <p className="text-[10px] text-emerald-300/70 leading-normal">
-                      Enter the <strong className="text-emerald-200">Shop Account ID</strong> along with your Staff username and password.
-                    </p>
-                  </div>
-                </div>
-              )}
-
               {/* Error Alert */}
               {error && (
-                <div className="mb-4 p-2.5 bg-red-950/80 border border-red-500/50 text-red-200 rounded-xl text-xs flex items-center gap-2 shadow-md">
+                <div className="mb-2.5 p-2 bg-red-950/80 border border-red-500/50 text-red-200 rounded-xl text-xs flex items-center gap-2 shadow-md">
                   <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
                   <span>{error}</span>
                 </div>
@@ -536,12 +525,12 @@ export const LoginPage: React.FC = () => {
 
               {/* Google Sign-in for Owner */}
               {loginMode === 'owner' && (
-                <div className="mb-4">
+                <div className="mb-2.5">
                   <button
                     type="button"
                     onClick={handleGoogleSignIn}
                     disabled={isLoading}
-                    className="w-full py-2.5 px-3 bg-white hover:bg-slate-100 text-slate-800 rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.99] disabled:opacity-70 group cursor-pointer"
+                    className="w-full py-2 px-3 bg-white hover:bg-slate-100 text-slate-800 rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.99] disabled:opacity-70 group cursor-pointer"
                   >
                     <svg className="w-4 h-4 shrink-0 transition-transform group-hover:scale-110" viewBox="0 0 24 24">
                       <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
@@ -553,26 +542,26 @@ export const LoginPage: React.FC = () => {
                   </button>
                   <div ref={googleBtnRef} className="hidden" />
 
-                  <div className="relative flex items-center justify-center my-3">
+                  <div className="relative flex items-center justify-center my-2">
                     <div className="border-t border-emerald-900/60 w-full" />
                     <span className="bg-forest-950 px-2.5 text-[9px] font-bold uppercase tracking-wider text-emerald-300/60 absolute rounded-full border border-emerald-900/60">
-                      or continue with credentials
+                      or credentials
                     </span>
                   </div>
                 </div>
               )}
 
               {/* Form Container */}
-              <form onSubmit={(e) => { void handleSubmit(e); }} className="space-y-3.5" autoComplete="off">
+              <form onSubmit={(e) => { void handleSubmit(e); }} className="space-y-2.5" autoComplete="off">
                 {/* Shop Account ID (Staff Mode Only) */}
                 {loginMode === 'iam' && (
                   <div>
-                    <label htmlFor="login-shopId" className="block text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-300/80 mb-1">
+                    <label htmlFor="login-shopId" className="block text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-300/80 mb-0.5">
                       SHOP ACCOUNT ID OR ALIAS <span className="text-rose-400">*</span>
                     </label>
                     <div className="relative">
                       <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-emerald-400/60">
-                        <ShieldCheck className="w-4 h-4" />
+                        <ShieldCheck className="w-3.5 h-3.5" />
                       </div>
                       <input
                         id="login-shopId"
@@ -584,7 +573,7 @@ export const LoginPage: React.FC = () => {
                         onBlur={() => setActiveField((prev) => (prev === 'shopId' ? 'idle' : prev))}
                         onChange={(e) => setShopAccountId(e.target.value.toUpperCase())}
                         placeholder="E.G. SHOP-00001 OR SHOP GSTIN"
-                        className="agro-input w-full pl-9 pr-3 py-2 text-xs rounded-xl font-mono text-emerald-100 placeholder:text-emerald-500/40 uppercase"
+                        className="agro-input w-full pl-9 pr-3 py-1.5 text-xs rounded-xl font-mono text-emerald-100 placeholder:text-emerald-500/40 uppercase"
                       />
                     </div>
                   </div>
@@ -592,16 +581,16 @@ export const LoginPage: React.FC = () => {
 
                 {/* Username / Identifier */}
                 <div>
-                  <label htmlFor="login-username" className="block text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-300/80 mb-1">
+                  <label htmlFor="login-username" className="block text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-300/80 mb-0.5">
                     {loginMode === 'iam' ? (
                       <>STAFF USERNAME <span className="text-rose-400">*</span></>
                     ) : (
-                      <>STORE EMAIL, MOBILE NUMBER, OR GSTIN <span className="text-rose-400">*</span></>
+                      <>STORE EMAIL, MOBILE OR GSTIN <span className="text-rose-400">*</span></>
                     )}
                   </label>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-emerald-400/60">
-                      {loginMode === 'iam' ? <UserIcon className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
+                      {loginMode === 'iam' ? <UserIcon className="w-3.5 h-3.5" /> : <Phone className="w-3.5 h-3.5" />}
                     </div>
                     <input
                       id="login-username"
@@ -614,14 +603,14 @@ export const LoginPage: React.FC = () => {
                       onBlur={() => setActiveField((prev) => (prev === 'username' ? 'idle' : prev))}
                       onChange={(e) => setUsername(e.target.value)}
                       placeholder={loginMode === 'iam' ? 'e.g. cashier_ravi' : 'e.g. 9845211092 or owner@agrokendra.in'}
-                      className="agro-input w-full pl-9 pr-3 py-2 text-xs rounded-xl font-mono text-emerald-100 placeholder:text-emerald-500/40"
+                      className="agro-input w-full pl-9 pr-3 py-1.5 text-xs rounded-xl font-mono text-emerald-100 placeholder:text-emerald-500/40"
                     />
                   </div>
                 </div>
 
                 {/* Password with Forgot Password Link */}
                 <div>
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between mb-0.5">
                     <label htmlFor="login-password" className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-300/80">
                       {loginMode === 'iam' ? 'STAFF PASSWORD' : 'MASTER PASSWORD'} <span className="text-rose-400">*</span>
                     </label>
@@ -638,7 +627,7 @@ export const LoginPage: React.FC = () => {
                   </div>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-emerald-400/60">
-                      <Lock className="w-4 h-4" />
+                      <Lock className="w-3.5 h-3.5" />
                     </div>
                     <input
                       id="login-password"
@@ -651,7 +640,7 @@ export const LoginPage: React.FC = () => {
                       onBlur={() => setActiveField((prev) => (prev === 'password' ? 'idle' : prev))}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={loginMode === 'iam' ? 'Enter staff password' : 'Enter master owner password'}
-                      className="agro-input w-full pl-9 pr-9 py-2 text-xs rounded-xl text-emerald-100 placeholder:text-emerald-500/40"
+                      className="agro-input w-full pl-9 pr-9 py-1.5 text-xs rounded-xl text-emerald-100 placeholder:text-emerald-500/40"
                     />
                     <button
                       type="button"
@@ -659,23 +648,23 @@ export const LoginPage: React.FC = () => {
                       aria-label="Toggle password visibility"
                       className="absolute inset-y-0 right-0 pr-3 flex items-center text-emerald-400/60 hover:text-emerald-300 focus:outline-none cursor-pointer"
                     >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
                   </div>
                 </div>
 
                 {/* Security Verification (CAPTCHA) */}
-                <div className="pt-1">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label htmlFor="login-captcha" className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-300/80 flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Security Verification (CAPTCHA)</span>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="login-captcha" className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-300/80 flex items-center gap-1">
+                      <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                      <span>Security Code</span>
                     </label>
                     <button
                       type="button"
                       onClick={() => { void fetchCaptcha(); }}
                       disabled={captchaLoading}
-                      className="text-[10px] text-emerald-400 hover:text-emerald-300 flex items-center gap-1 font-medium transition-transform duration-300 cursor-pointer disabled:opacity-50"
+                      className="text-[10px] text-emerald-400 hover:text-emerald-300 flex items-center gap-1 font-medium cursor-pointer disabled:opacity-50"
                     >
                       <RefreshCw className={`w-3 h-3 ${captchaLoading ? 'animate-spin' : ''}`} />
                       <span>Refresh</span>
@@ -687,7 +676,7 @@ export const LoginPage: React.FC = () => {
                     {/* Server-rendered CAPTCHA Image Container (Zero <img> tags) */}
                     <div
                       data-keep-light="true"
-                      className="col-span-7 h-12 rounded-xl bg-[#f6fbf8] border border-emerald-500/30 relative overflow-hidden flex items-center justify-center select-none"
+                      className="col-span-7 h-10 rounded-xl bg-[#f6fbf8] border border-emerald-500/30 relative overflow-hidden flex items-center justify-center select-none"
                       style={captchaImage ? { backgroundImage: `url(${captchaImage})`, backgroundSize: 'contain', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' } : undefined}
                     >
                       {!captchaImage && !captchaLoading && (
@@ -700,7 +689,7 @@ export const LoginPage: React.FC = () => {
                       )}
                     </div>
 
-                    {/* Input code box with counter */}
+                    {/* Input code box with inline counter */}
                     <div className="col-span-5 relative">
                       <input
                         id="login-captcha"
@@ -718,21 +707,20 @@ export const LoginPage: React.FC = () => {
                           setCaptchaCode(sanitized);
                         }}
                         placeholder="6-CHAR"
-                        className="agro-input w-full h-12 text-center py-2 text-xs font-mono font-bold tracking-widest uppercase rounded-xl text-emerald-100 placeholder:text-emerald-500/30"
+                        className="agro-input w-full h-10 text-center py-1.5 pr-7 text-xs font-mono font-bold tracking-widest uppercase rounded-xl text-emerald-100 placeholder:text-emerald-500/30"
                       />
-                      <span className={`absolute -bottom-4 right-1 text-[9px] font-mono transition-colors ${captchaCode.length === 6 ? 'text-emerald-300 font-bold' : 'text-emerald-400/60'}`}>
+                      <span className={`absolute right-2 top-1/2 -translate-y-1/2 text-[9px] font-mono transition-colors ${captchaCode.length === 6 ? 'text-emerald-300 font-bold' : 'text-emerald-400/60'}`}>
                         {captchaCode.length}/6
                       </span>
                     </div>
                   </div>
-                  <p className="text-[10px] text-emerald-300/50 mt-1">Type characters from image</p>
                 </div>
 
                 {/* Login CTA Action Button */}
                 <button
                   type="submit"
                   disabled={isLoading || captchaCode.length !== 6}
-                  className="w-full mt-3 py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 via-emerald-500 to-agrigreen-700 hover:from-emerald-500 hover:to-emerald-600 text-forest-950 font-bold text-sm tracking-wide shadow-lg shadow-emerald-950/60 hover:shadow-emerald-500/25 active:scale-[0.98] transition-all duration-200 flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
+                  className="w-full mt-2 py-2 px-4 rounded-xl bg-gradient-to-r from-emerald-600 via-emerald-500 to-agrigreen-700 hover:from-emerald-500 hover:to-emerald-600 text-forest-950 font-bold text-xs sm:text-sm tracking-wide shadow-lg shadow-emerald-950/60 hover:shadow-emerald-500/25 active:scale-[0.98] transition-all duration-200 flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
                 >
                   {isLoading ? (
                     <>
@@ -748,15 +736,14 @@ export const LoginPage: React.FC = () => {
                 </button>
               </form>
 
-              {/* Bottom Prompt & Registration Option */}
-              <div className="mt-5 pt-4 border-t border-emerald-900/60 text-center">
-                <p className="text-[11px] text-emerald-300/60 mb-2">Don&apos;t have an account?</p>
+              {/* Inline Registration Link */}
+              <div className="mt-3 pt-2.5 border-t border-emerald-900/60 flex items-center justify-between gap-2 text-xs">
+                <span className="text-[11px] text-emerald-300/70">New agro-store?</span>
                 <Link
                   to="/register"
-                  className="w-full inline-flex items-center justify-center space-x-2 py-2 px-3 rounded-xl bg-forest-950/70 border border-emerald-500/30 hover:border-emerald-400/60 hover:bg-forest-900/80 text-emerald-200 text-xs font-semibold transition-all duration-200"
+                  className="inline-flex items-center gap-1 py-1 px-2.5 rounded-lg bg-forest-950/70 border border-emerald-500/30 hover:border-emerald-400/60 hover:bg-forest-900/80 text-emerald-200 text-[11px] font-semibold transition-all"
                 >
-                  <span>✨</span>
-                  <span>Start Free / Create Store Account →</span>
+                  <span>Create Free Account →</span>
                 </Link>
               </div>
             </div>

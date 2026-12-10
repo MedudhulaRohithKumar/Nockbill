@@ -1,7 +1,9 @@
+from calendar import monthrange
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from typing import List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, selectinload
-from typing import List, Optional
-from decimal import Decimal
 from app.database.base import get_db
 from app.models.models import (
     Product, InventoryTransaction, InventoryTxType,
@@ -123,6 +125,63 @@ def list_transactions(
         }
         for t in txs
     ]
+
+
+def _parse_expiry_date(raw_expiry: Optional[str]) -> Optional[date]:
+    """Parse product expiry strings (YYYY-MM-DD or YYYY-MM) into a concrete date for near-expiry comparisons."""
+    if not raw_expiry:
+        return None
+    cleaned = raw_expiry.strip()
+    if not cleaned:
+        return None
+    try:
+        if len(cleaned) >= 10:
+            return date.fromisoformat(cleaned[:10])
+        if len(cleaned) == 7 and cleaned[4] == "-":
+            year = int(cleaned[:4])
+            month = int(cleaned[5:7])
+            last_day = monthrange(year, month)[1]
+            return date(year, month, last_day)
+    except ValueError:
+        return None
+    return None
+
+
+@router.get("/near-expiry")
+def get_near_expiry_products(
+    days: int = Query(60, ge=1, le=365),
+    limit: int = Query(200, ge=1, le=500),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return active in-stock products whose earliest batch/product expiry falls within `days` days."""
+    shop_id = get_user_shop_id(current_user)
+    cutoff_date = (datetime.now(timezone.utc) + timedelta(days=days)).date()
+
+    products = (
+        db.query(Product)
+        .options(
+            selectinload(Product.variants),
+            selectinload(Product.batches),
+        )
+        .filter(
+            Product.shop_id == shop_id,
+            Product.is_active == True,
+            Product.current_stock > 0,
+            Product.expiry_date.isnot(None),
+            Product.expiry_date != "",
+        )
+        .all()
+    )
+
+    matched: List[Tuple[date, Product]] = []
+    for prod in products:
+        parsed_exp = _parse_expiry_date(prod.expiry_date)
+        if parsed_exp is not None and parsed_exp <= cutoff_date:
+            matched.append((parsed_exp, prod))
+
+    matched.sort(key=lambda pair: (pair[0], pair[1].id))
+    return [serialize_product(prod) for _, prod in matched[:limit]]
 
 
 @router.get("/low-stock")

@@ -1077,4 +1077,76 @@ export interface SupportTicketCreatePayload {
   preferred_contact: string;
 }
 
+export interface DocArticle {
+  id: string;
+  section_id: string;
+  title: string;
+  route: string;
+  badge: string;
+  keywords?: string[];
+  summary: string;
+  steps?: string[];
+  tips?: string[];
+}
+
+export interface DocSection {
+  id: string;
+  title: string;
+  subtitle: string;
+  route: string;
+  articles: DocArticle[];
+}
+
+export interface DocFaq {
+  id: string;
+  category: string;
+  question: string;
+  answer: string;
+  route: string;
+  article_id: string;
+  keywords?: string[];
+}
+
+export interface SupportDocsResponse {
+  sections: DocSection[];
+  faqs: DocFaq[];
+  quick_prompts: string[];
+  total_articles: number;
+  total_faqs: number;
+}
+
+export interface SupportAssistantTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface SupportAssistantTicketSnapshot {
+  id: number;
+  ticket_number: string;
+  status: string;
+  priority: string;
+  category: string;
+  subject: string;
+  unread_by_customer: boolean;
+  last_message_at?: string | null;
+}
+
+export interface SupportAssistantSuggestedTicket {
+  subject: string;
+  category: string;
+  priority: string;
+  description: string;
+}
+
+export interface SupportAssistantResponse {
+  answer: string;
+  steps: string[];
+  matched_docs: DocArticle[];
+  matched_faqs: DocFaq[];
+  ticket_status_snapshot: SupportAssistantTicketSnapshot[];
+  recommend_escalation: boolean;
+  provider: string;
+  suggested_ticket: SupportAssistantSuggestedTicket;
+}
+
 

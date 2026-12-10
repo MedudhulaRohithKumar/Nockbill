@@ -59,6 +59,25 @@ interface NavItemDef {
   flyoutItems: NavFlyoutItem[];
 }
 
+const ROUTE_CHUNK_PREFETCHERS: Record<string, () => Promise<unknown>> = {
+  '/dashboard': () => import('../../pages/DashboardPage'),
+  '/pos': () => import('../../pages/BillingPage'),
+  '/billing': () => import('../../pages/BillingPage'),
+  '/inventory': () => import('../../pages/InventoryPage'),
+  '/farmers': () => import('../../pages/FarmersInfoPage'),
+  '/leaderboard': () => import('../../pages/LeaderboardPage'),
+  '/purchases': () => import('../../pages/PurchasesPage'),
+  '/returns': () => import('../../pages/SalesReturnPage'),
+  '/khata': () => import('../../pages/KhataPage'),
+  '/reports': () => import('../../pages/ReportsPage'),
+  '/analytics': () => import('../../pages/AnalyticsPage'),
+  '/suppliers': () => import('../../pages/PriceListsPage'),
+  '/campaigns': () => import('../../pages/MarketingPage'),
+  '/settings': () => import('../../pages/SettingsPage'),
+  '/support': () => import('../../pages/SupportPage'),
+  '/docs': () => import('../../pages/DocsPage'),
+};
+
 export const AppLayout: React.FC = () => {
   const { user, logout, hasPermission } = useAuth();
   const { settings } = useShop();
@@ -89,6 +108,16 @@ export const AppLayout: React.FC = () => {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const notificationMenuRef = useRef<HTMLDivElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
+  const prefetchedRoutesRef = useRef<Set<string>>(new Set());
+
+  const prefetchRouteChunk = useCallback((path: string) => {
+    const loader = ROUTE_CHUNK_PREFETCHERS[path];
+    if (!loader || prefetchedRoutesRef.current.has(path)) return;
+    prefetchedRoutesRef.current.add(path);
+    void loader().catch(() => {
+      prefetchedRoutesRef.current.delete(path);
+    });
+  }, []);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     if (typeof document !== 'undefined') {
       const isLightCookie = document.cookie.includes('theme=light');
@@ -124,17 +153,14 @@ export const AppLayout: React.FC = () => {
 
   const isOwner = (user?.role || '').toLowerCase() === 'owner';
 
-  // Fetch live counter telemetry and store notifications
+  // Fetch live store notifications (avoid redundant /dashboard call on non-overview routes)
   const fetchTelemetry = useCallback(async () => {
     setIsRefreshingTelemetry(true);
     setLoadingNotifications(true);
     try {
-      const [, notifRes] = await Promise.allSettled([
-        reportsApi.getDashboard(),
-        reportsApi.getNotifications(),
-      ]);
-      if (notifRes.status === 'fulfilled' && Array.isArray(notifRes.value?.notifications)) {
-        setNotifications(notifRes.value.notifications);
+      const notifData = await reportsApi.getNotifications();
+      if (Array.isArray(notifData?.notifications)) {
+        setNotifications(notifData.notifications);
       }
     } catch {
       // Telemetry sync
@@ -565,6 +591,8 @@ export const AppLayout: React.FC = () => {
                   to={item.to}
                   aria-label={item.label}
                   title={desktopSidebarOpen ? undefined : item.label}
+                  onMouseEnter={() => prefetchRouteChunk(item.to)}
+                  onFocus={() => prefetchRouteChunk(item.to)}
                   className={
                     desktopSidebarOpen
                       ? `flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs transition-all duration-150 ${
@@ -698,7 +726,7 @@ export const AppLayout: React.FC = () => {
 
         {/* Right: Live Telemetry Controls */}
         <div className="flex items-center gap-2 sm:gap-3">
-          {/* Central Govt Cloud Sync Indicator */}
+          {/* Central Govt Cloud Sync Indicator + NockBill Docs Button */}
           <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/40 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
             <ShieldCheck className="h-4 w-4 text-forest-emerald" />
             <span className="text-[11px] font-bold">Cloud Sync</span>
@@ -706,6 +734,22 @@ export const AppLayout: React.FC = () => {
               ONLINE
             </span>
           </div>
+
+          <Link
+            to="/docs"
+            aria-label="NockBill Documentation and FAQs"
+            title="NockBill Docs, Step-by-Step Guides & FAQs"
+            onMouseEnter={() => prefetchRouteChunk('/docs')}
+            onFocus={() => prefetchRouteChunk('/docs')}
+            className={`min-h-[36px] sm:min-h-0 inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition-all active:scale-95 shrink-0 ${
+              location.pathname === '/docs'
+                ? 'border-emerald-600 bg-emerald-700 text-white shadow-sm'
+                : 'border-outline-variant/40 dark:border-slate-700 bg-surface-container-lowest dark:bg-slate-800 text-on-surface dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span className="text-[11px] font-bold">Docs</span>
+          </Link>
 
           {/* Dark / Light Mode Toggle Button */}
           <button
