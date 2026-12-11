@@ -39,6 +39,11 @@ Parameters:
     Default: db.t4g.micro
     Description: RDS instance class (db.t4g.micro = free tier / dev; use db.t4g.small or larger for production load)
 
+  DbEngineVersion:
+    Type: String
+    Default: ""
+    Description: Optional PostgreSQL engine version (resolved dynamically to the latest available 16.x in the target region by deploy workflow; leave empty for RDS regional default or snapshot restore)
+
   DeletionProtectionEnabled:
     Type: String
     Default: 'true'
@@ -173,6 +178,9 @@ Conditions:
   EnableDeletionProtection: !Equals [!Ref DeletionProtectionEnabled, 'true']
   EnableMultiAz: !Equals [!Ref MultiAzEnabled, 'true']
   UseDbSnapshot: !Not [!Equals [!Ref DbSnapshotIdentifier, '']]
+  UseExplicitDbEngineVersion: !And
+    - !Equals [!Ref DbSnapshotIdentifier, '']
+    - !Not [!Equals [!Ref DbEngineVersion, '']]
   HasReservedConcurrency: !Not [!Equals [!Ref BackendReservedConcurrency, 0]]
   UseManagedNatGateway: !And
     - !Equals [!Ref EnableNatGateway, 'true']
@@ -611,7 +619,7 @@ Resources:
     Properties:
       DBInstanceIdentifier: !Sub nockbill-postgres-${Environment}
       Engine: postgres
-      EngineVersion: !If [UseDbSnapshot, !Ref AWS::NoValue, "16.10"]
+      EngineVersion: !If [UseExplicitDbEngineVersion, !Ref DbEngineVersion, !Ref AWS::NoValue]
       DBInstanceClass: !Ref DbInstanceClass
       AllocatedStorage: !If [UseDbSnapshot, !Ref AWS::NoValue, !Ref DbAllocatedStorage]
       StorageType: gp3

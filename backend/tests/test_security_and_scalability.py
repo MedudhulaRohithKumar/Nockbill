@@ -5742,17 +5742,23 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertEqual(params["FckNatInstanceType"]["Default"], "t4g.micro")
         self.assertEqual(params["DbUsername"]["Default"], "nockbill_admin")
         self.assertEqual(params["DbName"]["Default"], "nockbill_db")
+        self.assertEqual(params["DbEngineVersion"]["Default"], "")
         self.assertNotIn("ks-", cfn_raw)
 
         conds = cfn_doc["Conditions"]
         self.assertIn("UseManagedNatGateway", conds)
         self.assertIn("UseFckNat", conds)
+        self.assertIn("UseExplicitDbEngineVersion", conds)
         self.assertNotIn("UseNatGateway", conds)
 
         res = cfn_doc["Resources"]
         self.assertEqual(res["BackendFunction"]["Properties"]["FunctionName"], {"!Sub": "nockbill-backend-api-${Environment}"})
         self.assertEqual(res["FrontendFunction"]["Properties"]["FunctionName"], {"!Sub": "nockbill-frontend-spa-${Environment}"})
         self.assertEqual(res["PostgreSqlInstance"]["Properties"]["DBInstanceIdentifier"], {"!Sub": "nockbill-postgres-${Environment}"})
+        self.assertEqual(
+            res["PostgreSqlInstance"]["Properties"]["EngineVersion"],
+            {"!If": ["UseExplicitDbEngineVersion", {"!Ref": "DbEngineVersion"}, {"!Ref": "AWS::NoValue"}]},
+        )
         for api_key in ("BackendHttpApi", "FrontendHttpApi", "BackendHttpApiLogGroup", "FrontendHttpApiLogGroup"):
             self.assertIn(api_key, res)
         self.assertNotIn("FunctionUrlConfig", cfn_raw)
@@ -5819,6 +5825,8 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertIn("568608671756", workflow_raw)
         self.assertIn("fck-nat-al2023-*", workflow_raw)
         self.assertIn("Name=architecture,Values=arm64", workflow_raw)
+        self.assertIn("describe-db-engine-versions", workflow_raw)
+        self.assertIn("DbEngineVersion=", workflow_raw)
 
     def test_pos_ai_recommendations_split_pdf_and_whatsapp_sms_fallback(self):
         """Verify POS returning-farmer AI recommendations, explicit split-payment PDFs (A4 & thermal), and SMS/presigned PDF fallback."""

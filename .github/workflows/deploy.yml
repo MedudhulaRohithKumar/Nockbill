@@ -213,6 +213,39 @@ jobs:
           echo "Resolved ARM64 AMI in ${AWS_REGION}: ${AMI_ID}"
           echo "FCK_NAT_AMI_ID=${AMI_ID}" >> "$GITHUB_ENV"
 
+      - name: Resolve Available RDS PostgreSQL 16 Version
+        env:
+          ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
+        run: |
+          if [ -n "${DB_SNAPSHOT_ID:-}" ]; then
+            echo "Restoring from snapshot ${DB_SNAPSHOT_ID}; omitting explicit DbEngineVersion."
+            echo "DB_ENGINE_VERSION=" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          LIVE_VER=$(aws rds describe-db-instances \
+            --db-instance-identifier "nockbill-postgres-${ENV_NAME}" \
+            --region "${AWS_REGION}" \
+            --query "DBInstances[0].EngineVersion" \
+            --output text 2>/dev/null || echo "")
+          if echo "${LIVE_VER}" | grep -qE '^[0-9]+\.[0-9]+$'; then
+            echo "Preserving live RDS PostgreSQL version: ${LIVE_VER}"
+            echo "DB_ENGINE_VERSION=${LIVE_VER}" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          PG_VER=$(aws rds describe-db-engine-versions \
+            --region "${AWS_REGION}" \
+            --engine postgres \
+            --query "DBEngineVersions[?starts_with(EngineVersion, '16.') && Status=='available'].EngineVersion" \
+            --output text 2>/dev/null | tr '\t' '\n' | sort -V | tail -n 1 || echo "")
+          if echo "${PG_VER}" | grep -qE '^16\.[0-9]+$'; then
+            echo "Resolved latest available PostgreSQL 16.x in ${AWS_REGION}: ${PG_VER}"
+            echo "DB_ENGINE_VERSION=${PG_VER}" >> "$GITHUB_ENV"
+          else
+            echo "Could not resolve explicit 16.x minor version; letting RDS choose regional default."
+            echo "DB_ENGINE_VERSION=" >> "$GITHUB_ENV"
+          fi
+
       - name: Deploy to AWS SAM
         env:
           ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
@@ -262,6 +295,9 @@ jobs:
           PARAM_OVERRIDES+=("FckNatAmiId=${FCK_NAT_AMI_ID}")
           if [ -n "${DB_SNAPSHOT_ID:-}" ]; then
             PARAM_OVERRIDES+=("DbSnapshotIdentifier=${DB_SNAPSHOT_ID}")
+          fi
+          if [ -n "${DB_ENGINE_VERSION:-}" ]; then
+            PARAM_OVERRIDES+=("DbEngineVersion=${DB_ENGINE_VERSION}")
           fi
           if [ -n "${GEMINI_API_KEY:-}" ]; then
             PARAM_OVERRIDES+=("GeminiApiKey=${GEMINI_API_KEY}")
