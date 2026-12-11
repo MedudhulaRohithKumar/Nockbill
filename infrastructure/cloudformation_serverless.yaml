@@ -403,9 +403,11 @@ Resources:
               - Effect: Allow
                 Action:
                   - ec2:AttachNetworkInterface
+                  - ec2:DetachNetworkInterface
                   - ec2:ModifyNetworkInterfaceAttribute
+                  - ec2:ModifyInstanceAttribute
                 Resource:
-                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/${FckNatEni}
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*
                   - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
               - Effect: Allow
                 Action:
@@ -452,10 +454,13 @@ Resources:
         UserData:
           Fn::Base64: !Sub |
             #!/bin/bash
-            set -euo pipefail
-            echo "eni_id=${FckNatEni}" >> /etc/fck-nat.conf
-            echo "eip_id=${FckNatEip.AllocationId}" >> /etc/fck-nat.conf
-            systemctl restart fck-nat || systemctl restart fck-nat.service || true
+            set -euxo pipefail
+            cat << 'EOF' > /etc/fck-nat.conf
+            eni_id=${FckNatEni}
+            eip_id=${FckNatEip.AllocationId}
+            EOF
+            systemctl enable fck-nat.service || true
+            systemctl restart fck-nat.service
 
   FckNatAutoScalingGroup:
     Type: AWS::AutoScaling::AutoScalingGroup
@@ -956,7 +961,7 @@ Resources:
       Handler: lambda_handler.handler
       CodeUri: ../frontend
       MemorySize: 512
-      Timeout: 15
+      Timeout: 29
       Role: !GetAtt FrontendLambdaRole.Arn
       Environment:
         Variables:

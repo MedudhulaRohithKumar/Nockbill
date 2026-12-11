@@ -323,6 +323,46 @@ jobs:
             --no-fail-on-empty-changeset \
             --parameter-overrides "${PARAM_OVERRIDES[@]}"
 
+      - name: Ensure fck-nat ENI Attached & Outbound Ready
+        env:
+          ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
+          NAT_MODE: ${{ github.event.inputs.nat_mode || 'fck-nat' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
+        run: |
+          if [ "${NAT_MODE}" != "fck-nat" ]; then
+            echo "NAT_MODE=${NAT_MODE}; skipping fck-nat ENI readiness check."
+            exit 0
+          fi
+          RECYCLED=0
+          for attempt in $(seq 1 42); do
+            ENI_STATUS=$(aws ec2 describe-network-interfaces \
+              --region "${AWS_REGION}" \
+              --filters "Name=tag:Name,Values=nockbill-fck-nat-eni-${ENV_NAME}" \
+              --query "NetworkInterfaces[0].Status" \
+              --output text 2>/dev/null || echo "unknown")
+            echo "[Attempt ${attempt}/42] fck-nat ENI status: ${ENI_STATUS}"
+            if [ "${ENI_STATUS}" = "in-use" ]; then
+              echo "fck-nat ENI is attached and active; waiting 8s for NAT masquerade rules..."
+              sleep 8
+              exit 0
+            fi
+            if [ "${attempt}" -eq 6 ] && [ "${RECYCLED}" -eq 0 ]; then
+              STALE_IDS=$(aws autoscaling describe-auto-scaling-groups \
+                --region "${AWS_REGION}" \
+                --auto-scaling-group-names "nockbill-fck-nat-asg-${ENV_NAME}" \
+                --query "AutoScalingGroups[0].Instances[*].InstanceId" \
+                --output text 2>/dev/null || echo "")
+              if [ -n "${STALE_IDS}" ] && [ "${STALE_IDS}" != "None" ]; then
+                echo "Recycling stale fck-nat instance(s) (${STALE_IDS}) so ASG launches with updated IAM/LaunchTemplate..."
+                aws ec2 terminate-instances --region "${AWS_REGION}" --instance-ids ${STALE_IDS} || true
+                RECYCLED=1
+              fi
+            fi
+            sleep 5
+          done
+          echo "ERROR: fck-nat ENI failed to reach 'in-use' within 210s." >&2
+          exit 1
+
       - name: Run Post-Deploy Database Schema Migrations
         env:
           ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}

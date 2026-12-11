@@ -5777,6 +5777,17 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertEqual(sg_ingress[0]["CidrIp"], {"!Ref": "VpcCidr"})
 
         self.assertIs(res["FckNatEni"]["Properties"]["SourceDestCheck"], False)
+        role_statements = res["FckNatInstanceRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"]
+        eni_stmt = next(s for s in role_statements if "ec2:ModifyNetworkInterfaceAttribute" in s["Action"])
+        self.assertIn("ec2:AttachNetworkInterface", eni_stmt["Action"])
+        self.assertIn("ec2:DetachNetworkInterface", eni_stmt["Action"])
+        self.assertTrue(
+            any(
+                isinstance(r, dict) and r.get("!Sub", "").endswith(":network-interface/*")
+                for r in eni_stmt["Resource"]
+            ),
+            "FckNatInstanceRole must allow ModifyNetworkInterfaceAttribute on primary outbound ENI (network-interface/*)",
+        )
 
         lt_data = res["FckNatLaunchTemplate"]["Properties"]["LaunchTemplateData"]
         self.assertEqual(lt_data["MetadataOptions"]["HttpTokens"], "required")

@@ -555,8 +555,8 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
 
         try:
             req = urllib.request.Request(target_url, data=body_data, headers=req_headers, method=method)
-            # Keep upstream timeout (12s) strictly below FrontendFunction's 15s Lambda timeout (INF-02)
-            with urllib.request.urlopen(req, timeout=12) as resp:
+            # Keep upstream timeout (25s) strictly below FrontendFunction's 29s Lambda timeout (INF-02)
+            with urllib.request.urlopen(req, timeout=25) as resp:
                 resp_bytes = resp.read()
                 resp_headers = clean_headers(resp.getheaders())
                 cookie_list = get_response_cookies(resp.headers)
