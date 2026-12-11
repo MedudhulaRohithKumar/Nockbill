@@ -23,10 +23,20 @@ import {
   PauseCircle,
   PlayCircle,
   AlertTriangle,
-  Wallet
+  Wallet,
+  Sparkles,
 } from 'lucide-react';
-import { productsApi, salesApi, khataApi, settingsApi, getErrorMessage } from '../api';
-import { Product, ProductVariant, ProductBatch, SaleItem, Sale, FarmerLookupResponse } from '../types';
+import { productsApi, salesApi, khataApi, settingsApi, farmersApi, getErrorMessage } from '../api';
+import {
+  Product,
+  ProductVariant,
+  ProductBatch,
+  SaleItem,
+  Sale,
+  FarmerLookupResponse,
+  FarmerAiInsightsResponse,
+  FarmerRecommendedProduct,
+} from '../types';
 import { useShop } from '../context/ShopContext';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -34,7 +44,6 @@ import { CameraScannerModal } from '../components/ocr/CameraScannerModal';
 import { InvoiceReceiptModal } from '../components/billing/InvoiceReceiptModal';
 import { AgriDoctorModal } from '../components/billing/AgriDoctorModal';
 import { MetricInfoTooltip } from '../components/common/MetricInfoTooltip';
-import { fetchPdfFileForShare, triggerPdfBlobDownload } from '../utils/pdfExport';
 import {
   INVENTORY_CATEGORIES,
   getCategoryConfig,
@@ -51,7 +60,6 @@ import {
   isValidPhone,
   generateBillIdempotencyKey,
   mergeProductSearchResults,
-  buildWhatsAppInvoiceUrl,
 } from '../utils/formatters';
 
 type PaymentType = 'Cash' | 'UPI' | 'Card' | 'Credit' | 'Split';
@@ -123,6 +131,7 @@ export const BillingPage: React.FC = () => {
 
   // Returning Customer Profile & Purchase History from Backend
   const [customerLookup, setCustomerLookup] = useState<FarmerLookupResponse | null>(null);
+  const [farmerAiInsight, setFarmerAiInsight] = useState<FarmerAiInsightsResponse | null>(null);
 
   // ─── CART & INVENTORY STATE ─────────────────────────────────────────────────
   const [cart, setCart] = useState<SaleItem[]>([]);
@@ -273,6 +282,7 @@ export const BillingPage: React.FC = () => {
     const cleanDigits = sanitizePhoneInput(customerPhone);
     if (cleanDigits.length !== 10) {
       setCustomerLookup(null);
+      setFarmerAiInsight(null);
       setWaUnsupportedInfo(null);
       setIsSearchingFarmer(false);
       return;
@@ -281,6 +291,7 @@ export const BillingPage: React.FC = () => {
     let active = true;
     setIsSearchingFarmer(true);
     setCustomerLookup(null);
+    setFarmerAiInsight(null);
 
     khataApi
       .lookupCustomer(cleanDigits)
@@ -305,6 +316,17 @@ export const BillingPage: React.FC = () => {
           setCustomerCrops(Array.isArray(res.crops) ? res.crops : []);
           setIsFarmerEditing(false);
           setShowMoreFarmerFields(false);
+          // Non-blocking AI enrichment for returning farmer recommendations
+          farmersApi
+            .getAiInsights(cleanDigits)
+            .then((aiRes) => {
+              if (active && aiRes) {
+                setFarmerAiInsight(aiRes);
+              }
+            })
+            .catch(() => {
+              // Deterministic lookup recommendations remain active offline
+            });
         } else {
           setCustomerLookup(null);
           setIsWalkIn(false);
@@ -1094,28 +1116,19 @@ export const BillingPage: React.FC = () => {
       const response = await salesApi.create(salePayload);
       const wa = response.whatsapp_dispatch;
       if (wa?.sent) {
-        showToast(`Invoice #${response.invoice_number} PDF auto-sent via WhatsApp to +91 ${wa.phone}.`, 'success');
-      } else if (wa?.whatsapp_unsupported) {
-        showToast(wa.message, 'warning');
-      } else if (wa?.status === 'READY_CLIENT_SHARE' && autoSendWhatsApp && wa.phone) {
-        const waUrl = wa.wa_me_url || buildWhatsAppInvoiceUrl(wa.phone, response, settings);
-        const filename = wa.filename || `Tax_Invoice_${response.invoice_number || response.id}.pdf`;
-        try {
-          const { blob } = await fetchPdfFileForShare(`/invoices/${response.id}/pdf`, filename, {
-            regenerate: true,
-          });
-          const blobUrl = window.URL.createObjectURL(blob);
-          triggerPdfBlobDownload(blobUrl, filename);
-          window.setTimeout(() => window.URL.revokeObjectURL(blobUrl), 60_000);
-        } catch {
-          // Continue opening WhatsApp message link even if background PDF fetch fails
-        }
-        const openedWa = window.open(waUrl, '_blank', 'noopener,noreferrer');
         showToast(
-          openedWa
-            ? `Invoice #${response.invoice_number} PDF downloaded & WhatsApp opened for +91 ${wa.phone}.`
-            : `Invoice #${response.invoice_number} PDF downloaded. Tap WhatsApp PDF on the receipt to send to +91 ${wa.phone}.`,
-          openedWa ? 'success' : 'info'
+          `Invoice #${response.invoice_number} PDF sent directly on WhatsApp to +91 ${wa.phone}.`,
+          'success'
+        );
+      } else if (wa?.whatsapp_unsupported) {
+        showToast(
+          `+91 ${wa.phone} is not on WhatsApp (saved to Non-WhatsApp list). Use Send via SMS or Print on the receipt.`,
+          'warning'
+        );
+      } else if (wa?.status === 'READY_CLIENT_SHARE' && autoSendWhatsApp && wa.phone) {
+        showToast(
+          `Bill #${response.invoice_number} completed. Tap WhatsApp PDF or Send SMS on the receipt (configure Meta WhatsApp Cloud API in Settings for direct background delivery).`,
+          'info'
         );
       }
       setSavedSale(response);
@@ -1447,7 +1460,7 @@ export const BillingPage: React.FC = () => {
 
                 {/* Cart Items List */}
                 {cart.length === 0 ? (
-                  <div className="py-6 text-center flex flex-col items-center justify-center space-y-3">
+                  <div className="py-5 text-center flex flex-col items-center justify-center space-y-2">
                     <div className="w-11 h-11 rounded-2xl bg-surface-container-low flex items-center justify-center text-outline">
                       <Package className="w-5 h-5" />
                     </div>
@@ -1456,44 +1469,9 @@ export const BillingPage: React.FC = () => {
                         Add products to start this bill
                       </p>
                       <p className="text-[11px] text-on-surface-variant mt-0.5">
-                        Search or scan a barcode in Step 1 above, or tap a fast-billed item below.
+                        Search or scan a barcode in Step 1 above, or tap a recommended / fast-billed item below.
                       </p>
                     </div>
-
-                    {/* Frequently Sold Quick Add Cards */}
-                    {frequentlySold && frequentlySold.length > 0 && (
-                      <div className="w-full pt-3 border-t border-surface-container text-left space-y-2">
-                        <span className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider flex items-center gap-1">
-                          <Zap className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-                          Fast-Billed Items (Tap to Add):
-                        </span>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                          {frequentlySold.map((fItem) => (
-                            <button
-                              type="button"
-                              key={fItem.id}
-                              onClick={() => {
-                                const matched = inventory.find((p) => p.id === fItem.id);
-                                if (matched) addProductToCart(matched);
-                              }}
-                              className="p-2.5 rounded-xl bg-surface-container-low hover:bg-sprout-tint border border-surface-container text-left transition-all cursor-pointer flex flex-col justify-between"
-                            >
-                              <span className="font-bold text-xs text-on-surface truncate block">
-                                {fItem.product_name}
-                              </span>
-                              <div className="flex items-center justify-between mt-1 text-[11px]">
-                                <span className="font-mono font-bold text-primary">
-                                  ₹{formatCurrency(fItem.selling_price)}
-                                </span>
-                                <span className="text-[10px] font-bold text-forest-emerald flex items-center gap-0.5">
-                                  <Plus className="w-3 h-3" /> Add
-                                </span>
-                              </div>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2.5">
@@ -1678,6 +1656,146 @@ export const BillingPage: React.FC = () => {
                     })}
                   </div>
                 )}
+
+                {/* Always-Visible AI Farmer Recommendations & Fast-Billed Counter Items */}
+                {(() => {
+                  const rawAiRecs: FarmerRecommendedProduct[] =
+                    customerLookup?.found
+                      ? (farmerAiInsight?.recommended_in_stock_products?.length
+                          ? farmerAiInsight.recommended_in_stock_products
+                          : customerLookup.recommended_products || [])
+                      : [];
+                  const aiSummaryText =
+                    farmerAiInsight?.summary || customerLookup?.ai_summary || null;
+                  const aiRecIds = new Set(rawAiRecs.map((r) => r.product_id));
+                  const filteredFastBilled = (frequentlySold || []).filter(
+                    (fItem) => !aiRecIds.has(fItem.id)
+                  );
+                  if (rawAiRecs.length === 0 && filteredFastBilled.length === 0) return null;
+
+                  const qtyInCartByProductId = new Map<number, number>();
+                  cart.forEach((cItem) => {
+                    qtyInCartByProductId.set(
+                      cItem.product_id,
+                      (qtyInCartByProductId.get(cItem.product_id) || 0) + safeNumber(cItem.quantity, 0)
+                    );
+                  });
+
+                  return (
+                    <div className="w-full pt-3 mt-1 border-t border-surface-container text-left space-y-3">
+                      {customerLookup?.found && rawAiRecs.length > 0 && (
+                        <div className="space-y-2 p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200 uppercase tracking-wider flex items-center gap-1.5">
+                              <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                              AI Recommended for {customerLookup.customer_name || 'Returning Farmer'}
+                            </span>
+                            {customerLookup.resistance_alerts && customerLookup.resistance_alerts.length > 0 && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300/70">
+                                Resistance-Safe Filter Active
+                              </span>
+                            )}
+                          </div>
+                          {aiSummaryText && (
+                            <p className="text-[11px] text-emerald-800 dark:text-emerald-300 leading-snug">
+                              {aiSummaryText}
+                            </p>
+                          )}
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            {rawAiRecs.slice(0, 6).map((rec) => {
+                              const inBillQty = qtyInCartByProductId.get(rec.product_id) || 0;
+                              return (
+                                <button
+                                  type="button"
+                                  key={`ai-rec-${rec.product_id}`}
+                                  onClick={() => {
+                                    const matched = inventory.find((p) => p.id === rec.product_id);
+                                    if (matched) addProductToCart(matched);
+                                  }}
+                                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
+                                    inBillQty > 0
+                                      ? 'bg-emerald-100/80 dark:bg-emerald-900/40 border-emerald-400 dark:border-emerald-600'
+                                      : 'bg-white dark:bg-slate-900/80 hover:bg-sprout-tint border-emerald-200 dark:border-emerald-800'
+                                  }`}
+                                >
+                                  <div>
+                                    <span className="font-bold text-xs text-on-surface truncate block">
+                                      {rec.product_name}
+                                    </span>
+                                    <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold truncate block mt-0.5">
+                                      {rec.reason || rec.category}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between mt-1.5 text-[11px] gap-1">
+                                    <span className="font-mono font-bold text-primary">
+                                      ₹{formatCurrency(rec.selling_price)}
+                                    </span>
+                                    {inBillQty > 0 ? (
+                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-700 text-white">
+                                        In Bill ×{inBillQty}
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] font-bold text-forest-emerald flex items-center gap-0.5">
+                                        <Plus className="w-3 h-3" /> Add
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {filteredFastBilled.length > 0 && (
+                        <div className="space-y-2">
+                          <span className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider flex items-center gap-1">
+                            <Zap className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+                            Fast-Billed Counter Items (Tap to Add):
+                          </span>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {filteredFastBilled.map((fItem) => {
+                              const inBillQty = qtyInCartByProductId.get(fItem.id) || 0;
+                              return (
+                                <button
+                                  type="button"
+                                  key={fItem.id}
+                                  onClick={() => {
+                                    const matched = inventory.find((p) => p.id === fItem.id);
+                                    if (matched) addProductToCart(matched);
+                                  }}
+                                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
+                                    inBillQty > 0
+                                      ? 'bg-sprout-tint/70 border-primary/50'
+                                      : 'bg-surface-container-low hover:bg-sprout-tint border-surface-container'
+                                  }`}
+                                >
+                                  <span className="font-bold text-xs text-on-surface truncate block">
+                                    {fItem.product_name}
+                                  </span>
+                                  <div className="flex items-center justify-between mt-1 text-[11px] gap-1">
+                                    <span className="font-mono font-bold text-primary">
+                                      ₹{formatCurrency(fItem.selling_price)}
+                                    </span>
+                                    {inBillQty > 0 ? (
+                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-700 text-white">
+                                        ×{inBillQty}
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] font-bold text-forest-emerald flex items-center gap-0.5">
+                                        <Plus className="w-3 h-3" /> Add
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 

@@ -5714,6 +5714,264 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
             )
             self.assertEqual(env_resp["headers"].get("Content-Type"), "text/html; charset=utf-8")
 
+    def test_fck_nat_t4g_micro_and_snapshot_restore_iac_security(self):
+        """Verify CloudFormation fck-nat (t4g.micro + IMDSv2 + encrypted EBS + private SG) and deploy workflow snapshot restore."""
+        import yaml
+
+        class _CfnLoader(yaml.SafeLoader):
+            pass
+
+        def _cfn_tag_constructor(loader, tag_suffix, node):
+            if isinstance(node, yaml.ScalarNode):
+                return {f"!{tag_suffix}": loader.construct_scalar(node)}
+            if isinstance(node, yaml.SequenceNode):
+                return {f"!{tag_suffix}": loader.construct_sequence(node)}
+            if isinstance(node, yaml.MappingNode):
+                return {f"!{tag_suffix}": loader.construct_mapping(node)}
+            return None
+
+        _CfnLoader.add_multi_constructor("!", _cfn_tag_constructor)
+
+        cfn_path = REPO_ROOT / "infrastructure" / "cloudformation_serverless.yaml"
+        cfn_raw = cfn_path.read_text(encoding="utf-8")
+        cfn_doc = yaml.load(cfn_raw, Loader=_CfnLoader)
+
+        params = cfn_doc["Parameters"]
+        self.assertEqual(params["NatMode"]["Default"], "fck-nat")
+        self.assertEqual(params["NatMode"]["AllowedValues"], ["fck-nat", "managed", "none"])
+        self.assertEqual(params["FckNatInstanceType"]["Default"], "t4g.micro")
+        self.assertEqual(params["DbUsername"]["Default"], "nockbill_admin")
+        self.assertEqual(params["DbName"]["Default"], "nockbill_db")
+        self.assertNotIn("ks-", cfn_raw)
+
+        conds = cfn_doc["Conditions"]
+        self.assertIn("UseManagedNatGateway", conds)
+        self.assertIn("UseFckNat", conds)
+        self.assertNotIn("UseNatGateway", conds)
+
+        res = cfn_doc["Resources"]
+        self.assertEqual(res["BackendFunction"]["Properties"]["FunctionName"], {"!Sub": "nockbill-backend-api-${Environment}"})
+        self.assertEqual(res["FrontendFunction"]["Properties"]["FunctionName"], {"!Sub": "nockbill-frontend-spa-${Environment}"})
+        self.assertEqual(res["PostgreSqlInstance"]["Properties"]["DBInstanceIdentifier"], {"!Sub": "nockbill-postgres-${Environment}"})
+
+        sg_ingress = res["FckNatSecurityGroup"]["Properties"]["SecurityGroupIngress"]
+        self.assertEqual(len(sg_ingress), 1)
+        self.assertEqual(sg_ingress[0]["CidrIp"], {"!Ref": "VpcCidr"})
+
+        self.assertIs(res["FckNatEni"]["Properties"]["SourceDestCheck"], False)
+
+        lt_data = res["FckNatLaunchTemplate"]["Properties"]["LaunchTemplateData"]
+        self.assertEqual(lt_data["MetadataOptions"]["HttpTokens"], "required")
+        self.assertEqual(lt_data["MetadataOptions"]["HttpPutResponseHopLimit"], 1)
+        self.assertIs(lt_data["BlockDeviceMappings"][0]["Ebs"]["Encrypted"], True)
+
+        asg_props = res["FckNatAutoScalingGroup"]["Properties"]
+        self.assertEqual(asg_props["MinSize"], "1")
+        self.assertEqual(asg_props["MaxSize"], "1")
+        self.assertEqual(asg_props["DesiredCapacity"], "1")
+        self.assertEqual(res["PrivateFckNatDefaultRoute"]["Condition"], "UseFckNat")
+
+        workflow_raw = (REPO_ROOT / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+        workflow_doc = yaml.safe_load(workflow_raw)
+        workflow_triggers = workflow_doc.get("on") if "on" in workflow_doc else workflow_doc.get(True, {})
+        inputs = workflow_triggers["workflow_dispatch"]["inputs"]
+        self.assertEqual(inputs["nat_mode"]["default"], "fck-nat")
+        self.assertEqual(inputs["fck_nat_instance_type"]["default"], "t4g.micro")
+        self.assertEqual(inputs["db_name"]["default"], "nockbill_db")
+        self.assertEqual(inputs["db_username"]["default"], "nockbill_admin")
+        self.assertIn("db_snapshot_id", inputs)
+
+        admin_workflow_raw = (REPO_ROOT / ".github" / "workflows" / "deploy-admin-portal.yml").read_text(encoding="utf-8")
+        admin_workflow_doc = yaml.safe_load(admin_workflow_raw)
+        for wf_name, wf_doc, wf_raw in (
+            ("deploy.yml", workflow_doc, workflow_raw),
+            ("deploy-admin-portal.yml", admin_workflow_doc, admin_workflow_raw),
+        ):
+            self.assertEqual(wf_doc["permissions"].get("id-token"), "write", wf_name)
+            self.assertIn("secrets.AWS_DEPLOY_ROLE_ARN", wf_raw, wf_name)
+            self.assertNotIn("aws-access-key-id", wf_raw, wf_name)
+            self.assertNotIn("aws-secret-access-key", wf_raw, wf_name)
+            self.assertIn("ap-south-2", wf_raw, wf_name)
+            self.assertNotIn("ap-south-1", wf_raw, wf_name)
+            self.assertNotIn("ks-", wf_raw, wf_name)
+
+        samconfig_raw = (REPO_ROOT / "infrastructure" / "samconfig.toml").read_text(encoding="utf-8")
+        self.assertIn('stack_name = "nockbill-serverless-prod"', samconfig_raw)
+        self.assertIn('region = "ap-south-2"', samconfig_raw)
+        self.assertNotIn("ap-south-1", samconfig_raw)
+        self.assertNotIn("ks-", samconfig_raw)
+
+        cf_raw = (REPO_ROOT / "infrastructure" / "cloudfront_custom_domain.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("ks-", cf_raw)
+
+        self.assertIn("568608671756", workflow_raw)
+        self.assertIn("fck-nat-al2023-*", workflow_raw)
+        self.assertIn("Name=architecture,Values=arm64", workflow_raw)
+
+    def test_pos_ai_recommendations_split_pdf_and_whatsapp_sms_fallback(self):
+        """Verify POS returning-farmer AI recommendations, explicit split-payment PDFs (A4 & thermal), and SMS/presigned PDF fallback."""
+        from types import SimpleNamespace
+        from app.reports.invoice_pdf import generate_invoice_pdf
+        from app.reports.ledger_pdfs import generate_thermal_invoice_pdf
+        from app.services.whatsapp_service import send_invoice_pdf_via_whatsapp
+
+        # 1. Create Shop A products (one pesticide + one micronutrient) & record a sale for a farmer
+        p_pest = self.client.post(
+            "/api/products",
+            json={
+                "name": "Imidacloprid 17.8 SL",
+                "trade_name": "Imidacloprid",
+                "category": "Pesticide",
+                "unit": "Bottles",
+                "net_content": "250 ml",
+                "cost_price": "220",
+                "selling_price": "320",
+                "gst_rate": "18",
+                "current_stock": "20",
+                "min_stock_level": "2",
+                "batch_number": "PEST-REC-01",
+            },
+            headers=self.owner_a_headers,
+        ).json()
+        p_micro = self.client.post(
+            "/api/products",
+            json={
+                "name": "Zinc EDTA Chelated",
+                "trade_name": "Zinc EDTA 12%",
+                "category": "Micronutrients",
+                "unit": "Packets",
+                "net_content": "500 gm",
+                "cost_price": "180",
+                "selling_price": "260",
+                "gst_rate": "5",
+                "current_stock": "30",
+                "min_stock_level": "3",
+                "batch_number": "MIC-REC-01",
+            },
+            headers=self.owner_a_headers,
+        ).json()
+
+        farmer_phone = "9845112233"
+        sale_res = self.client.post(
+            "/api/sales",
+            json={
+                "customer_name": "Mahesh Reddy",
+                "customer_phone": farmer_phone,
+                "customer_crops": "Cotton",
+                "payment_method": "SPLIT",
+                "cash_paid": 300,
+                "upi_paid": 200,
+                "credit_amount": 80,
+                "items": [
+                    {
+                        "product_id": p_pest["id"],
+                        "product_name": p_pest["product_name"],
+                        "quantity": 1,
+                        "unit_price": 320,
+                        "gst_rate": 18,
+                        "discount_percent": 0,
+                    },
+                    {
+                        "product_id": p_micro["id"],
+                        "product_name": p_micro["product_name"],
+                        "quantity": 1,
+                        "unit_price": 260,
+                        "gst_rate": 5,
+                        "discount_percent": 0,
+                    },
+                ],
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertIn(sale_res.status_code, (200, 201), sale_res.text)
+        sale_data = sale_res.json()
+
+        # 2. POS returning-farmer lookup returns AI summary + resistance-safe in-stock recommendations
+        lookup = self.client.get(
+            f"/api/khata/customers/lookup?phone={farmer_phone}",
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(lookup.status_code, 200, lookup.text)
+        l_body = lookup.json()
+        self.assertTrue(l_body["found"])
+        self.assertTrue(l_body.get("ai_summary"))
+        rec_names = [r["product_name"] for r in (l_body.get("recommended_products") or [])]
+        self.assertIn("Zinc EDTA Chelated", rec_names)
+        self.assertNotIn("Imidacloprid 17.8 SL", rec_names)
+
+        # 3. Both A4 and 80mm Thermal PDFs generate cleanly with uncompressed readable text containing split payment breakdown
+        db = self.TestingSessionLocal()
+        try:
+            from app.models.models import Sale, ShopSettings
+            from sqlalchemy.orm import selectinload
+
+            sale_obj = db.query(Sale).options(selectinload(Sale.items), selectinload(Sale.creator)).filter(Sale.id == sale_data["id"]).first()
+            shop_obj = db.query(ShopSettings).filter(ShopSettings.id == self.shop_a_id).first()
+
+            import reportlab.rl_config
+
+            with patch.object(reportlab.rl_config, "pageCompression", 0):
+                a4_pdf = generate_invoice_pdf(sale_obj, shop_obj)
+                th_pdf = generate_thermal_invoice_pdf(sale_obj, shop_obj)
+            self.assertTrue(a4_pdf.startswith(b"%PDF-"))
+            self.assertTrue(th_pdf.startswith(b"%PDF-"))
+            self.assertIn(b"Payment & Settlement Details", a4_pdf)
+            self.assertIn(b"Total Received Today", a4_pdf)
+            self.assertIn(b"Balance Added to Khata", a4_pdf)
+            self.assertIn(b"PAYMENT MODE: SPLIT", th_pdf)
+            self.assertIn(b"PAID TODAY: Rs.500.00", th_pdf)
+
+            # 4. WhatsApp READY_CLIENT_SHARE includes S3 presigned PDF URL, payment summary & SMS fallback
+            with (
+                patch("app.config.settings.settings.s3_enabled", True),
+                patch("app.services.s3_service.check_report_exists_in_s3", return_value=False),
+                patch("app.services.s3_service.upload_report_to_s3", return_value="shops/1/inv.pdf"),
+                patch("app.services.s3_service.generate_presigned_download_url", return_value="https://s3.example/presigned-inv.pdf"),
+            ):
+                wa_res = send_invoice_pdf_via_whatsapp(db, sale_obj, shop_obj, force=True)
+            self.assertEqual(wa_res["status"], "READY_CLIENT_SHARE")
+            self.assertEqual(wa_res.get("pdf_download_url"), "https://s3.example/presigned-inv.pdf")
+            self.assertIn("sms:+91" + farmer_phone, wa_res.get("sms_url") or "")
+            self.assertIn("s3.example/presigned-inv.pdf", wa_res.get("wa_me_url") or "")
+            self.assertIn("Cash%20Rs.300.00", wa_res.get("wa_me_url") or "")
+
+            # 5. Non-WhatsApp Meta error flags phone & returns SMS fallback without broken wa.me chat
+            with patch("app.services.whatsapp_service.mark_phone_whatsapp_unsupported"):
+                mock_shop = SimpleNamespace(
+                    id=shop_obj.id,
+                    shop_name=shop_obj.shop_name,
+                    whatsapp_auto_send_invoice=True,
+                    whatsapp_phone_number_id="123456",
+                    whatsapp_access_token="tok-abc",
+                    whatsapp_api_version="v21.0",
+                )
+                self.client.post(
+                    "/api/khata/whatsapp-unsupported",
+                    json={"phone": "9811009988", "customer_name": "Feature Phone Farmer", "reason": "No WhatsApp"},
+                    headers=self.owner_a_headers,
+                )
+                sale_no_wa = SimpleNamespace(
+                    id=sale_obj.id,
+                    shop_id=sale_obj.shop_id,
+                    invoice_number=sale_obj.invoice_number,
+                    sale_date=sale_obj.sale_date,
+                    customer_name="Feature Phone Farmer",
+                    customer_phone="9811009988",
+                    grand_total=sale_obj.grand_total,
+                    payment_method=sale_obj.payment_method,
+                    cash_paid=sale_obj.cash_paid,
+                    upi_paid=sale_obj.upi_paid,
+                    credit_amount=sale_obj.credit_amount,
+                    items=sale_obj.items,
+                )
+                skip_res = send_invoice_pdf_via_whatsapp(db, sale_no_wa, mock_shop, force=False)
+                self.assertEqual(skip_res["status"], "SKIPPED_UNSUPPORTED")
+                self.assertTrue(skip_res["whatsapp_unsupported"])
+                self.assertEqual(skip_res.get("fallback_channel"), "SMS")
+                self.assertIn("sms:+919811009988", skip_res.get("sms_url") or "")
+        finally:
+            db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

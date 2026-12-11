@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: 'Target Environment matching ks-serverless stack (prod/dev/staging)'
+        description: 'Target Environment matching nockbill-serverless stack (prod/dev/staging)'
         required: true
         default: 'prod'
         type: choice
@@ -14,6 +14,7 @@ on:
           - dev
 
 permissions:
+  id-token: write
   contents: read
 
 jobs:
@@ -40,9 +41,8 @@ jobs:
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION || 'ap-south-2' }}
 
       - name: Validate Admin Portal SAM Template
         run: |
@@ -51,9 +51,9 @@ jobs:
       - name: Resolve Shared VPC & RDS Parameters from Main Stack
         env:
           ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
-          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
         run: |
-          MAIN_STACK="ks-serverless-${ENV_NAME}"
+          MAIN_STACK="nockbill-serverless-${ENV_NAME}"
           get_output() {
             aws cloudformation describe-stacks \
               --stack-name "${MAIN_STACK}" \
@@ -81,11 +81,13 @@ jobs:
           RDS_HOST=$(get_output RdsEndpoint)
           RDS_PORT=$(get_output RdsPort)
           [ -z "${RDS_PORT}" ] || [ "${RDS_PORT}" = "None" ] && RDS_PORT="5432"
+          DB_NAME=$(get_output DbName)
+          [ -z "${DB_NAME}" ] || [ "${DB_NAME}" = "None" ] && DB_NAME="nockbill_db"
 
           for VAR_NAME in SUBNET1 SUBNET2 SG_ID DB_SECRET RDS_HOST; do
             eval "VAL=\$$VAR_NAME"
             if [ -z "${VAL}" ] || [ "${VAL}" = "None" ]; then
-              echo "ERROR: Could not resolve ${VAR_NAME} from stack ${MAIN_STACK}. Deploy ks-serverless-${ENV_NAME} first." >&2
+              echo "ERROR: Could not resolve ${VAR_NAME} from stack ${MAIN_STACK}. Deploy nockbill-serverless-${ENV_NAME} first." >&2
               exit 1
             fi
           done
@@ -97,6 +99,7 @@ jobs:
             echo "DB_SECRET_ARN=${DB_SECRET}"
             echo "RDS_ENDPOINT=${RDS_HOST}"
             echo "RDS_PORT=${RDS_PORT}"
+            echo "DB_NAME=${DB_NAME}"
           } >> "$GITHUB_ENV"
 
       - name: Build Admin Portal Lambda Image
@@ -106,7 +109,7 @@ jobs:
       - name: Deploy Isolated Owner Admin Portal
         env:
           ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
-          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
           OWNER_EMAIL: ${{ secrets.ADMIN_OWNER_EMAIL }}
           OWNER_NAME: ${{ vars.ADMIN_OWNER_NAME || 'Platform Owner' }}
           OWNER_HASH: ${{ secrets.ADMIN_OWNER_PASSWORD_HASH }}
@@ -129,6 +132,7 @@ jobs:
             "PostgreSqlSecretArn=${DB_SECRET_ARN}"
             "RdsEndpoint=${RDS_ENDPOINT}"
             "RdsPort=${RDS_PORT}"
+            "DbName=${DB_NAME}"
             "AdminOwnerEmail=${OWNER_EMAIL}"
             "AdminOwnerName=${OWNER_NAME}"
             "AdminOwnerPasswordHash=${OWNER_HASH}"
@@ -158,7 +162,7 @@ jobs:
       - name: Print Owner Portal URL
         env:
           ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
-          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
         run: |
           aws cloudformation describe-stacks \
             --stack-name "nockbill-admin-portal-${ENV_NAME}" \

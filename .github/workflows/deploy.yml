@@ -1,4 +1,4 @@
-name: Deploy Kisan Seva Kendra to AWS Serverless
+name: Deploy NockBill to AWS Serverless
 
 on:
   push:
@@ -11,8 +11,39 @@ on:
         description: 'Deployment Environment (prod/dev)'
         required: true
         default: 'prod'
+      nat_mode:
+        description: 'NAT egress mode (fck-nat ~$10/mo vs managed ~$45/mo)'
+        required: false
+        default: 'fck-nat'
+        type: choice
+        options:
+          - fck-nat
+          - managed
+          - none
+      fck_nat_instance_type:
+        description: 'fck-nat ARM64 instance size (when nat_mode is fck-nat)'
+        required: false
+        default: 't4g.micro'
+        type: choice
+        options:
+          - t4g.micro
+          - t4g.nano
+          - t4g.small
+      db_snapshot_id:
+        description: 'Optional RDS snapshot ID in target account to restore PostgreSQL from'
+        required: false
+        default: ''
+      db_name:
+        description: 'PostgreSQL database name (use kisan_seva_db only when restoring a legacy snapshot)'
+        required: false
+        default: 'nockbill_db'
+      db_username:
+        description: 'PostgreSQL master username (use kisan_admin only when restoring a legacy snapshot)'
+        required: false
+        default: 'nockbill_admin'
 
 permissions:
+  id-token: write
   contents: read
 
 jobs:
@@ -58,9 +89,8 @@ jobs:
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION || 'ap-south-2' }}
 
       - name: Validate CloudFormation / SAM Template
         run: |
@@ -69,9 +99,9 @@ jobs:
       - name: Clean Up Stuck Empty Stack (REVIEW_IN_PROGRESS / ROLLBACK_COMPLETE)
         env:
           ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
-          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
         run: |
-          STACK_NAME="ks-serverless-${ENV_NAME}"
+          STACK_NAME="nockbill-serverless-${ENV_NAME}"
           STATUS=$(aws cloudformation describe-stacks --stack-name "${STACK_NAME}" --region "${AWS_REGION}" --query "Stacks[0].StackStatus" --output text 2>/dev/null || echo "NONE")
           echo "Current stack status for ${STACK_NAME}: ${STATUS}"
           if [ "${STATUS}" = "REVIEW_IN_PROGRESS" ] || [ "${STATUS}" = "ROLLBACK_COMPLETE" ]; then
@@ -88,15 +118,19 @@ jobs:
       - name: Prepare Encrypted RDS Snapshot Migration (Zero Data Loss)
         env:
           ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
-          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+          MANUAL_SNAPSHOT_ID: ${{ github.event.inputs.db_snapshot_id || '' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
         run: |
-          STACK_NAME="ks-serverless-${ENV_NAME}"
-          LEGACY_DB="ks-postgres-${ENV_NAME}"
-          ENC_DB="ks-postgres-${ENV_NAME}-enc"
+          STACK_NAME="nockbill-serverless-${ENV_NAME}"
+          LEGACY_DB="nockbill-postgres-${ENV_NAME}-unenc"
+          ENC_DB="nockbill-postgres-${ENV_NAME}"
           UNENC_SNAP="${LEGACY_DB}-unenc-backup-v1"
           ENC_SNAP="${LEGACY_DB}-encrypted-migration-v1"
 
-          if aws rds describe-db-instances --region "${AWS_REGION}" --db-instance-identifier "${ENC_DB}" >/dev/null 2>&1; then
+          if [ -n "${MANUAL_SNAPSHOT_ID}" ]; then
+            echo "Using manually supplied db_snapshot_id=${MANUAL_SNAPSHOT_ID} for RDS creation/restore."
+            echo "DB_SNAPSHOT_ID=${MANUAL_SNAPSHOT_ID}" >> "$GITHUB_ENV"
+          elif aws rds describe-db-instances --region "${AWS_REGION}" --db-instance-identifier "${ENC_DB}" >/dev/null 2>&1; then
             echo "Encrypted RDS instance ${ENC_DB} already exists. Preserving existing DbSnapshotIdentifier parameter."
             EXISTING_SNAP=$(aws cloudformation describe-stacks \
               --stack-name "${STACK_NAME}" \
@@ -141,15 +175,56 @@ jobs:
             echo "DB_SNAPSHOT_ID=" >> "$GITHUB_ENV"
           fi
 
+      - name: Resolve Official fck-nat ARM64 AMI
+        env:
+          ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
+          NAT_MODE: ${{ github.event.inputs.nat_mode || 'fck-nat' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
+        run: |
+          if [ "${NAT_MODE}" != "fck-nat" ]; then
+            echo "NAT_MODE=${NAT_MODE}; skipping fck-nat AMI lookup."
+            echo "FCK_NAT_AMI_ID=" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          STACK_NAME="nockbill-serverless-${ENV_NAME}"
+          EXISTING_AMI=$(aws cloudformation describe-stacks \
+            --stack-name "${STACK_NAME}" \
+            --region "${AWS_REGION}" \
+            --query "Stacks[0].Parameters[?ParameterKey=='FckNatAmiId'].ParameterValue | [0]" \
+            --output text 2>/dev/null || echo "")
+          if echo "${EXISTING_AMI}" | grep -qE '^ami-[0-9a-f]+$'; then
+            echo "Preserving existing stack FckNatAmiId=${EXISTING_AMI} to avoid unnecessary NAT replacement."
+            echo "FCK_NAT_AMI_ID=${EXISTING_AMI}" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          AMI_ID=$(aws ec2 describe-images \
+            --region "${AWS_REGION}" \
+            --owners 568608671756 \
+            --filters "Name=name,Values=fck-nat-al2023-*" "Name=architecture,Values=arm64" "Name=state,Values=available" \
+            --query "sort_by(Images, &CreationDate)[-1].ImageId" \
+            --output text)
+          if ! echo "${AMI_ID}" | grep -qE '^ami-[0-9a-f]+$'; then
+            echo "ERROR: Could not resolve official fck-nat ARM64 AMI in ${AWS_REGION} (got: '${AMI_ID}')." >&2
+            exit 1
+          fi
+          echo "Resolved official fck-nat ARM64 AMI in ${AWS_REGION}: ${AMI_ID}"
+          echo "FCK_NAT_AMI_ID=${AMI_ID}" >> "$GITHUB_ENV"
+
       - name: Deploy to AWS SAM
         env:
           ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
+          NAT_MODE: ${{ github.event.inputs.nat_mode || 'fck-nat' }}
+          FCK_NAT_TYPE: ${{ github.event.inputs.fck_nat_instance_type || 't4g.micro' }}
+          DB_NAME: ${{ github.event.inputs.db_name || 'nockbill_db' }}
+          DB_USERNAME: ${{ github.event.inputs.db_username || 'nockbill_admin' }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           NOTIFY_EMAIL: ${{ secrets.REPORT_NOTIFICATION_EMAIL || 'admin@nockbill.local' }}
           DB_BACKUP_RETENTION: ${{ vars.DB_BACKUP_RETENTION_DAYS || '1' }}
-          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
+          WHATSAPP_ACCESS_TOKEN: ${{ secrets.WHATSAPP_ACCESS_TOKEN }}
         run: |
           if [ -z "${DB_PASSWORD}" ]; then
             echo "ERROR: DB_PASSWORD secret must be configured in GitHub repository secrets." >&2
@@ -167,13 +242,19 @@ jobs:
 
           PARAM_OVERRIDES=(
             "Environment=${ENV_NAME}"
-            "DbUsername=kisan_admin"
+            "DbUsername=${DB_USERNAME}"
+            "DbName=${DB_NAME}"
             "DbPassword=${DB_PASSWORD}"
             "DbAllocatedStorage=20"
             "DbBackupRetentionPeriod=${DB_BACKUP_RETENTION}"
             "VpcCidr=10.0.0.0/16"
             "ReportNotificationEmail=${NOTIFY_EMAIL}"
+            "NatMode=${NAT_MODE}"
+            "FckNatInstanceType=${FCK_NAT_TYPE}"
           )
+          if [ -n "${FCK_NAT_AMI_ID:-}" ]; then
+            PARAM_OVERRIDES+=("FckNatAmiId=${FCK_NAT_AMI_ID}")
+          fi
           if [ -n "${DB_SNAPSHOT_ID:-}" ]; then
             PARAM_OVERRIDES+=("DbSnapshotIdentifier=${DB_SNAPSHOT_ID}")
           fi
@@ -183,10 +264,16 @@ jobs:
           if [ -n "${GROQ_API_KEY:-}" ]; then
             PARAM_OVERRIDES+=("GroqApiKey=${GROQ_API_KEY}")
           fi
+          if [ -n "${WHATSAPP_PHONE_NUMBER_ID:-}" ]; then
+            PARAM_OVERRIDES+=("WhatsAppPhoneNumberId=${WHATSAPP_PHONE_NUMBER_ID}")
+          fi
+          if [ -n "${WHATSAPP_ACCESS_TOKEN:-}" ]; then
+            PARAM_OVERRIDES+=("WhatsAppAccessToken=${WHATSAPP_ACCESS_TOKEN}")
+          fi
 
           sam deploy \
             --config-file infrastructure/samconfig.toml \
-            --stack-name ks-serverless-${ENV_NAME} \
+            --stack-name nockbill-serverless-${ENV_NAME} \
             --region ${AWS_REGION} \
             --resolve-s3 \
             --resolve-image-repos \
@@ -198,12 +285,12 @@ jobs:
       - name: Run Post-Deploy Database Schema Migrations
         env:
           ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
-          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
         run: |
-          echo "Running idempotent PostgreSQL schema migrations via ks-backend-api-${ENV_NAME}..."
+          echo "Running idempotent PostgreSQL schema migrations via nockbill-backend-api-${ENV_NAME}..."
           aws lambda invoke \
             --region "${AWS_REGION}" \
-            --function-name "ks-backend-api-${ENV_NAME}" \
+            --function-name "nockbill-backend-api-${ENV_NAME}" \
             --cli-binary-format raw-in-base64-out \
             --payload '{"action":"migrate_and_seed"}' \
             migration_result.json
@@ -218,9 +305,9 @@ jobs:
         if: failure()
         env:
           ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
-          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
         run: |
-          STACK_NAME="ks-serverless-${ENV_NAME}"
+          STACK_NAME="nockbill-serverless-${ENV_NAME}"
           echo "=== Failed ChangeSets ==="
           aws cloudformation list-change-sets --stack-name "${STACK_NAME}" --region "${AWS_REGION}" --output table || true
           echo "=== Recent CloudFormation Stack Events ==="
@@ -229,13 +316,13 @@ jobs:
       - name: Print Stack Outputs
         env:
           ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
-          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-1' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
         run: |
           echo "=========================================================="
           echo " Deployment Complete! Stack Outputs:"
           echo "=========================================================="
           aws cloudformation describe-stacks \
-            --stack-name ks-serverless-${ENV_NAME} \
+            --stack-name nockbill-serverless-${ENV_NAME} \
             --region ${AWS_REGION} \
             --query "Stacks[0].Outputs[*].[OutputKey,OutputValue]" \
             --output table

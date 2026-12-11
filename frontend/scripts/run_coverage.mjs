@@ -400,7 +400,8 @@ async function runFrontendSuite() {
   assert.ok(
     !billingTsx.includes('Farmer Crop &amp; History Sidebar') &&
       billingTsx.includes('pos-auto-whatsapp-toggle') &&
-      billingTsx.includes('buildWhatsAppInvoiceUrl') &&
+      billingTsx.includes('whatsapp_dispatch') &&
+      splitReceiptTsx.includes('buildWhatsAppInvoiceUrl') &&
       farmersCropCheck.includes('Farmer Crop &amp; History') &&
       farmersCropCheck.includes('Invoices History') &&
       farmersCropCheck.includes('updateCrops'),
@@ -732,6 +733,30 @@ async function runFrontendSuite() {
   }
   totalAssertions += 6;
   console.log('✓ [Test 3x] WCAG 2.5.3 WhatsApp label parity, single favicon fetch, llms.txt & ARD manifests verified');
+
+  // Test 3y: POS Always-Visible Recommendations + AI Farmer Match, Split Payment Invoice Preview, & SMS/PDF Fallback
+  const billingLatest = fs.readFileSync(path.join(SRC_DIR, 'pages/BillingPage.tsx'), 'utf8');
+  const receiptLatest = fs.readFileSync(path.join(SRC_DIR, 'components/billing/InvoiceReceiptModal.tsx'), 'utf8');
+  const formattersLatest = fs.readFileSync(path.join(SRC_DIR, 'utils/formatters.ts'), 'utf8');
+  assert.ok(
+    billingLatest.includes('Fast-Billed Counter Items') &&
+      billingLatest.includes('AI Recommended for') &&
+      billingLatest.includes('farmerAiInsight') &&
+      billingLatest.includes('In Bill ×') &&
+      !billingLatest.includes('window.open(waUrl'),
+    'BillingPage must keep fast-billed/AI recommendations visible after adding items and avoid unconfigured WhatsApp popup tabs on checkout'
+  );
+  assert.ok(
+    receiptLatest.includes('Payment Mode: {modeUpper}') &&
+      receiptLatest.includes('Total Received Today:') &&
+      receiptLatest.includes('Total Paid Today:') &&
+      receiptLatest.includes('Send via SMS') &&
+      receiptLatest.includes('Copy PDF Link') &&
+      formattersLatest.includes('Download Invoice PDF:'),
+    'InvoiceReceiptModal & formatters must display split payment breakdown on both A4 and 80mm thermal views and provide SMS/PDF link fallback'
+  );
+  totalAssertions += 2;
+  console.log('✓ [Test 3y] Always-visible POS AI Recommendations, Split Invoice Breakdown, & WhatsApp/SMS PDF Fallback verified');
 
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;

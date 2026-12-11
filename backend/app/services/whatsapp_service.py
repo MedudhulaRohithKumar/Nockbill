@@ -31,7 +31,7 @@ _KEY_FILENAME = "filename"
 _MIME_PDF = "application/pdf"
 _DEFAULT_WA_VERSION = "v21.0"
 _META_GRAPH_BASE = "https://graph.facebook.com"
-_META_NON_WA_CODES = {"131026", "131021", "131051"}
+_META_NON_WA_CODES = {"131026", "131021", "131051", "131030"}
 _NON_WA_TEXT_HINTS = (
     "not a valid whatsapp",
     "not on whatsapp",
@@ -160,6 +160,93 @@ def _extract_meta_error(resp: httpx.Response) -> tuple[str, str]:
     return str(resp.status_code), (resp.text or f"HTTP {resp.status_code}")[:280]
 
 
+def _format_payment_summary_for_whatsapp(sale: Sale) -> str:
+    """Build a concise payment/split breakdown string for WhatsApp, SMS, and document captions."""
+    pm_raw = sale.payment_method.value if hasattr(sale.payment_method, "value") else str(sale.payment_method or "CASH")
+    pm_upper = pm_raw.upper()
+    cash_v = Decimal(str(getattr(sale, "cash_paid", 0) or 0)).quantize(Decimal("0.01"))
+    upi_v = Decimal(str(getattr(sale, "upi_paid", 0) or 0)).quantize(Decimal("0.01"))
+    credit_v = Decimal(str(getattr(sale, "credit_amount", 0) or 0)).quantize(Decimal("0.01"))
+    parts = []
+    if cash_v > Decimal("0"):
+        parts.append(f"Cash Rs.{cash_v:,.2f}")
+    if upi_v > Decimal("0"):
+        parts.append(f"UPI Rs.{upi_v:,.2f}")
+    if credit_v > Decimal("0"):
+        parts.append(f"Khata Rs.{credit_v:,.2f}")
+    if (pm_upper == "SPLIT" or len(parts) >= 2) and parts:
+        return " + ".join(parts)
+    if parts:
+        return f"{pm_upper} ({parts[0]})"
+    return pm_upper
+
+
+def _ensure_invoice_pdf_and_presigned_url(
+    sale: Sale,
+    shop: ShopSettings,
+    filename: str,
+) -> tuple[bytes, Optional[str]]:
+    """Generate invoice PDF bytes and, if S3 is active, upload + return a 7-day presigned download URL."""
+    pdf_bytes = generate_invoice_pdf(sale, shop)
+    pdf_url: Optional[str] = None
+    if settings.s3_enabled:
+        try:
+            from app.services.s3_service import (
+                ReportCategory,
+                build_date_wise_key,
+                check_report_exists_in_s3,
+                generate_presigned_download_url,
+                upload_report_to_s3,
+            )
+
+            file_date = getattr(sale, "sale_date", None) or datetime.now(timezone.utc)
+            key = build_date_wise_key(filename, file_date, shop_id=sale.shop_id, record_id=sale.id)
+            if not check_report_exists_in_s3(key, ReportCategory.SALES_INVOICE):
+                upload_report_to_s3(
+                    file_bytes=pdf_bytes,
+                    filename=filename,
+                    category=ReportCategory.SALES_INVOICE,
+                    content_type=_MIME_PDF,
+                    file_date=file_date,
+                    metadata={
+                        "sale_id": str(sale.id),
+                        "invoice_number": str(sale.invoice_number or sale.id),
+                        "shop_id": str(sale.shop_id),
+                    },
+                    shop_id=sale.shop_id,
+                    record_id=sale.id,
+                    key_override=key,
+                )
+            pdf_url = generate_presigned_download_url(
+                key=key,
+                category=ReportCategory.SALES_INVOICE,
+                filename_override=filename,
+                expires_in=604800,
+            )
+        except Exception as exc:
+            logger.warning("Invoice S3 presigned URL generation skipped for sale %s: %s", getattr(sale, "id", None), exc)
+    return pdf_bytes, pdf_url
+
+
+def _build_sms_fallback_url(
+    clean_phone: str,
+    sale: Sale,
+    shop: ShopSettings,
+    payment_summary: str,
+    pdf_url: Optional[str] = None,
+) -> str:
+    """Build a 1-tap sms:+91... URI fallback for customers whose mobile number is not on WhatsApp."""
+    shop_label = (getattr(shop, "shop_name", None) or "NockBill Store").strip()
+    total_str = f"{Decimal(str(sale.grand_total or 0)):,.2f}"
+    body = (
+        f"{shop_label}: Tax Invoice #{sale.invoice_number} for Rs.{total_str} "
+        f"(Payment: {payment_summary})."
+    )
+    if pdf_url:
+        body += f" Download PDF: {pdf_url}"
+    return f"sms:+91{clean_phone}?body={quote(body)}"
+
+
 def send_invoice_pdf_via_whatsapp(
     db: Session,
     sale: Sale,
@@ -168,6 +255,7 @@ def send_invoice_pdf_via_whatsapp(
 ) -> Dict[str, Any]:
     """
     Generate the invoice PDF and send it via WhatsApp Cloud API if configured.
+    Provides direct S3 presigned PDF links and SMS fallback URLs for non-WhatsApp numbers.
     Never raises: returns a structured status dictionary suitable for API responses.
     """
     clean_phone = normalize_indian_phone(getattr(sale, "customer_phone", None))
@@ -179,15 +267,29 @@ def send_invoice_pdf_via_whatsapp(
             "message": "No customer mobile number on invoice.",
         }
 
+    filename = build_pdf_filename(
+        "Tax_Invoice",
+        getattr(shop, "shop_name", None),
+        identifier=sale.invoice_number or str(sale.id),
+        generated_on=sale.sale_date,
+    )
+    payment_summary = _format_payment_summary_for_whatsapp(sale)
+
     existing_status = get_phone_whatsapp_status(db, sale.shop_id, clean_phone)
     if existing_status is not None and existing_status.status == _STATUS_UNSUPPORTED and not force:
+        _, pdf_url = _ensure_invoice_pdf_and_presigned_url(sale, shop, filename)
+        sms_url = _build_sms_fallback_url(clean_phone, sale, shop, payment_summary, pdf_url)
         return {
             "status": "SKIPPED_UNSUPPORTED",
             "sent": False,
             _KEY_WA_UNSUPPORTED: True,
+            "fallback_channel": "SMS",
             "phone": clean_phone,
+            _KEY_FILENAME: filename,
+            "pdf_download_url": pdf_url,
+            "sms_url": sms_url,
             "reason": existing_status.failure_reason,
-            "message": f"+91 {clean_phone} is flagged as non-WhatsApp. Ask customer for an active WhatsApp number.",
+            "message": f"+91 {clean_phone} is flagged non-WhatsApp. Use SMS / Print fallback or update mobile.",
         }
 
     auto_enabled = getattr(shop, "whatsapp_auto_send_invoice", True)
@@ -200,13 +302,6 @@ def send_invoice_pdf_via_whatsapp(
             "message": "Automatic WhatsApp invoice PDF dispatch is disabled in settings.",
         }
 
-    filename = build_pdf_filename(
-        "Tax_Invoice",
-        getattr(shop, "shop_name", None),
-        identifier=sale.invoice_number or str(sale.id),
-        generated_on=sale.sale_date,
-    )
-
     phone_number_id = (
         getattr(shop, "whatsapp_phone_number_id", None) or settings.whatsapp_phone_number_id or ""
     ).strip()
@@ -217,36 +312,47 @@ def send_invoice_pdf_via_whatsapp(
         getattr(shop, "whatsapp_api_version", None) or settings.whatsapp_api_version or _DEFAULT_WA_VERSION
     ).strip() or _DEFAULT_WA_VERSION
 
+    pdf_bytes, pdf_url = _ensure_invoice_pdf_and_presigned_url(sale, shop, filename)
+    sms_url = _build_sms_fallback_url(clean_phone, sale, shop, payment_summary, pdf_url)
+
     if not phone_number_id or not access_token:
         shop_label = (getattr(shop, "shop_name", None) or "NockBill Store").strip()
         total_str = f"{Decimal(str(sale.grand_total or 0)):,.2f}"
-        wa_text = (
-            f"Hello {getattr(sale, 'customer_name', None) or 'Valued Customer'}, "
-            f"thank you for shopping at {shop_label}. "
-            f"Your Tax Invoice #{sale.invoice_number} for Rs.{total_str} is ready. "
-            f"Please find your invoice PDF attached."
-        )
+        wa_lines = [
+            f"Hello {getattr(sale, 'customer_name', None) or 'Valued Customer'},",
+            f"Thank you for shopping at *{shop_label}*.",
+            f"Tax Invoice *#{sale.invoice_number}* | Total: *Rs.{total_str}*",
+            f"Payment: {payment_summary}",
+        ]
+        if pdf_url:
+            wa_lines.append(f"Download Invoice PDF: {pdf_url}")
+        wa_text = "\n".join(wa_lines)
         return {
             "status": "READY_CLIENT_SHARE",
             "sent": False,
             _KEY_WA_UNSUPPORTED: False,
+            "cloud_api_configured": False,
             "provider": "CLIENT_FALLBACK",
             "phone": clean_phone,
             _KEY_FILENAME: filename,
             "pdf_endpoint": f"/api/invoices/{sale.id}/pdf",
+            "pdf_download_url": pdf_url,
+            "sms_url": sms_url,
             "wa_me_url": f"https://wa.me/91{clean_phone}?text={quote(wa_text)}",
-            "message": f"Invoice PDF ({filename}) ready to share on WhatsApp to +91 {clean_phone}.",
+            "message": (
+                "Configure Meta WhatsApp Cloud API in Settings for direct background PDF delivery, "
+                f"or share Invoice PDF / SMS to +91 {clean_phone} below."
+            ),
         }
 
     try:
-        pdf_bytes = generate_invoice_pdf(sale, shop)
         headers = {"Authorization": f"Bearer {access_token}"}
         media_url = f"{_META_GRAPH_BASE}/{api_version}/{phone_number_id}/media"
         msg_url = f"{_META_GRAPH_BASE}/{api_version}/{phone_number_id}/messages"
         total_str = f"{Decimal(str(sale.grand_total or 0)):,.2f}"
         caption = (
             f"Tax Invoice #{sale.invoice_number} from {getattr(shop, 'shop_name', None) or 'NockBill Store'} "
-            f"| Total: Rs.{total_str}"
+            f"| Total: Rs.{total_str} | Payment: {payment_summary}"
         )
 
         with httpx.Client(timeout=8.0) as client:
@@ -273,11 +379,14 @@ def send_invoice_pdf_via_whatsapp(
                         "status": "FAILED_UNSUPPORTED",
                         "sent": False,
                         _KEY_WA_UNSUPPORTED: True,
+                        "fallback_channel": "SMS",
                         "phone": clean_phone,
                         _KEY_FILENAME: filename,
+                        "pdf_download_url": pdf_url,
+                        "sms_url": sms_url,
                         "error_code": code,
                         "reason": reason,
-                        "message": f"WhatsApp delivery failed: +91 {clean_phone} does not support WhatsApp and was flagged.",
+                        "message": f"WhatsApp delivery failed: +91 {clean_phone} does not support WhatsApp (flagged; SMS fallback ready).",
                     }
                 return {
                     "status": "FAILED_RETRYABLE",
@@ -285,6 +394,8 @@ def send_invoice_pdf_via_whatsapp(
                     _KEY_WA_UNSUPPORTED: False,
                     "phone": clean_phone,
                     _KEY_FILENAME: filename,
+                    "pdf_download_url": pdf_url,
+                    "sms_url": sms_url,
                     "error_code": code,
                     "error": reason,
                     "message": "WhatsApp Cloud API media upload failed temporarily.",
@@ -299,6 +410,8 @@ def send_invoice_pdf_via_whatsapp(
                     _KEY_WA_UNSUPPORTED: False,
                     "phone": clean_phone,
                     _KEY_FILENAME: filename,
+                    "pdf_download_url": pdf_url,
+                    "sms_url": sms_url,
                     "error": "Missing WhatsApp media id from Cloud API.",
                     "message": "WhatsApp Cloud API did not return a media id.",
                 }
@@ -334,11 +447,14 @@ def send_invoice_pdf_via_whatsapp(
                         "status": "FAILED_UNSUPPORTED",
                         "sent": False,
                         _KEY_WA_UNSUPPORTED: True,
+                        "fallback_channel": "SMS",
                         "phone": clean_phone,
                         _KEY_FILENAME: filename,
+                        "pdf_download_url": pdf_url,
+                        "sms_url": sms_url,
                         "error_code": code,
                         "reason": reason,
-                        "message": f"WhatsApp delivery failed: +91 {clean_phone} does not support WhatsApp and was flagged.",
+                        "message": f"WhatsApp delivery failed: +91 {clean_phone} does not support WhatsApp (flagged; SMS fallback ready).",
                     }
                 return {
                     "status": "FAILED_RETRYABLE",
@@ -346,6 +462,8 @@ def send_invoice_pdf_via_whatsapp(
                     _KEY_WA_UNSUPPORTED: False,
                     "phone": clean_phone,
                     _KEY_FILENAME: filename,
+                    "pdf_download_url": pdf_url,
+                    "sms_url": sms_url,
                     "error_code": code,
                     "error": reason,
                     "message": "WhatsApp Cloud API message dispatch failed temporarily.",
@@ -367,11 +485,13 @@ def send_invoice_pdf_via_whatsapp(
                 "status": "SENT",
                 "sent": True,
                 _KEY_WA_UNSUPPORTED: False,
+                "cloud_api_configured": True,
                 "provider": "META_CLOUD_API",
                 "phone": clean_phone,
                 _KEY_FILENAME: filename,
+                "pdf_download_url": pdf_url,
                 "message_id": msg_id,
-                "message": f"Invoice PDF sent automatically on WhatsApp to +91 {clean_phone}.",
+                "message": f"Invoice PDF sent directly on WhatsApp to +91 {clean_phone}.",
             }
     except Exception as exc:
         logger.warning("WhatsApp invoice dispatch exception for sale %s: %s", sale.id, exc)
@@ -381,6 +501,8 @@ def send_invoice_pdf_via_whatsapp(
             _KEY_WA_UNSUPPORTED: False,
             "phone": clean_phone,
             _KEY_FILENAME: filename,
+            "pdf_download_url": pdf_url,
+            "sms_url": sms_url,
             "error": str(exc)[:200],
             "message": "WhatsApp delivery encountered a temporary network issue.",
         }

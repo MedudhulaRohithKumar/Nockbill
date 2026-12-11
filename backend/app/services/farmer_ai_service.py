@@ -463,3 +463,65 @@ def analyze_farmer_purchases_and_predict(
         "khata_risk_note": khata_risk_note,
         "whatsapp_draft": whatsapp_draft,
     }
+
+
+def build_pos_farmer_recommendations(
+    sales: List[Sale],
+    crops: List[str],
+    used_molecules: List[Dict[str, Any]],
+    outstanding_balance: Decimal,
+    total_spend: Decimal,
+    in_stock_products: List[Product],
+) -> Dict[str, Any]:
+    """Build instant POS in-stock recommendations for an existing farmer without external LLM latency."""
+    if not sales:
+        return {"ai_summary": None, "resistance_alerts": [], "recommended_products": []}
+
+    cadence = compute_farmer_cadence_and_quick_prediction(
+        sales=sales,
+        crops=crops,
+        used_molecules=used_molecules,
+        outstanding_balance=outstanding_balance,
+        total_spend=total_spend,
+    )
+    products_by_id = {p.id: p for p in in_stock_products}
+    category_counts, item_stats = _collect_category_and_item_stats(sales, products_by_id)
+    farmer_stub = {
+        "crops": crops,
+        "used_molecules": used_molecules,
+        "predicted_next_visit_date": cadence.get("predicted_next_visit_date"),
+    }
+    predictions, resistance_alerts, _ = _build_deterministic_predictions(
+        farmer_stub, category_counts, item_stats
+    )
+    recent_pesticide_names = {
+        str(m.get("product_name") or "").strip().lower()
+        for m in used_molecules
+        if m.get("resistance_risk")
+    } | {
+        str(m.get("molecule") or "").strip().lower()
+        for m in used_molecules
+        if m.get("resistance_risk")
+    }
+
+    recs = _match_in_stock_recommendations(predictions, in_stock_products, recent_pesticide_names)
+    bought_names = set(item_stats.keys())
+    pred_cats = {str(p.get("category") or "") for p in predictions}
+    has_res = bool(resistance_alerts)
+    for rec in recs:
+        pname_l = str(rec.get("product_name") or "").strip().lower()
+        pcat = str(rec.get("category") or "")
+        if has_res and pcat == "Pesticide":
+            rec["reason"] = "Resistance-Safe Rotation"
+        elif pname_l in bought_names:
+            rec["reason"] = "Repeat Reorder Fit"
+        elif pcat in pred_cats:
+            rec["reason"] = "AI Crop Stage Match"
+        else:
+            rec["reason"] = "In-Stock Match"
+
+    return {
+        "ai_summary": cadence.get("quick_prediction"),
+        "resistance_alerts": resistance_alerts,
+        "recommended_products": recs[:6],
+    }

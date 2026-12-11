@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Printer, Download, X, CheckCircle, Share2, QrCode, Truck, AlertTriangle, Send } from 'lucide-react';
+import { Printer, Download, X, CheckCircle, Share2, QrCode, Truck, AlertTriangle, Send, MessageSquare, Copy } from 'lucide-react';
 import { Sale, ShopSettings, InvoiceTemplateId, WhatsAppDispatchResult } from '../../types';
 import { khataApi, salesApi, settingsApi } from '../../api';
 import { downloadPdfFromApi, openPdfForPrintFromApi, fetchPdfFileForShare } from '../../utils/pdfExport';
@@ -76,6 +76,23 @@ export const InvoiceDocumentView: React.FC<InvoiceDocumentViewProps> = ({ sale, 
       : sale.notes && (sale.notes.includes('Split Payment:') || sale.notes.includes('Payment Split:'))
       ? sale.notes.replace(/Payment Split:|Split Payment:/g, '').trim()
       : sale.payment_mode || sale.payment_method || 'CASH';
+
+  const modeUpper = (sale.payment_mode || sale.payment_method || 'CASH').toUpperCase();
+  const grandTotalNum = safeNumber(sale.grand_total, 0);
+  const rawCashPaid = safeNumber(sale.cash_paid, 0);
+  const rawUpiPaid = safeNumber(sale.upi_paid, 0);
+  const rawCreditAmt = safeNumber(sale.credit_amount, 0);
+  const hasExplicitLegs = rawCashPaid + rawUpiPaid + rawCreditAmt > 0;
+  const effectiveCashPaid = hasExplicitLegs ? rawCashPaid : modeUpper === 'CASH' ? grandTotalNum : 0;
+  const effectiveUpiPaid = hasExplicitLegs ? rawUpiPaid : modeUpper === 'UPI' ? grandTotalNum : 0;
+  const effectiveCreditAmt = hasExplicitLegs ? rawCreditAmt : modeUpper === 'CREDIT' ? grandTotalNum : 0;
+  const paidTodayAmt = Math.round((effectiveCashPaid + effectiveUpiPaid) * 100) / 100;
+  const paymentStatusLabel =
+    effectiveCreditAmt > 0
+      ? paidTodayAmt > 0
+        ? 'PARTIAL KHATA'
+        : 'KHATA DUE'
+      : 'PAID IN FULL';
 
   const totalGst =
     sale.gst_amount ??
@@ -167,6 +184,38 @@ export const InvoiceDocumentView: React.FC<InvoiceDocumentViewProps> = ({ sale, 
             <span>GRAND TOTAL:</span>
             <span>₹{formatCurrency(sale.grand_total)}</span>
           </div>
+        </div>
+
+        {/* Thermal 80mm Explicit Payment & Split Breakdown */}
+        <div className="space-y-0.5 text-[10px] border-b border-dashed border-slate-400 pb-2 mb-2">
+          <div className="flex justify-between font-bold">
+            <span>PAYMENT ({modeUpper}):</span>
+            <span>{paymentStatusLabel}</span>
+          </div>
+          {effectiveCashPaid > 0 && (
+            <div className="flex justify-between">
+              <span>  Cash Paid:</span>
+              <span>₹{formatCurrency(effectiveCashPaid)}</span>
+            </div>
+          )}
+          {effectiveUpiPaid > 0 && (
+            <div className="flex justify-between">
+              <span>  UPI Paid:</span>
+              <span>₹{formatCurrency(effectiveUpiPaid)}</span>
+            </div>
+          )}
+          {effectiveCreditAmt > 0 && (
+            <div className="flex justify-between font-bold text-amber-800">
+              <span>  Khata (Credit Due):</span>
+              <span>₹{formatCurrency(effectiveCreditAmt)}</span>
+            </div>
+          )}
+          {paidTodayAmt > 0 && (
+            <div className="flex justify-between font-bold pt-0.5 border-t border-slate-200">
+              <span>Total Paid Today:</span>
+              <span>₹{formatCurrency(paidTodayAmt)}</span>
+            </div>
+          )}
         </div>
 
         {showBank && settings.upi_id && (
@@ -522,7 +571,10 @@ export const InvoiceDocumentView: React.FC<InvoiceDocumentViewProps> = ({ sale, 
                 </p>
                 {settings.upi_id && (
                   <p className="text-[9px] text-emerald-700 font-semibold">
-                    Scan QR with GPay / PhonePe / Paytm for ₹{formatCurrency(sale.grand_total)}
+                    Scan QR with GPay / PhonePe / Paytm for ₹
+                    {formatCurrency(
+                      modeUpper === 'SPLIT' && effectiveUpiPaid > 0 ? effectiveUpiPaid : sale.grand_total
+                    )}
                   </p>
                 )}
               </div>
@@ -570,6 +622,46 @@ export const InvoiceDocumentView: React.FC<InvoiceDocumentViewProps> = ({ sale, 
             <span className="font-black text-lg" style={{ color: accentColor }}>
               ₹{formatCurrency(sale.grand_total)}
             </span>
+          </div>
+
+          {/* Explicit A4 Payment & Split Settlement Breakdown */}
+          <div className="mt-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] space-y-1 text-left">
+            <div className="flex justify-between items-center font-bold text-slate-800 border-b border-slate-200 pb-1">
+              <span>Payment Mode: {modeUpper}</span>
+              <span
+                className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                  effectiveCreditAmt > 0
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
+                {paymentStatusLabel}
+              </span>
+            </div>
+            {effectiveCashPaid > 0 && (
+              <div className="flex justify-between text-slate-700">
+                <span>Cash Paid:</span>
+                <span className="font-mono font-bold">₹{formatCurrency(effectiveCashPaid)}</span>
+              </div>
+            )}
+            {effectiveUpiPaid > 0 && (
+              <div className="flex justify-between text-slate-700">
+                <span>UPI Paid:</span>
+                <span className="font-mono font-bold">₹{formatCurrency(effectiveUpiPaid)}</span>
+              </div>
+            )}
+            {effectiveCreditAmt > 0 && (
+              <div className="flex justify-between text-amber-800 font-semibold">
+                <span>Khata (Credit Due):</span>
+                <span className="font-mono font-bold">₹{formatCurrency(effectiveCreditAmt)}</span>
+              </div>
+            )}
+            {paidTodayAmt > 0 && (
+              <div className="flex justify-between text-emerald-800 font-bold pt-1 border-t border-slate-200">
+                <span>Total Received Today:</span>
+                <span className="font-mono">₹{formatCurrency(paidTodayAmt)}</span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -657,9 +749,9 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({
 
   const handleShareWhatsApp = async () => {
     const cleanPhone = (sale.customer_phone || '').replace(/\D/g, '').slice(-10);
-    const waUrl = buildWhatsAppInvoiceUrl(sale.customer_phone, sale, settings);
+    const baseWaUrl = buildWhatsAppInvoiceUrl(sale.customer_phone, sale, settings, waState?.pdf_download_url);
     if (!cleanPhone) {
-      window.open(waUrl, '_blank', 'noopener,noreferrer');
+      window.open(baseWaUrl, '_blank', 'noopener,noreferrer');
       return;
     }
 
@@ -670,7 +762,10 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({
       if (dispatch.sent || dispatch.whatsapp_unsupported) {
         return;
       }
-      // Client fallback when Meta Cloud API is not configured: prepare verified PDF file & open WhatsApp
+      const waUrl =
+        dispatch.wa_me_url ||
+        buildWhatsAppInvoiceUrl(sale.customer_phone, sale, settings, dispatch.pdf_download_url);
+      // Client fallback when Meta Cloud API is not configured: prepare verified PDF file & open WhatsApp / Web Share
       const fallbackFilename = dispatch.filename || `Invoice_${sale.invoice_number || sale.id}.pdf`;
       try {
         const { file, blob } = await fetchPdfFileForShare(`/invoices/${sale.id}/pdf`, fallbackFilename, {
@@ -698,15 +793,38 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({
         document.body.removeChild(a);
         window.setTimeout(() => window.URL.revokeObjectURL(url), 60_000);
       } catch {
-        // Proceed to text chat fallback even if blob fetch fails
+        // Proceed to text + S3 PDF link chat fallback even if blob fetch fails
       }
       window.open(waUrl, '_blank', 'noopener,noreferrer');
     } catch {
-      window.open(waUrl, '_blank', 'noopener,noreferrer');
+      window.open(baseWaUrl, '_blank', 'noopener,noreferrer');
     } finally {
       setWaBusy(false);
     }
   };
+
+  const handleCopyPdfLink = async () => {
+    if (!waState?.pdf_download_url || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(waState.pdf_download_url);
+      setWaState((prev) =>
+        prev ? { ...prev, message: 'Invoice PDF link copied! Paste into SMS or WhatsApp anytime.' } : prev
+      );
+    } catch {
+      // Clipboard blocked in sandboxed browser context
+    }
+  };
+
+  const cleanCustomerPhone = (sale.customer_phone || '').replace(/\D/g, '').slice(-10);
+  const smsFallbackHref =
+    waState?.sms_url ||
+    (cleanCustomerPhone
+      ? `sms:+91${cleanCustomerPhone}?body=${encodeURIComponent(
+          `${settings.shop_name || 'NockBill Store'}: Tax Invoice #${sale.invoice_number} for Rs.${formatCurrency(sale.grand_total)}${
+            waState?.pdf_download_url ? ` PDF: ${waState.pdf_download_url}` : ''
+          }`
+        )}`
+      : '');
 
   const handleMarkNotOnWhatsApp = async () => {
     const cleanPhone = (sale.customer_phone || '').replace(/\D/g, '').slice(-10);
@@ -817,7 +935,27 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({
                   `WhatsApp Invoice PDF ready for +91 ${sale.customer_phone}.`}
               </span>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              {smsFallbackHref && (
+                <a
+                  href={smsFallbackHref}
+                  className="px-2 py-0.5 rounded bg-white/90 hover:bg-white border border-current/25 text-[10px] font-bold inline-flex items-center gap-1"
+                  title="Send invoice summary and PDF link via SMS if WhatsApp is unavailable"
+                >
+                  <MessageSquare className="w-3 h-3" />
+                  <span>Send via SMS</span>
+                </a>
+              )}
+              {waState?.pdf_download_url && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPdfLink()}
+                  className="px-2 py-0.5 rounded bg-white/90 hover:bg-white border border-current/25 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>Copy PDF Link</span>
+                </button>
+              )}
               {!waState?.whatsapp_unsupported && (
                 <button
                   type="button"

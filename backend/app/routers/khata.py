@@ -36,6 +36,7 @@ from app.models.models import (
 )
 from app.reports.ledger_pdfs import generate_structured_table_pdf
 from app.schemas.schemas import CustomerPhoneUpdateRequest, WhatsAppUnsupportedRequest
+from app.services.farmer_ai_service import build_pos_farmer_recommendations
 from app.services.whatsapp_service import (
     clear_phone_whatsapp_unsupported,
     get_phone_whatsapp_status,
@@ -608,6 +609,9 @@ def lookup_customer_for_pos(
             "crops": [],
             _KEY_USED_MOLECULES: [],
             _KEY_RECENT_SALES: [],
+            "ai_summary": None,
+            "resistance_alerts": [],
+            "recommended_products": [],
             **wa_info,
         }
 
@@ -648,6 +652,9 @@ def lookup_customer_for_pos(
             "crops": [],
             _KEY_USED_MOLECULES: [],
             _KEY_RECENT_SALES: [],
+            "ai_summary": None,
+            "resistance_alerts": [],
+            "recommended_products": [],
             **wa_info,
         }
 
@@ -743,6 +750,25 @@ def lookup_customer_for_pos(
             ],
         })
 
+    in_stock_products = (
+        db.query(Product)
+        .filter(
+            Product.shop_id == shop_id,
+            Product.is_active == True,
+            Product.current_stock > 0,
+        )
+        .limit(100)
+        .all()
+    )
+    ai_pos = build_pos_farmer_recommendations(
+        sales=sales,
+        crops=crops,
+        used_molecules=used_molecules,
+        outstanding_balance=outstanding,
+        total_spend=total_billed,
+        in_stock_products=in_stock_products,
+    )
+
     return {
         "found": True,
         "customer_name": resolved_name,
@@ -758,6 +784,9 @@ def lookup_customer_for_pos(
         "crops": crops,
         _KEY_USED_MOLECULES: used_molecules,
         _KEY_RECENT_SALES: recent_sales,
+        "ai_summary": ai_pos.get("ai_summary"),
+        "resistance_alerts": ai_pos.get("resistance_alerts", []),
+        "recommended_products": ai_pos.get("recommended_products", []),
         **wa_info,
     }
 

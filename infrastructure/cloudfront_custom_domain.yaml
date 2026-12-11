@@ -9,8 +9,8 @@ Description: >
 Parameters:
   DomainName:
     Type: String
-    Default: kisansevakendra.in
-    Description: Your registered domain name (e.g., kisansevakendra.in)
+    Default: nockbill.com
+    Description: Your registered domain name (e.g., nockbill.com)
 
   Subdomain:
     Type: String
@@ -46,7 +46,7 @@ Resources:
     Type: AWS::CloudFront::ResponseHeadersPolicy
     Properties:
       ResponseHeadersPolicyConfig:
-        Name: KisanSevaEdgeSecurityPolicy
+        Name: NockBillEdgeSecurityPolicy
         Comment: Enforces Strict CSP, HSTS, and hides origin server fingerprints
         # CSP: connect-src has no blanket https: (API is same-origin via /api/*). style-src keeps
         # 'unsafe-inline' as an accepted risk (React inline style attributes cannot be nonced).
@@ -81,7 +81,7 @@ Resources:
     Type: AWS::CloudFront::CachePolicy
     Properties:
       CachePolicyConfig:
-        Name: KisanSevaStaticAssetCachePolicy
+        Name: NockBillStaticAssetCachePolicy
         Comment: Maximize CDN cache hit ratio for Vite hashed assets
         DefaultTTL: 86400
         MaxTTL: 31536000
@@ -102,7 +102,7 @@ Resources:
     Type: AWS::CloudFront::CachePolicy
     Properties:
       CachePolicyConfig:
-        Name: KisanSevaSpaDocumentCachePolicy
+        Name: NockBillSpaDocumentCachePolicy
         Comment: Respect origin Cache-Control headers for SPA HTML and root assets
         DefaultTTL: 0
         MaxTTL: 31536000
@@ -128,7 +128,7 @@ Resources:
   CloudFrontAccessLogsBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub ks-cf-access-logs-${AWS::AccountId}
+      BucketName: !Sub nockbill-cf-access-logs-${AWS::AccountId}
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:

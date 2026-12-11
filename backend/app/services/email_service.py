@@ -28,7 +28,7 @@ def get_ses_client():
     Keyed on region + credential fingerprint so temporary STS token rotation on Lambda
     automatically refreshes the client without per-call client construction overhead.
     """
-    region = settings.ses_region or settings.aws_region or "ap-south-1"
+    region = settings.ses_region or settings.aws_region or "ap-south-2"
     access_key = (settings.aws_access_key_id or "").strip()
     secret_key = (settings.aws_secret_access_key or "").strip()
     session_token = (

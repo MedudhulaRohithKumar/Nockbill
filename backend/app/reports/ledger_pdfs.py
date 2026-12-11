@@ -330,6 +330,35 @@ def generate_thermal_invoice_pdf(sale, shop) -> bytes:
     elements.append(
         Paragraph("(Inclusive of Category GST)", _pstyle("ThSub", 6.8, mono=True, color=_MUTED_INK, align=TA_RIGHT))
     )
+
+    pm_upper = pm.upper()
+    t_cash = Decimal(str(getattr(sale, "cash_paid", 0) or 0)).quantize(Decimal("0.01"))
+    t_upi = Decimal(str(getattr(sale, "upi_paid", 0) or 0)).quantize(Decimal("0.01"))
+    t_credit = Decimal(str(getattr(sale, "credit_amount", 0) or 0)).quantize(Decimal("0.01"))
+    if (t_cash + t_upi + t_credit) <= Decimal("0.00"):
+        if pm_upper == "CASH":
+            t_cash = final_total
+        elif pm_upper == "UPI":
+            t_upi = final_total
+        elif pm_upper == "CREDIT":
+            t_credit = final_total
+    elements.append(HRFlowable(width="100%", thickness=0.5, color=_DARK_INK, spaceBefore=3, spaceAfter=2))
+    elements.append(Paragraph(f"PAYMENT MODE: {_esc(pm_upper)}", _pstyle("ThPmHdr", 7.4, bold=True, mono=True)))
+    if t_cash > Decimal("0.00"):
+        elements.append(Paragraph(f"  CASH PAID: Rs.{t_cash:,.2f}", _pstyle("ThPmCash", 7.2, mono=True)))
+    if t_upi > Decimal("0.00"):
+        elements.append(Paragraph(f"  UPI PAID: Rs.{t_upi:,.2f}", _pstyle("ThPmUpi", 7.2, mono=True)))
+    if t_credit > Decimal("0.00"):
+        elements.append(Paragraph(f"  KHATA DUE: Rs.{t_credit:,.2f}", _pstyle("ThPmCred", 7.2, bold=True, mono=True)))
+    if t_cash + t_upi > Decimal("0.00"):
+        elements.append(
+            Paragraph(f"PAID TODAY: Rs.{(t_cash + t_upi):,.2f}", _pstyle("ThPmPaid", 7.3, bold=True, mono=True))
+        )
+    elif pm_upper == "CREDIT":
+        elements.append(Paragraph("STATUS: KHATA DUE", _pstyle("ThPmDue", 7.3, bold=True, mono=True)))
+    else:
+        elements.append(Paragraph(f"PAID ({_esc(pm_upper)}): Rs.{final_total:,.2f}", _pstyle("ThPmOth", 7.3, bold=True, mono=True)))
+
     elements.append(Spacer(1, 3 * mm))
     footer_note = getattr(shop, "invoice_footer_note", None) or "Thank you! Visit Again."
     elements.append(Paragraph(_esc(footer_note), _pstyle("ThFoot", 7.5, bold=True, mono=True, align=TA_CENTER)))

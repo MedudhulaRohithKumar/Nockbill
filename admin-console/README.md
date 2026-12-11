@@ -63,7 +63,7 @@ In **GitHub -> Settings -> Secrets and variables -> Actions**:
   - `ADMIN_WAF_ACL_ARN` (Variable, optional `us-east-1` WAFv2 WebACL ARN)
 
 ### 2. Deploy with One Click (GitHub Actions)
-Go to **Actions -> Deploy NockBill Owner Admin Portal to AWS -> Run workflow** (select `prod`), which runs `.github/workflows/deploy-admin-portal.yml`, connects privately into your existing `ks-serverless-prod` VPC + RDS PostgreSQL, and prints your `AdminPortalCloudFrontUrl`.
+Go to **Actions -> Deploy NockBill Owner Admin Portal to AWS -> Run workflow** (select `prod`), which runs `.github/workflows/deploy-admin-portal.yml`, connects privately into your existing `nockbill-serverless-prod` VPC + RDS PostgreSQL, and prints your `AdminPortalCloudFrontUrl`.
 
 ### 3. Or Deploy Manually via AWS SAM CLI
 
@@ -72,7 +72,7 @@ sam build --template-file infrastructure/cloudformation_admin_portal.yaml
 sam deploy \
   --template-file .aws-sam/build/template.yaml \
   --stack-name nockbill-admin-portal-prod \
-  --region ap-south-1 \
+  --region ap-south-2 \
   --resolve-s3 \
   --resolve-image-repos \
   --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM

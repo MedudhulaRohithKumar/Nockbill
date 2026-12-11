@@ -108,10 +108,14 @@ export interface WhatsAppDispatchResult {
   status: string;
   sent: boolean;
   whatsapp_unsupported?: boolean;
+  cloud_api_configured?: boolean;
+  fallback_channel?: string;
   provider?: string;
   phone?: string;
   filename?: string;
   pdf_endpoint?: string;
+  pdf_download_url?: string | null;
+  sms_url?: string | null;
   wa_me_url?: string | null;
   message_id?: string | null;
   error_code?: string;
@@ -814,6 +818,9 @@ export interface FarmerLookupResponse {
   whatsapp_failure_reason?: string | null;
   whatsapp_failed_at?: string | null;
   whatsapp_failed_count?: number;
+  ai_summary?: string | null;
+  resistance_alerts?: string[];
+  recommended_products?: FarmerRecommendedProduct[];
 }
 
 export interface AccountingExportSummary {
@@ -997,6 +1004,7 @@ export interface FarmerRecommendedProduct {
   selling_price: number;
   current_stock: number;
   unit: string;
+  reason?: string;
 }
 
 export interface FarmerAiInsightsResponse {

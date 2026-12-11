@@ -126,12 +126,12 @@ class Settings(BaseSettings):
     aws_secret_access_key: str = ""
     aws_session_token: str = ""
     # AWS & S3 Storage
-    aws_region: str = "ap-south-1"
+    aws_region: str = "ap-south-2"
     s3_enabled: bool = False
-    s3_invoices_bucket: str = "ks-sales-invoices"
-    s3_purchases_bucket: str = "ks-purchase-bills"
-    s3_gst_reports_bucket: str = "ks-gst-reports"
-    s3_stock_reports_bucket: str = "ks-stock-reports"
+    s3_invoices_bucket: str = "nockbill-sales-invoices"
+    s3_purchases_bucket: str = "nockbill-purchase-bills"
+    s3_gst_reports_bucket: str = "nockbill-gst-reports"
+    s3_stock_reports_bucket: str = "nockbill-stock-reports"
     s3_presigned_url_expire_seconds: int = 900  # 15 minutes
     step_functions_arn_report_generator: str = ""
     frontend_function_url: str = ""
@@ -139,7 +139,7 @@ class Settings(BaseSettings):
     # Amazon SES Email Settings
     ses_enabled: bool = True
     ses_sender_email: str = "admin@nockbill.com"
-    ses_region: str = "ap-south-1"
+    ses_region: str = "ap-south-2"
     app_base_url: str = "https://nockbill.com"
 
     # Google OAuth

@@ -1,8 +1,8 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  Kisan Seva Kendra - Serverless Architecture:
-  FastAPI Backend (Lambda Container) + React Frontend (Lambda) + RDS PostgreSQL with RDS Proxy
+  NockBill Solutions - Serverless Architecture:
+  FastAPI Backend (Lambda Container) + React Frontend (Lambda) + RDS PostgreSQL
   + 4 Dedicated S3 Buckets (Date-wise Folders) + Step Functions + Lambda Function URLs
 
 Parameters:
@@ -14,8 +14,13 @@ Parameters:
 
   DbUsername:
     Type: String
-    Default: kisan_admin
-    Description: Master username for RDS PostgreSQL
+    Default: nockbill_admin
+    Description: Master username for RDS PostgreSQL (override to kisan_admin when restoring a legacy snapshot)
+
+  DbName:
+    Type: String
+    Default: nockbill_db
+    Description: PostgreSQL database name (override to kisan_seva_db when restoring a legacy snapshot)
 
   DbPassword:
     Type: String
@@ -116,13 +121,46 @@ Parameters:
     NoEcho: true
     Description: Optional Groq Free-Tier API key for Agri Doctor AI automatic fallback
 
+  WhatsAppPhoneNumberId:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Optional default Meta WhatsApp Cloud API Phone Number ID for direct invoice PDF delivery
+
+  WhatsAppAccessToken:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Optional default Meta WhatsApp Cloud API System User access token for direct PDF delivery
+
   EnableNatGateway:
     Type: String
     Default: 'true'
     AllowedValues: ['true', 'false']
     Description: >
-      Provision VPC NAT Gateway for private-subnet outbound internet (Secrets Manager, SES, Gemini/Groq).
+      Enable private-subnet outbound internet (Secrets Manager, SES, Gemini/Groq).
       Keep 'true' unless VPC Interface Endpoints are attached or Backend runs outside VPC.
+
+  NatMode:
+    Type: String
+    Default: 'fck-nat'
+    AllowedValues: ['fck-nat', 'managed', 'none']
+    Description: >
+      NAT engine when EnableNatGateway is 'true':
+      'fck-nat' provisions a ~$10/mo auto-healing t4g.micro ARM64 NAT instance;
+      'managed' provisions the AWS Managed NAT Gateway (~$45/mo);
+      'none' disables NAT.
+
+  FckNatInstanceType:
+    Type: String
+    Default: 't4g.micro'
+    AllowedValues: ['t4g.nano', 't4g.micro', 't4g.small', 't4g.medium']
+    Description: EC2 Graviton2 ARM64 instance type for fck-nat when NatMode is 'fck-nat'
+
+  FckNatAmiId:
+    Type: String
+    Default: ''
+    Description: Official fck-nat ARM64 AL2023 AMI ID in the target region (resolved automatically by deploy workflow)
 
   OriginVerifySecret:
     Type: String
@@ -137,7 +175,12 @@ Conditions:
   EnableMultiAz: !Equals [!Ref MultiAzEnabled, 'true']
   UseDbSnapshot: !Not [!Equals [!Ref DbSnapshotIdentifier, '']]
   HasReservedConcurrency: !Not [!Equals [!Ref BackendReservedConcurrency, 0]]
-  UseNatGateway: !Equals [!Ref EnableNatGateway, 'true']
+  UseManagedNatGateway: !And
+    - !Equals [!Ref EnableNatGateway, 'true']
+    - !Equals [!Ref NatMode, 'managed']
+  UseFckNat: !And
+    - !Equals [!Ref EnableNatGateway, 'true']
+    - !Equals [!Ref NatMode, 'fck-nat']
 
 Resources:
   # ============================================================================
@@ -151,7 +194,7 @@ Resources:
       EnableDnsSupport: true
       Tags:
         - Key: Name
-          Value: !Sub ks-vpc-${Environment}
+          Value: !Sub nockbill-vpc-${Environment}
 
   PrivateSubnet1:
     Type: AWS::EC2::Subnet
@@ -161,7 +204,7 @@ Resources:
       AvailabilityZone: !Select [0, !GetAZs '']
       Tags:
         - Key: Name
-          Value: !Sub ks-private-subnet-1-${Environment}
+          Value: !Sub nockbill-private-subnet-1-${Environment}
 
   PrivateSubnet2:
     Type: AWS::EC2::Subnet
@@ -171,7 +214,7 @@ Resources:
       AvailabilityZone: !Select [1, !GetAZs '']
       Tags:
         - Key: Name
-          Value: !Sub ks-private-subnet-2-${Environment}
+          Value: !Sub nockbill-private-subnet-2-${Environment}
 
   DbSubnetGroup:
     Type: AWS::RDS::DBSubnetGroup
@@ -182,7 +225,7 @@ Resources:
         - !Ref PrivateSubnet2
       Tags:
         - Key: Name
-          Value: !Sub ks-db-subnet-group-${Environment}
+          Value: !Sub nockbill-db-subnet-group-${Environment}
 
   # ----------------------------------------------------------------------------
   # Outbound internet for the VPC-attached Backend Lambda.
@@ -196,7 +239,7 @@ Resources:
     Properties:
       Tags:
         - Key: Name
-          Value: !Sub ks-igw-${Environment}
+          Value: !Sub nockbill-igw-${Environment}
 
   InternetGatewayAttachment:
     Type: AWS::EC2::VPCGatewayAttachment
@@ -213,7 +256,7 @@ Resources:
       MapPublicIpOnLaunch: false
       Tags:
         - Key: Name
-          Value: !Sub ks-public-subnet-1-${Environment}
+          Value: !Sub nockbill-public-subnet-1-${Environment}
 
   PublicRouteTable:
     Type: AWS::EC2::RouteTable
@@ -221,7 +264,7 @@ Resources:
       VpcId: !Ref ServerlessVpc
       Tags:
         - Key: Name
-          Value: !Sub ks-public-rt-${Environment}
+          Value: !Sub nockbill-public-rt-${Environment}
 
   PublicDefaultRoute:
     Type: AWS::EC2::Route
@@ -239,23 +282,194 @@ Resources:
 
   NatGatewayEip:
     Type: AWS::EC2::EIP
-    Condition: UseNatGateway
+    Condition: UseManagedNatGateway
     DependsOn: InternetGatewayAttachment
     Properties:
       Domain: vpc
       Tags:
         - Key: Name
-          Value: !Sub ks-nat-eip-${Environment}
+          Value: !Sub nockbill-nat-eip-${Environment}
 
   NatGateway:
     Type: AWS::EC2::NatGateway
-    Condition: UseNatGateway
+    Condition: UseManagedNatGateway
     Properties:
       AllocationId: !GetAtt NatGatewayEip.AllocationId
       SubnetId: !Ref PublicSubnet1
       Tags:
         - Key: Name
-          Value: !Sub ks-nat-${Environment}
+          Value: !Sub nockbill-nat-${Environment}
+
+  # ----------------------------------------------------------------------------
+  # Cost-optimized Auto-Healing fck-nat (Graviton2 t4g.micro by default)
+  # Replaces ~$45/mo Managed NAT Gateway with ~$10/mo EC2 ASG + static ENI/EIP
+  # while keeping private subnets, RDS, Secrets Manager, SES, and AI APIs working.
+  # ----------------------------------------------------------------------------
+  FckNatEip:
+    Type: AWS::EC2::EIP
+    Condition: UseFckNat
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub nockbill-fck-nat-eip-${Environment}
+
+  FckNatSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: UseFckNat
+    Properties:
+      GroupDescription: Restrict NAT forwarding strictly to private VPC workloads (zero public ingress)
+      VpcId: !Ref ServerlessVpc
+      SecurityGroupIngress:
+        - IpProtocol: -1
+          CidrIp: !Ref VpcCidr
+          Description: Allow outbound traffic from private VPC subnets for NAT translation
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: Outbound HTTPS to AWS APIs, Google, Gemini, Groq, and external webhooks
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: Outbound HTTP for AL2023 security package mirrors
+        - IpProtocol: udp
+          FromPort: 53
+          ToPort: 53
+          CidrIp: 0.0.0.0/0
+          Description: Outbound DNS UDP lookups
+        - IpProtocol: tcp
+          FromPort: 53
+          ToPort: 53
+          CidrIp: 0.0.0.0/0
+          Description: Outbound DNS TCP lookups
+        - IpProtocol: udp
+          FromPort: 123
+          ToPort: 123
+          CidrIp: 0.0.0.0/0
+          Description: Outbound NTP clock sync
+      Tags:
+        - Key: Name
+          Value: !Sub nockbill-fck-nat-sg-${Environment}
+
+  FckNatEni:
+    Type: AWS::EC2::NetworkInterface
+    Condition: UseFckNat
+    Properties:
+      SubnetId: !Ref PublicSubnet1
+      SourceDestCheck: false
+      GroupSet:
+        - !Ref FckNatSecurityGroup
+      Description: Static internal routing ENI attached by fck-nat on boot
+      Tags:
+        - Key: Name
+          Value: !Sub nockbill-fck-nat-eni-${Environment}
+
+  FckNatInstanceRole:
+    Type: AWS::IAM::Role
+    Condition: UseFckNat
+    Properties:
+      RoleName: !Sub nockbill-fck-nat-role-${Environment}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedEC2InstanceDefaultPolicy
+      Policies:
+        - PolicyName: FckNatHaEipPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ec2:DescribeNetworkInterfaces
+                  - ec2:DescribeAddresses
+                  - ec2:DescribeInstances
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - ec2:AttachNetworkInterface
+                  - ec2:ModifyNetworkInterfaceAttribute
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/${FckNatEni}
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
+              - Effect: Allow
+                Action:
+                  - ec2:AssociateAddress
+                  - ec2:DisassociateAddress
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:elastic-ip/${FckNatEip.AllocationId}
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
+
+  FckNatInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Condition: UseFckNat
+    Properties:
+      Roles:
+        - !Ref FckNatInstanceRole
+
+  FckNatLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Condition: UseFckNat
+    Properties:
+      LaunchTemplateName: !Sub nockbill-fck-nat-lt-${Environment}
+      LaunchTemplateData:
+        ImageId: !Ref FckNatAmiId
+        InstanceType: !Ref FckNatInstanceType
+        IamInstanceProfile:
+          Arn: !GetAtt FckNatInstanceProfile.Arn
+        MetadataOptions:
+          HttpEndpoint: enabled
+          HttpTokens: required
+          HttpPutResponseHopLimit: 1
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              VolumeSize: 8
+              VolumeType: gp3
+              Encrypted: true
+              DeleteOnTermination: true
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            AssociatePublicIpAddress: true
+            Groups:
+              - !Ref FckNatSecurityGroup
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -euo pipefail
+            echo "eni_id=${FckNatEni}" >> /etc/fck-nat.conf
+            echo "eip_id=${FckNatEip.AllocationId}" >> /etc/fck-nat.conf
+            systemctl restart fck-nat || systemctl restart fck-nat.service || true
+
+  FckNatAutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Condition: UseFckNat
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      AutoScalingGroupName: !Sub nockbill-fck-nat-asg-${Environment}
+      VPCZoneIdentifier:
+        - !Ref PublicSubnet1
+      MinSize: '1'
+      MaxSize: '1'
+      DesiredCapacity: '1'
+      HealthCheckType: EC2
+      HealthCheckGracePeriod: 120
+      LaunchTemplate:
+        LaunchTemplateId: !Ref FckNatLaunchTemplate
+        Version: !GetAtt FckNatLaunchTemplate.LatestVersionNumber
+      Tags:
+        - Key: Name
+          Value: !Sub nockbill-fck-nat-${Environment}
+          PropagateAtLaunch: true
 
   PrivateRouteTable:
     Type: AWS::EC2::RouteTable
@@ -263,15 +477,23 @@ Resources:
       VpcId: !Ref ServerlessVpc
       Tags:
         - Key: Name
-          Value: !Sub ks-private-rt-${Environment}
+          Value: !Sub nockbill-private-rt-${Environment}
 
   PrivateDefaultRoute:
     Type: AWS::EC2::Route
-    Condition: UseNatGateway
+    Condition: UseManagedNatGateway
     Properties:
       RouteTableId: !Ref PrivateRouteTable
       DestinationCidrBlock: 0.0.0.0/0
       NatGatewayId: !Ref NatGateway
+
+  PrivateFckNatDefaultRoute:
+    Type: AWS::EC2::Route
+    Condition: UseFckNat
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NetworkInterfaceId: !Ref FckNatEni
 
   PrivateSubnet1RouteTableAssociation:
     Type: AWS::EC2::SubnetRouteTableAssociation
@@ -306,7 +528,7 @@ Resources:
           CidrIp: 0.0.0.0/0
       Tags:
         - Key: Name
-          Value: !Sub ks-lambda-sg-${Environment}
+          Value: !Sub nockbill-lambda-sg-${Environment}
 
   DatabaseSecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -320,7 +542,7 @@ Resources:
           SourceSecurityGroupId: !Ref LambdaSecurityGroup
       Tags:
         - Key: Name
-          Value: !Sub ks-database-sg-${Environment}
+          Value: !Sub nockbill-database-sg-${Environment}
 
   DatabaseSecurityGroupSelfIngress:
     Type: AWS::EC2::SecurityGroupIngress
@@ -338,8 +560,8 @@ Resources:
   PostgreSqlSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
-      Name: !Sub ks-db-credentials-${Environment}
-      Description: Database credentials for Kisan Seva Kendra RDS
+      Name: !Sub nockbill-db-credentials-${Environment}
+      Description: Database credentials for NockBill Solutions RDS
       # JSON keys consumed by the backend: username, password (+ host/port/dbname for reference).
       SecretString: !Sub >
         {
@@ -348,13 +570,13 @@ Resources:
           "engine": "postgres",
           "host": "${PostgreSqlInstance.Endpoint.Address}",
           "port": ${PostgreSqlInstance.Endpoint.Port},
-          "dbname": "kisan_seva_db"
+          "dbname": "${DbName}"
         }
 
   JwtSigningSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
-      Name: !Sub ks-jwt-signing-secret-${Environment}
+      Name: !Sub nockbill-jwt-signing-secret-${Environment}
       Description: Cryptographically secure 64-character signing secret for backend JWT tokens
       GenerateSecretString:
         PasswordLength: 64
@@ -363,7 +585,7 @@ Resources:
   GoogleBridgeSigningSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
-      Name: !Sub ks-google-bridge-secret-${Environment}
+      Name: !Sub nockbill-google-bridge-secret-${Environment}
       Description: Cryptographically secure 64-character shared HMAC secret for Google OAuth bridge
       GenerateSecretString:
         PasswordLength: 64
@@ -372,7 +594,7 @@ Resources:
   PaymentWebhookSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
-      Name: !Sub ks-payment-webhook-secret-${Environment}
+      Name: !Sub nockbill-payment-webhook-secret-${Environment}
       Description: Shared HMAC secret used to verify subscription payment webhooks (generated, never in template)
       GenerateSecretString:
         PasswordLength: 64
@@ -388,14 +610,14 @@ Resources:
           ignore_checks:
             - W1011
     Properties:
-      DBInstanceIdentifier: !Sub ks-postgres-${Environment}-enc
+      DBInstanceIdentifier: !Sub nockbill-postgres-${Environment}
       Engine: postgres
       EngineVersion: !If [UseDbSnapshot, !Ref AWS::NoValue, "16.10"]
       DBInstanceClass: !Ref DbInstanceClass
       AllocatedStorage: !If [UseDbSnapshot, !Ref AWS::NoValue, !Ref DbAllocatedStorage]
       StorageType: gp3
       DBSnapshotIdentifier: !If [UseDbSnapshot, !Ref DbSnapshotIdentifier, !Ref AWS::NoValue]
-      DBName: !If [UseDbSnapshot, !Ref AWS::NoValue, kisan_seva_db]
+      DBName: !If [UseDbSnapshot, !Ref AWS::NoValue, !Ref DbName]
       MasterUsername: !If [UseDbSnapshot, !Ref AWS::NoValue, !Ref DbUsername]
       MasterUserPassword: !If [UseDbSnapshot, !Ref AWS::NoValue, !Ref DbPassword]
       DBSubnetGroupName: !Ref DbSubnetGroup
@@ -410,7 +632,7 @@ Resources:
       StorageEncrypted: !If [UseDbSnapshot, !Ref AWS::NoValue, true]
       Tags:
         - Key: Name
-          Value: !Sub ks-postgres-${Environment}-enc
+          Value: !Sub nockbill-postgres-${Environment}-enc
 
   # ============================================================================
   # 3. S3 STORAGE: DEDICATED ACCESS LOGS & 4 DATA BUCKETS
@@ -418,7 +640,7 @@ Resources:
   S3AccessLogsBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub ks-s3-access-logs-${AWS::AccountId}-${Environment}
+      BucketName: !Sub nockbill-s3-access-logs-${AWS::AccountId}-${Environment}
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
@@ -440,7 +662,7 @@ Resources:
   SalesInvoicesBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub ks-sales-invoices-${AWS::AccountId}-${Environment}
+      BucketName: !Sub nockbill-sales-invoices-${AWS::AccountId}-${Environment}
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
@@ -466,7 +688,7 @@ Resources:
   PurchaseBillsBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub ks-purchase-bills-${AWS::AccountId}-${Environment}
+      BucketName: !Sub nockbill-purchase-bills-${AWS::AccountId}-${Environment}
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
@@ -490,7 +712,7 @@ Resources:
   GstReportsBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub ks-gst-reports-${AWS::AccountId}-${Environment}
+      BucketName: !Sub nockbill-gst-reports-${AWS::AccountId}-${Environment}
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
@@ -514,7 +736,7 @@ Resources:
   StockReportsBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub ks-stock-reports-${AWS::AccountId}-${Environment}
+      BucketName: !Sub nockbill-stock-reports-${AWS::AccountId}-${Environment}
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
@@ -534,7 +756,7 @@ Resources:
   ReportAlertTopic:
     Type: AWS::SNS::Topic
     Properties:
-      TopicName: !Sub ks-report-alerts-${Environment}
+      TopicName: !Sub nockbill-report-alerts-${Environment}
       Subscription:
         - Protocol: email
           Endpoint: !Ref ReportNotificationEmail
@@ -545,7 +767,7 @@ Resources:
   BackendLambdaRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: !Sub ks-backend-lambda-role-${Environment}
+      RoleName: !Sub nockbill-backend-lambda-role-${Environment}
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -593,7 +815,7 @@ Resources:
   BackendFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: !Sub ks-backend-api-${Environment}
+      FunctionName: !Sub nockbill-backend-api-${Environment}
       PackageType: Image
       MemorySize: 1024
       Timeout: 30
@@ -614,7 +836,7 @@ Resources:
           DB_SECRET_ARN: !Ref PostgreSqlSecret
           DB_HOST: !GetAtt PostgreSqlInstance.Endpoint.Address
           DB_PORT: !GetAtt PostgreSqlInstance.Endpoint.Port
-          DB_NAME: kisan_seva_db
+          DB_NAME: !Ref DbName
           # Lambda: one execution environment handles one request at a time -> tiny pool.
           DB_POOL_SIZE: "1"
           DB_MAX_OVERFLOW: "1"
@@ -640,6 +862,8 @@ Resources:
           GOOGLE_CLIENT_ID: "995123724994-6ejbal37p88sp32fmedph6k296uf8n7k.apps.googleusercontent.com"
           GEMINI_API_KEY: !Ref GeminiApiKey
           GROQ_API_KEY: !Ref GroqApiKey
+          WHATSAPP_PHONE_NUMBER_ID: !Ref WhatsAppPhoneNumberId
+          WHATSAPP_ACCESS_TOKEN: !Ref WhatsAppAccessToken
       FunctionUrlConfig:
         AuthType: NONE
     Metadata:
@@ -650,7 +874,7 @@ Resources:
   FrontendLambdaRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: !Sub ks-frontend-lambda-role-${Environment}
+      RoleName: !Sub nockbill-frontend-lambda-role-${Environment}
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -673,7 +897,7 @@ Resources:
   FrontendFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: !Sub ks-frontend-spa-${Environment}
+      FunctionName: !Sub nockbill-frontend-spa-${Environment}
       Runtime: python3.13
       Handler: lambda_handler.handler
       CodeUri: ../frontend
@@ -714,7 +938,7 @@ Resources:
   StepFunctionsRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: !Sub ks-stepfunctions-role-${Environment}
+      RoleName: !Sub nockbill-stepfunctions-role-${Environment}
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -741,7 +965,7 @@ Resources:
   BackendReportsStateMachine:
     Type: AWS::StepFunctions::StateMachine
     Properties:
-      StateMachineName: !Sub ks-backend-reports-pipeline-${Environment}
+      StateMachineName: !Sub nockbill-backend-reports-pipeline-${Environment}
       RoleArn: !GetAtt StepFunctionsRole.Arn
       DefinitionString: !Sub >
         {
@@ -828,7 +1052,7 @@ Resources:
   FrontendDeployStateMachine:
     Type: AWS::StepFunctions::StateMachine
     Properties:
-      StateMachineName: !Sub ks-frontend-deploy-pipeline-${Environment}
+      StateMachineName: !Sub nockbill-frontend-deploy-pipeline-${Environment}
       RoleArn: !GetAtt StepFunctionsRole.Arn
       DefinitionString: !Sub >
         {
@@ -900,6 +1124,10 @@ Outputs:
     Description: Secrets Manager ARN for RDS PostgreSQL Credentials
     Value: !Ref PostgreSqlSecret
 
+  DbName:
+    Description: PostgreSQL database name
+    Value: !Ref DbName
+
   PrivateSubnet1Id:
     Description: Private Subnet 1 ID for VPC Lambda Attachment
     Value: !Ref PrivateSubnet1
@@ -935,3 +1163,18 @@ Outputs:
   FrontendDeployStateMachineArn:
     Description: ARN for Frontend Deployment Step Functions State Machine
     Value: !GetAtt FrontendDeployStateMachine.Arn
+
+  ManagedNatPublicIp:
+    Condition: UseManagedNatGateway
+    Description: Elastic IP address of Managed NAT Gateway
+    Value: !Ref NatGatewayEip
+
+  FckNatPublicIp:
+    Condition: UseFckNat
+    Description: Static Elastic IP address attached to fck-nat
+    Value: !Ref FckNatEip
+
+  FckNatEniId:
+    Condition: UseFckNat
+    Description: Dedicated ENI ID attached to fck-nat for private subnet routing
+    Value: !Ref FckNatEni

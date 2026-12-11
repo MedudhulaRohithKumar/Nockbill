@@ -318,9 +318,13 @@ export function buildWhatsAppInvoiceUrl(
     grand_total: number;
     payment_mode?: string;
     payment_method?: string;
+    cash_paid?: number;
+    upi_paid?: number;
+    credit_amount?: number;
     items?: Array<{ product_name: string; quantity: number; unit?: string; total_amount?: number; total?: number }>;
   },
   shop: { shop_name: string; phone?: string; upi_id?: string },
+  pdfUrl?: string | null,
 ): string {
   const digits = (customerPhone || '').replace(/\D/g, '').slice(-10);
   const waTarget = digits.length === 10 ? `91${digits}` : '';
@@ -331,9 +335,25 @@ export function buildWhatsAppInvoiceUrl(
         `${idx + 1}. ${it.product_name} (${it.quantity} ${it.unit || 'u'}) - ₹${formatCurrency(it.total_amount ?? it.total ?? 0)}`,
     )
     .join('\n');
-  const upiLine = shop.upi_id
-    ? `\nUPI Payment ID: ${shop.upi_id} (${buildUpiPaymentUri(shop.upi_id, shop.shop_name, sale.grand_total, sale.invoice_number)})`
-    : '';
+
+  const splitParts: string[] = [];
+  if (safeNumber(sale.cash_paid) > 0) splitParts.push(`Cash ₹${formatCurrency(sale.cash_paid)}`);
+  if (safeNumber(sale.upi_paid) > 0) splitParts.push(`UPI ₹${formatCurrency(sale.upi_paid)}`);
+  if (safeNumber(sale.credit_amount) > 0) splitParts.push(`Khata ₹${formatCurrency(sale.credit_amount)}`);
+  const paymentLabel =
+    splitParts.length >= 2 || ((sale.payment_mode || sale.payment_method || '').toUpperCase() === 'SPLIT' && splitParts.length > 0)
+      ? `Split (${splitParts.join(' + ')})`
+      : sale.payment_mode || sale.payment_method || 'CASH';
+
+  const qrAmount =
+    (sale.payment_mode || sale.payment_method || '').toUpperCase() === 'SPLIT' && safeNumber(sale.upi_paid) > 0
+      ? safeNumber(sale.upi_paid)
+      : sale.grand_total;
+  const upiLine =
+    shop.upi_id && qrAmount > 0
+      ? `\nUPI Payment ID: ${shop.upi_id} (${buildUpiPaymentUri(shop.upi_id, shop.shop_name, qrAmount, sale.invoice_number)})`
+      : '';
+  const pdfLine = pdfUrl ? `Download Invoice PDF: ${pdfUrl}` : '';
   const text = [
     `*${shop.shop_name || 'NockBill Agro Store'}*`,
     `Tax Invoice: *#${sale.invoice_number}*`,
@@ -341,7 +361,9 @@ export function buildWhatsAppInvoiceUrl(
     `------------------------`,
     itemLines,
     `------------------------`,
-    `*Grand Total: ₹${formatCurrency(sale.grand_total)}* (${sale.payment_mode || sale.payment_method || 'CASH'})`,
+    `*Grand Total: ₹${formatCurrency(sale.grand_total)}*`,
+    `Payment: ${paymentLabel}`,
+    pdfLine,
     upiLine,
     `Thank you for shopping with us!`,
   ]

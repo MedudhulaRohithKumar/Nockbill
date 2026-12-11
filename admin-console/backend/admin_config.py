@@ -26,7 +26,7 @@ class AdminSettings(BaseSettings):
     admin_db_secret_arn: str = Field(default="")
     admin_db_host: str = Field(default="")
     admin_db_port: int = Field(default=5432)
-    admin_db_name: str = Field(default="kisan_seva_db")
+    admin_db_name: str = Field(default="nockbill_db")
     # Optional aliases for unit tests or direct overrides
     db_secret_arn: str = Field(default="")
     db_host: str = Field(default="")
@@ -51,7 +51,7 @@ class AdminSettings(BaseSettings):
     admin_edge_access_secret_arn: Optional[str] = Field(default=None)
     admin_cors_origins: str = Field(default="")
 
-    aws_region: str = Field(default="ap-south-1")
+    aws_region: str = Field(default="ap-south-2")
     aws_region_name: Optional[str] = Field(default=None)
 
     model_config = {
@@ -74,7 +74,7 @@ class AdminSettings(BaseSettings):
         effective_db_secret = (self.admin_db_secret_arn or self.db_secret_arn or "").strip()
         effective_db_host = (self.admin_db_host or self.db_host or "").strip()
         effective_db_port = self.admin_db_port or self.db_port or 5432
-        effective_db_name = (self.admin_db_name or self.db_name or "kisan_seva_db").strip()
+        effective_db_name = (self.admin_db_name or self.db_name or "nockbill_db").strip()
 
         if effective_db_secret or self.admin_jwt_secret_arn or self.admin_edge_access_secret_arn or self.admin_owner_secret_arn:
             from app.config.secrets import (

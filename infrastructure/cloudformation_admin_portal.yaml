@@ -10,15 +10,15 @@ Parameters:
     Type: String
     Default: prod
     AllowedValues: [dev, staging, prod]
-    Description: Deployment environment matching the main ks-serverless stack
+    Description: Deployment environment matching the main nockbill-serverless stack
 
   PrivateSubnet1Id:
     Type: String
-    Description: Private Subnet 1 ID from ks-serverless VPC
+    Description: Private Subnet 1 ID from nockbill-serverless VPC
 
   PrivateSubnet2Id:
     Type: String
-    Description: Private Subnet 2 ID from ks-serverless VPC
+    Description: Private Subnet 2 ID from nockbill-serverless VPC
 
   LambdaSecurityGroupId:
     Type: String
@@ -39,7 +39,7 @@ Parameters:
 
   DbName:
     Type: String
-    Default: kisan_seva_db
+    Default: nockbill_db
     Description: PostgreSQL database name
 
   AdminOwnerEmail:

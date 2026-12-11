@@ -403,7 +403,61 @@ def generate_invoice_pdf(sale, shop) -> bytes:
     ]))
     elements.append(totals_table)
 
-    elements.append(Spacer(1, 14))
+    # ── Explicit Payment & Split Payment Breakdown ────────────
+    pm_upper = pm_str.upper()
+    eff_cash = cash_p
+    eff_upi = upi_p
+    eff_credit = credit_p
+    if (eff_cash + eff_upi + eff_credit) <= Decimal("0.00"):
+        if pm_upper == "CASH":
+            eff_cash = effective_grand_total
+        elif pm_upper == "UPI":
+            eff_upi = effective_grand_total
+        elif pm_upper == "CREDIT":
+            eff_credit = effective_grand_total
+
+    received_today = (eff_cash + eff_upi).quantize(Decimal("0.01"))
+    payment_rows = [
+        [
+            Paragraph("<b>Payment &amp; Settlement Details</b>", _header_style(8, bold=True, color=colors.white, align=TA_LEFT)),
+            Paragraph(f"<b>{_esc(pm_display)}</b>", _header_style(8, bold=True, color=colors.white, align=TA_RIGHT)),
+        ],
+    ]
+    if eff_cash > Decimal("0.00"):
+        payment_rows.append([Paragraph("Cash Paid", styles["Normal"]), Paragraph(f"Rs. {eff_cash:,.2f}", _header_style(8.5, bold=True, color=DARK_TEXT, align=TA_RIGHT))])
+    if eff_upi > Decimal("0.00"):
+        payment_rows.append([Paragraph("UPI Paid", styles["Normal"]), Paragraph(f"Rs. {eff_upi:,.2f}", _header_style(8.5, bold=True, color=DARK_TEXT, align=TA_RIGHT))])
+    if eff_credit > Decimal("0.00"):
+        payment_rows.append([Paragraph("Khata (Credit Due)", styles["Normal"]), Paragraph(f"Rs. {eff_credit:,.2f}", _header_style(8.5, bold=True, color=colors.HexColor("#B45309"), align=TA_RIGHT))])
+    if eff_cash <= Decimal("0.00") and eff_upi <= Decimal("0.00") and eff_credit <= Decimal("0.00"):
+        payment_rows.append([Paragraph(f"Paid via {_esc(pm_display)}", styles["Normal"]), Paragraph(f"Rs. {effective_grand_total:,.2f}", _header_style(8.5, bold=True, color=DARK_TEXT, align=TA_RIGHT))])
+    else:
+        payment_rows.append([
+            Paragraph("<b>Total Received Today</b>", styles["Normal"]),
+            Paragraph(f"<b>Rs. {received_today:,.2f}</b>", _header_style(8.5, bold=True, color=colors.HexColor("#166534"), align=TA_RIGHT)),
+        ])
+    if eff_credit > Decimal("0.00"):
+        payment_rows.append([
+            Paragraph("<b>Balance Added to Khata</b>", styles["Normal"]),
+            Paragraph(f"<b>Rs. {eff_credit:,.2f}</b>", _header_style(8.5, bold=True, color=colors.HexColor("#B45309"), align=TA_RIGHT)),
+        ])
+
+    payment_table = Table(payment_rows, colWidths=["62%", "38%"])
+    payment_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), accent_color),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("BACKGROUND", (0, 1), (-1, -1), colors.HexColor("#F8FAFC")),
+        ("GRID", (0, 0), (-1, -1), 0.35, colors.lightgrey),
+        ("FONTSIZE", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    elements.append(Spacer(1, 6))
+    elements.append(payment_table)
+
+    elements.append(Spacer(1, 12))
 
     # ── Terms, Bank Details & Authorized Signatory ────────────
     raw_terms = getattr(shop, "terms_conditions", None)
@@ -430,7 +484,8 @@ def generate_invoice_pdf(sale, shop) -> bytes:
         f"For <b>{_esc(shop.shop_name or _DEFAULT_SHOP_NAME)}</b><br/><br/><br/><b>{sig_label}</b>"
     )
 
-    qr_flowable = _build_upi_qr_flowable(shop, effective_grand_total, inv_num)
+    qr_amt = upi_p if (pm_str.upper() == "SPLIT" and upi_p > Decimal("0")) else effective_grand_total
+    qr_flowable = _build_upi_qr_flowable(shop, qr_amt, inv_num)
     if qr_flowable is not None:
         footer_data = [[
             Paragraph(f"<b>Terms &amp; Conditions:</b><br/>{terms_html}{bank_html}", _header_style(7, bold=False, color=colors.dimgrey, align=TA_LEFT)),
