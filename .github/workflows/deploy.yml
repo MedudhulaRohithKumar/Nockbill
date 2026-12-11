@@ -334,19 +334,29 @@ jobs:
             exit 0
           fi
           RECYCLED=0
-          for attempt in $(seq 1 42); do
-            ENI_STATUS=$(aws ec2 describe-network-interfaces \
+          for attempt in $(seq 1 48); do
+            ENI_INFO=$(aws ec2 describe-network-interfaces \
               --region "${AWS_REGION}" \
               --filters "Name=tag:Name,Values=nockbill-fck-nat-eni-${ENV_NAME}" \
-              --query "NetworkInterfaces[0].Status" \
-              --output text 2>/dev/null || echo "unknown")
-            echo "[Attempt ${attempt}/42] fck-nat ENI status: ${ENI_STATUS}"
-            if [ "${ENI_STATUS}" = "in-use" ]; then
-              echo "fck-nat ENI is attached and active; waiting 8s for NAT masquerade rules..."
+              --query "NetworkInterfaces[0].[Status,Attachment.InstanceId]" \
+              --output text 2>/dev/null || echo "unknown None")
+            ENI_STATUS=$(echo "${ENI_INFO}" | awk '{print $1}')
+            INST_ID=$(echo "${ENI_INFO}" | awk '{print $2}')
+            ETH0_SDC="unknown"
+            if [ -n "${INST_ID}" ] && [ "${INST_ID}" != "None" ]; then
+              ETH0_SDC=$(aws ec2 describe-instances \
+                --region "${AWS_REGION}" \
+                --instance-ids "${INST_ID}" \
+                --query "Reservations[0].Instances[0].NetworkInterfaces[?Attachment.DeviceIndex==\`0\`].SourceDestCheck | [0]" \
+                --output text 2>/dev/null || echo "unknown")
+            fi
+            echo "[Attempt ${attempt}/48] fck-nat ENI status: ${ENI_STATUS}, instance: ${INST_ID}, eth0 SourceDestCheck: ${ETH0_SDC}"
+            if [ "${ENI_STATUS}" = "in-use" ] && [ "${ETH0_SDC}" = "False" ]; then
+              echo "fck-nat ENI is attached and eth0 SourceDestCheck=False; waiting 8s for NAT masquerade rules..."
               sleep 8
               exit 0
             fi
-            if [ "${attempt}" -eq 6 ] && [ "${RECYCLED}" -eq 0 ]; then
+            if [ "${RECYCLED}" -eq 0 ] && { { [ "${ENI_STATUS}" = "in-use" ] && [ "${ETH0_SDC}" = "True" ]; } || [ "${attempt}" -eq 6 ]; }; then
               STALE_IDS=$(aws autoscaling describe-auto-scaling-groups \
                 --region "${AWS_REGION}" \
                 --auto-scaling-group-names "nockbill-fck-nat-asg-${ENV_NAME}" \
@@ -360,7 +370,7 @@ jobs:
             fi
             sleep 5
           done
-          echo "ERROR: fck-nat ENI failed to reach 'in-use' within 210s." >&2
+          echo "ERROR: fck-nat failed to reach ENI=in-use + eth0 SourceDestCheck=False within 240s." >&2
           exit 1
 
       - name: Run Post-Deploy Database Schema Migrations
