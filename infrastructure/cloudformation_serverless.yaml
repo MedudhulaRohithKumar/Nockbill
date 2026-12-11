@@ -158,8 +158,7 @@ Parameters:
     Description: EC2 Graviton2 ARM64 instance type for fck-nat when NatMode is 'fck-nat'
 
   FckNatAmiId:
-    Type: String
-    Default: ''
+    Type: AWS::EC2::Image::Id
     Description: Official fck-nat ARM64 AL2023 AMI ID in the target region (resolved automatically by deploy workflow)
 
   OriginVerifySecret:

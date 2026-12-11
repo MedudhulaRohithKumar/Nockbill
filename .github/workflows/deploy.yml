@@ -181,11 +181,6 @@ jobs:
           NAT_MODE: ${{ github.event.inputs.nat_mode || 'fck-nat' }}
           AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
         run: |
-          if [ "${NAT_MODE}" != "fck-nat" ]; then
-            echo "NAT_MODE=${NAT_MODE}; skipping fck-nat AMI lookup."
-            echo "FCK_NAT_AMI_ID=" >> "$GITHUB_ENV"
-            exit 0
-          fi
           STACK_NAME="nockbill-serverless-${ENV_NAME}"
           EXISTING_AMI=$(aws cloudformation describe-stacks \
             --stack-name "${STACK_NAME}" \
@@ -202,12 +197,20 @@ jobs:
             --owners 568608671756 \
             --filters "Name=name,Values=fck-nat-al2023-*" "Name=architecture,Values=arm64" "Name=state,Values=available" \
             --query "sort_by(Images, &CreationDate)[-1].ImageId" \
-            --output text)
+            --output text 2>/dev/null || echo "")
+          if ! echo "${AMI_ID}" | grep -qE '^ami-[0-9a-f]+$' && [ "${NAT_MODE}" != "fck-nat" ]; then
+            echo "NAT_MODE=${NAT_MODE}; resolving AL2023 ARM64 AMI placeholder for CloudFormation parameter validation."
+            AMI_ID=$(aws ssm get-parameter \
+              --region "${AWS_REGION}" \
+              --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64 \
+              --query "Parameter.Value" \
+              --output text 2>/dev/null || echo "")
+          fi
           if ! echo "${AMI_ID}" | grep -qE '^ami-[0-9a-f]+$'; then
-            echo "ERROR: Could not resolve official fck-nat ARM64 AMI in ${AWS_REGION} (got: '${AMI_ID}')." >&2
+            echo "ERROR: Could not resolve a valid ARM64 AMI in ${AWS_REGION} (got: '${AMI_ID}')." >&2
             exit 1
           fi
-          echo "Resolved official fck-nat ARM64 AMI in ${AWS_REGION}: ${AMI_ID}"
+          echo "Resolved ARM64 AMI in ${AWS_REGION}: ${AMI_ID}"
           echo "FCK_NAT_AMI_ID=${AMI_ID}" >> "$GITHUB_ENV"
 
       - name: Deploy to AWS SAM
@@ -252,9 +255,11 @@ jobs:
             "NatMode=${NAT_MODE}"
             "FckNatInstanceType=${FCK_NAT_TYPE}"
           )
-          if [ -n "${FCK_NAT_AMI_ID:-}" ]; then
-            PARAM_OVERRIDES+=("FckNatAmiId=${FCK_NAT_AMI_ID}")
+          if [ -z "${FCK_NAT_AMI_ID:-}" ]; then
+            echo "ERROR: FCK_NAT_AMI_ID must be resolved to a valid AWS::EC2::Image::Id." >&2
+            exit 1
           fi
+          PARAM_OVERRIDES+=("FckNatAmiId=${FCK_NAT_AMI_ID}")
           if [ -n "${DB_SNAPSHOT_ID:-}" ]; then
             PARAM_OVERRIDES+=("DbSnapshotIdentifier=${DB_SNAPSHOT_ID}")
           fi
