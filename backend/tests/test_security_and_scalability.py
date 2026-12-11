@@ -5775,6 +5775,11 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         sg_ingress = res["FckNatSecurityGroup"]["Properties"]["SecurityGroupIngress"]
         self.assertEqual(len(sg_ingress), 1)
         self.assertEqual(sg_ingress[0]["CidrIp"], {"!Ref": "VpcCidr"})
+        sg_egress = res["FckNatSecurityGroup"]["Properties"]["SecurityGroupEgress"]
+        self.assertTrue(
+            any(rule.get("IpProtocol") == -1 and rule.get("CidrIp") == {"!Ref": "VpcCidr"} for rule in sg_egress),
+            "FckNatSecurityGroup must allow NAT return traffic back to VpcCidr across dual ENIs",
+        )
 
         self.assertIs(res["FckNatEni"]["Properties"]["SourceDestCheck"], False)
         role_statements = res["FckNatInstanceRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"]

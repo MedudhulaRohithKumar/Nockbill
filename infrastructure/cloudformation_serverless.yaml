@@ -333,6 +333,9 @@ Resources:
           CidrIp: !Ref VpcCidr
           Description: Allow outbound traffic from private VPC subnets for NAT translation
       SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: !Ref VpcCidr
+          Description: Allow NAT return traffic from outbound eth0 back to private VPC subnets
         - IpProtocol: tcp
           FromPort: 443
           ToPort: 443
@@ -459,6 +462,8 @@ Resources:
             eni_id=${FckNatEni}
             eip_id=${FckNatEip.AllocationId}
             EOF
+            printf 'net.ipv4.conf.all.rp_filter=0\nnet.ipv4.conf.default.rp_filter=0\n' > /etc/sysctl.d/99-fck-nat-rp-filter.conf
+            sysctl --system || true
             systemctl enable fck-nat.service || true
             systemctl restart fck-nat.service
 
