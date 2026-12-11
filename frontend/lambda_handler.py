@@ -106,6 +106,11 @@ SECURITY_HEADERS = {
     )
 }
 
+API_SECURITY_HEADERS = {
+    **SECURITY_HEADERS,
+    "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+}
+
 
 def _allowed_origins() -> set:
     """Exact-match CORS allowlist from env ALLOWED_ORIGINS (comma separated). No wildcards."""
@@ -314,6 +319,17 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             "cloudFrontDistributionId": event.get("cloudFrontDistributionId"),
         }
 
+    try:
+        return _handle_http_event(event)
+    except Exception:
+        request_id = uuid.uuid4().hex[:12]
+        logger.exception("Unhandled HTTP handler failure [request_id=%s]", request_id)
+        return error_response(500, event, "Internal server error.", request_id)
+
+
+def _handle_http_event(event: Dict[str, Any]) -> Dict[str, Any]:
+    """Serve static assets, OAuth bridge, or proxied /api/* responses with full security headers."""
+
     raw_path = event.get("rawPath") or event.get("requestContext", {}).get("http", {}).get("path", "/")
     clean_path = _normalize_request_path(raw_path)
 
@@ -332,6 +348,7 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 "statusCode": 204,
                 "headers": {
                     **cors_headers(event, allow_credentials=False),
+                    **API_SECURITY_HEADERS,
                     "Access-Control-Allow-Methods": "POST, OPTIONS",
                     "Access-Control-Allow-Headers": "Content-Type, Authorization",
                 },
@@ -507,6 +524,7 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 "statusCode": 204,
                 "headers": {
                     **cors_headers(event),
+                    **API_SECURITY_HEADERS,
                     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, PATCH, OPTIONS",
                     "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, X-Requested-With, Idempotency-Key",
                 },
@@ -517,7 +535,7 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         HOP_BY_HOP = {
             "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
             "te", "trailers", "transfer-encoding", "upgrade", "content-length",
-            "content-encoding", "host"
+            "content-encoding", "host", "apigw-requestid"
         }
 
         def clean_headers(header_items):
@@ -532,6 +550,10 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 if kl.startswith("access-control-") or kl == "vary":
                     continue
                 out[k] = v
+            present_lower = {k.lower() for k in out.keys()}
+            for sec_k, sec_v in API_SECURITY_HEADERS.items():
+                if sec_k.lower() not in present_lower:
+                    out[sec_k] = sec_v
             out.update(cors_headers(event))
             return out
 
@@ -552,7 +574,7 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             return body_bytes
 
         req_headers = {
-            k: v for k, v in event.get("headers", {}).items()
+            k: v for k, v in (event.get("headers") or {}).items()
             if k.lower() not in ("host", "content-length", "x-forwarded-for", "x-forwarded-proto", "accept-encoding")
         }
         # Avoid compressed upstream bodies when HOP_BY_HOP strips Content-Encoding

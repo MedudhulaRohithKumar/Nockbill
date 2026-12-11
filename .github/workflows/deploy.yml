@@ -396,49 +396,6 @@ jobs:
             exit 1
           fi
 
-      - name: Sync Frontend SPA to S3 & Invalidate CloudFront (if CloudFront Stack Exists)
-        env:
-          ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
-          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
-        run: |
-          CF_STACK="nockbill-cloudfront-${ENV_NAME}"
-          CF_BUCKET=$(aws cloudformation describe-stacks \
-            --stack-name "${CF_STACK}" \
-            --region "${AWS_REGION}" \
-            --query "Stacks[0].Outputs[?OutputKey=='FrontendStaticBucketName'].OutputValue | [0]" \
-            --output text 2>/dev/null || echo "")
-          CF_DIST_ID=$(aws cloudformation describe-stacks \
-            --stack-name "${CF_STACK}" \
-            --region "${AWS_REGION}" \
-            --query "Stacks[0].Outputs[?OutputKey=='CloudFrontDistributionId'].OutputValue | [0]" \
-            --output text 2>/dev/null || echo "")
-          if [ -z "${CF_BUCKET}" ] || [ "${CF_BUCKET}" = "None" ] || [ -z "${CF_DIST_ID}" ] || [ "${CF_DIST_ID}" = "None" ]; then
-            echo "CloudFront stack ${CF_STACK} not deployed yet; skipping S3 static asset sync."
-            exit 0
-          fi
-          echo "Syncing static SPA assets to s3://${CF_BUCKET}..."
-          if [ -d "frontend/dist/assets" ]; then
-            aws s3 sync frontend/dist/assets "s3://${CF_BUCKET}/assets" \
-              --region "${AWS_REGION}" \
-              --cache-control "public, max-age=31536000, immutable" \
-              --delete
-          fi
-          if [ -d "frontend/dist/images" ]; then
-            aws s3 sync frontend/dist/images "s3://${CF_BUCKET}/images" \
-              --region "${AWS_REGION}" \
-              --cache-control "public, max-age=31536000, immutable" \
-              --delete
-          fi
-          aws s3 sync frontend/dist "s3://${CF_BUCKET}" \
-            --region "${AWS_REGION}" \
-            --exclude "assets/*" \
-            --exclude "images/*" \
-            --cache-control "no-cache, max-age=0, must-revalidate" \
-            --delete
-          aws cloudfront create-invalidation \
-            --distribution-id "${CF_DIST_ID}" \
-            --paths "/index.html" "/site.webmanifest" "/llms.txt" "/.well-known/*" "/ai-catalog.json"
-
       - name: Diagnose CloudFormation Failure Events
         if: failure()
         env:

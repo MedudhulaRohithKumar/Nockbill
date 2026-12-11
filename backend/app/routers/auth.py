@@ -221,7 +221,7 @@ def clear_auth_cookie(response: Response) -> None:
     )
 
 
-@router.get("/captcha")
+@router.api_route("/captcha", methods=["GET", "HEAD"])
 def get_login_captcha(request: Request = None, db: Session = Depends(get_db)):
     """
     Generate a server-side distorted raster CAPTCHA image and a cryptographically

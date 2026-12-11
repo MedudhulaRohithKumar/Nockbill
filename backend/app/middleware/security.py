@@ -6,6 +6,7 @@ Security and Caching Middleware for AWS Lambda Function URL and API Gateway / Cl
 - Implements appropriate Cache-Control headers for APIs and assets
 """
 import hmac
+import logging
 from urllib.parse import urlparse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
@@ -13,6 +14,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from app.config.settings import settings
+
+logger = logging.getLogger(__name__)
 
 
 _DOC_PATHS = {"/docs", "/redoc", "/docs/oauth2-redirect"}
@@ -64,71 +67,79 @@ def _is_csrf_origin_allowed(request: Request) -> bool:
     return req_origin in allowed
 
 
+def _apply_security_headers(response: Response, path: str) -> Response:
+    """Attach mandatory security headers and strip server fingerprints for every response status."""
+    docs_enabled = bool((settings.debug and not settings.is_production) or settings.enable_api_docs)
+    if docs_enabled and path in _DOC_PATHS:
+        csp_directives = [
+            "default-src 'self'",
+            "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
+            "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
+            "img-src 'self' data: https://fastapi.tiangolo.com",
+            "connect-src 'self'",
+            "frame-ancestors 'none'",
+            "object-src 'none'",
+            "base-uri 'self'",
+        ]
+    else:
+        csp_directives = [
+            "default-src 'none'",
+            "img-src 'self' data:",
+            "frame-ancestors 'none'",
+            "base-uri 'none'",
+            "form-action 'none'",
+        ]
+    response.headers["Content-Security-Policy"] = "; ".join(csp_directives)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains; preload"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Embedder-Policy"] = "unsafe-none"
+
+    if "server" in response.headers:
+        del response.headers["server"]
+    if "x-powered-by" in response.headers:
+        del response.headers["x-powered-by"]
+    return response
+
+
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     def __init__(self, app: ASGIApp):
         super().__init__(app)
 
     async def dispatch(self, request: Request, call_next) -> Response:
+        path = request.url.path
         origin_secret = (getattr(settings, "origin_verify_secret", "") or "").strip()
-        if origin_secret and request.url.path != "/health":
+        if origin_secret and path != "/health":
             provided = (request.headers.get("x-origin-verify") or "").strip()
             if not provided or not hmac.compare_digest(provided, origin_secret):
-                return JSONResponse(
-                    status_code=403,
-                    content={"detail": "Direct origin access is forbidden."},
+                return _apply_security_headers(
+                    JSONResponse(status_code=403, content={"detail": "Direct origin access is forbidden."}),
+                    path,
                 )
 
         if not _is_csrf_origin_allowed(request):
-            return JSONResponse(
-                status_code=403,
-                content={"detail": "Cross-origin request blocked by CSRF protection."},
+            return _apply_security_headers(
+                JSONResponse(status_code=403, content={"detail": "Cross-origin request blocked by CSRF protection."}),
+                path,
             )
-        response = await call_next(request)
 
-        # ── 1. Content Security Policy (CSP) ───────────────────────────────────
-        # This service returns JSON/PDF/images only, so the default policy is deny-all.
-        # Interactive API docs (only exposed when explicitly enabled) need a relaxed policy.
-        path_for_csp = request.url.path
-        docs_enabled = bool((settings.debug and not settings.is_production) or settings.enable_api_docs)
-        if docs_enabled and path_for_csp in _DOC_PATHS:
-            csp_directives = [
-                "default-src 'self'",
-                "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
-                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
-                "img-src 'self' data: https://fastapi.tiangolo.com",
-                "connect-src 'self'",
-                "frame-ancestors 'none'",
-                "object-src 'none'",
-                "base-uri 'self'",
-            ]
-        else:
-            csp_directives = [
-                "default-src 'none'",
-                "img-src 'self' data:",
-                "frame-ancestors 'none'",
-                "base-uri 'none'",
-                "form-action 'none'",
-            ]
-        response.headers["Content-Security-Policy"] = "; ".join(csp_directives)
+        try:
+            response = await call_next(request)
+        except Exception:
+            logger.exception("Unhandled backend exception for %s %s", request.method, path)
+            response = JSONResponse(
+                status_code=500,
+                content={"detail": "Internal server error."},
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+            )
 
-        # ── 2. Security Headers & Clickjacking Prevention ─────────────────────
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"
-        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains; preload"
-        response.headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"
-        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
-        response.headers["Cross-Origin-Embedder-Policy"] = "unsafe-none"
+        _apply_security_headers(response, path)
 
-        # ── 3. Strip Sensitive Server Fingerprint Headers ─────────────────────
-        if "server" in response.headers:
-            del response.headers["server"]
-        if "x-powered-by" in response.headers:
-            del response.headers["x-powered-by"]
-
-        # ── 4. Intelligent Caching Headers ────────────────────────────────────
-        path = request.url.path
+        # ── Intelligent Caching Headers ────────────────────────────────────────
         method = request.method
 
         if method in ("POST", "PUT", "DELETE", "PATCH"):

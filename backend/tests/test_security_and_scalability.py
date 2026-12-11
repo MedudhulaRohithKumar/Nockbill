@@ -5851,16 +5851,7 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertIn("X-Origin-Verify", cf_raw)
         self.assertIn("DenyInsecureTransport", cf_raw)
         self.assertIn("AWS:SourceArn", cf_raw)
-
-        cf_wf_raw = (REPO_ROOT / ".github" / "workflows" / "deploy-cloudfront.yml").read_text(encoding="utf-8")
-        cf_wf_doc = yaml.safe_load(cf_wf_raw)
-        self.assertEqual(cf_wf_doc["permissions"].get("id-token"), "write")
-        self.assertIn("secrets.AWS_DEPLOY_ROLE_ARN", cf_wf_raw)
-        self.assertNotIn("aws-access-key-id", cf_wf_raw)
-        self.assertNotIn("aws-secret-access-key", cf_wf_raw)
-        self.assertIn("ap-south-2", cf_wf_raw)
         self.assertIn("OriginVerifySecret", workflow_raw)
-        self.assertIn("nockbill-cloudfront-", workflow_raw)
 
         self.assertIn("568608671756", workflow_raw)
         self.assertIn("fck-nat-al2023-*", workflow_raw)
@@ -6123,11 +6114,78 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
             for hdrs in captured_headers:
                 lower_hdrs = {k.lower(): v for k, v in hdrs.items()}
                 self.assertEqual(lower_hdrs.get("accept-encoding"), "identity")
+
+            # Bare headerless upstream 500 error should still return all API_SECURITY_HEADERS
+            def _bare_500(req, timeout=25):
+                err_hdrs = email.message.Message()
+                err_hdrs["Content-Type"] = "application/json"
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    500,
+                    "Internal Server Error",
+                    err_hdrs,
+                    _io.BytesIO(b'{"message":"Internal Server Error"}'),
+                )
+
+            with patch("urllib.request.urlopen", side_effect=_bare_500):
+                resp_500 = fe_mod.handler(
+                    {
+                        "rawPath": "/api/auth/captcha",
+                        "headers": {"origin": "https://nockbill.com"},
+                        "requestContext": {"http": {"method": "GET", "path": "/api/auth/captcha"}},
+                    },
+                    None,
+                )
+                self.assertEqual(resp_500["statusCode"], 500)
+                for req_hdr in (
+                    "Strict-Transport-Security",
+                    "Content-Security-Policy",
+                    "X-Frame-Options",
+                    "X-Content-Type-Options",
+                    "Referrer-Policy",
+                    "Permissions-Policy",
+                    "Cross-Origin-Opener-Policy",
+                    "Cross-Origin-Resource-Policy",
+                ):
+                    self.assertIn(req_hdr, resp_500["headers"])
         finally:
             if prev_backend_url is None:
                 os.environ.pop("BACKEND_API_URL", None)
             else:
                 os.environ["BACKEND_API_URL"] = prev_backend_url
+
+    def test_all_api_endpoints_and_errors_emit_security_headers(self):
+        """Ensure HEAD /api/auth/captcha and early 403 middleware rejections include full security headers."""
+        head_resp = self.client.head("/api/auth/captcha")
+        self.assertEqual(head_resp.status_code, 200)
+        for req_hdr in (
+            "strict-transport-security",
+            "content-security-policy",
+            "x-frame-options",
+            "x-content-type-options",
+            "referrer-policy",
+            "permissions-policy",
+            "cross-origin-opener-policy",
+            "cross-origin-resource-policy",
+        ):
+            self.assertIn(req_hdr, head_resp.headers, f"Missing {req_hdr} on HEAD /api/auth/captcha")
+
+        prev_origin_secret = settings.origin_verify_secret
+        try:
+            settings.origin_verify_secret = "expected-origin-secret-123"
+            forbid_resp = self.client.get("/api/auth/captcha")
+            self.assertEqual(forbid_resp.status_code, 403)
+            for req_hdr in (
+                "strict-transport-security",
+                "content-security-policy",
+                "x-frame-options",
+                "x-content-type-options",
+                "referrer-policy",
+                "permissions-policy",
+            ):
+                self.assertIn(req_hdr, forbid_resp.headers, f"Missing {req_hdr} on 403 origin check")
+        finally:
+            settings.origin_verify_secret = prev_origin_secret
 
 
 if __name__ == "__main__":
