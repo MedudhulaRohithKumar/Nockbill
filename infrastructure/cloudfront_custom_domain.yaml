@@ -1,42 +1,45 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
-  Kisan Seva Kendra - Phase 2 Custom Domain & CDN Architecture:
-  Amazon CloudFront Distribution with Custom Domain, Route53, ACM SSL,
-  Unified Path-Based Routing (/api/* and /uploads/* DIRECTLY to Backend Lambda Function URL,
-  /* to Frontend SPA Lambda),
-  Edge Caching, Security Headers, and WAF.
+  NockBill Solutions - Hardened Custom Domain & CDN Architecture:
+  Amazon CloudFront Distribution with Custom Domain, ACM SSL (us-east-1),
+  Private Encrypted S3 Static Origin (CloudFront OAC + SPA CloudFront Function),
+  and Direct API Gateway HTTP API Origin (/api/* & /uploads/*) Locked via X-Origin-Verify.
 
 Parameters:
   DomainName:
     Type: String
     Default: nockbill.com
-    Description: Your registered domain name (e.g., nockbill.com)
+    Description: Registered root domain name (e.g., nockbill.com)
 
-  Subdomain:
+  IncludeWwwAlias:
     Type: String
-    Default: app
-    Description: Subdomain for the ERP application (e.g., app.kisansevakendra.in)
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Also attach www.<DomainName> as an alternate domain name on CloudFront
 
-  FrontendFunctionUrlDomain:
+  BackendApiDomain:
     Type: String
-    Description: Domain name of the Frontend Lambda Function URL (without https://)
-
-  BackendFunctionUrlDomain:
-    Type: String
-    Description: Domain name of the Backend Lambda Function URL (without https://)
+    Description: Domain name of Backend API Gateway HTTP API (e.g. abc123.execute-api.ap-south-2.amazonaws.com, without https://)
 
   AcmCertificateArn:
     Type: String
-    Description: ARN of validated ACM Certificate in us-east-1 for CloudFront
+    Description: ARN of validated ACM Certificate in us-east-1 covering DomainName and *.DomainName
 
   OriginVerifySecret:
     Type: String
     Default: ""
     NoEcho: true
-    Description: Optional shared X-Origin-Verify secret forwarded by CloudFront to Lambda origins (INF-01)
+    Description: Optional shared X-Origin-Verify secret forwarded by CloudFront to Backend API Gateway origin (INF-01)
+
+  WebAclId:
+    Type: String
+    Default: ""
+    Description: Optional AWS WAFv2 WebACL ARN (CLOUDFRONT scope in us-east-1)
 
 Conditions:
   HasOriginVerifySecret: !Not [!Equals [!Ref OriginVerifySecret, ""]]
+  HasWebAcl: !Not [!Equals [!Ref WebAclId, ""]]
+  UseWwwAlias: !Equals [!Ref IncludeWwwAlias, 'true']
 
 Resources:
   # ============================================================================
@@ -65,7 +68,7 @@ Resources:
             ReferrerPolicy: strict-origin-when-cross-origin
             Override: true
           ContentSecurityPolicy:
-            ContentSecurityPolicy: "default-src 'self'; script-src 'self' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' https://d2ol7oe51mr4n9.cloudfront.net blob: data:; connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com; frame-src 'self' https://accounts.google.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; require-trusted-types-for 'script';"
+            ContentSecurityPolicy: "default-src 'self'; script-src 'self' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' https://d2ol7oe51mr4n9.cloudfront.net blob: data:; connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com; frame-src 'self' blob: https://accounts.google.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; require-trusted-types-for 'script';"
             Override: true
         RemoveHeadersConfig:
           Items:
@@ -96,8 +99,8 @@ Resources:
           QueryStringsConfig:
             QueryStringBehavior: none
 
-  # SPA Document & Root Asset Cache Policy (respects Origin Cache-Control so index.html
-  # revalidates with max-age=0 without 'no-store', preserving browser bfcache eligibility)
+  # SPA Document & Root Asset Cache Policy (respects Origin / S3 Cache-Control metadata
+  # so index.html revalidates immediately while preserving browser bfcache eligibility)
   SpaDocumentCachePolicy:
     Type: AWS::CloudFront::CachePolicy
     Properties:
@@ -116,14 +119,9 @@ Resources:
             HeaderBehavior: none
           QueryStringsConfig:
             QueryStringBehavior: none
-  #   Cache policy:          CachingDisabled           (4135ea2d-6df8-47a0-a0da-92f2a2a5f3b5)
-  #   Origin request policy: AllViewerExceptHostHeader (b689b0a8-53d0-40ab-baf2-68738e2966ac)
-  # AllViewerExceptHostHeader forwards ALL viewer headers (Authorization, Origin, Content-Type,
-  # Accept...), all cookies and all query strings, but NOT Host, which is required because a
-  # Lambda Function URL rejects a Host header that differs from its own domain.
 
   # ============================================================================
-  # 3. CLOUDFRONT LOGGING & DISTRIBUTION (Unified Origin)
+  # 3. PRIVATE S3 STATIC ORIGIN + OAC + ACCESS LOGGING + SPA REWRITE FUNCTION
   # ============================================================================
   CloudFrontAccessLogsBucket:
     Type: AWS::S3::Bucket
@@ -147,18 +145,83 @@ Resources:
             Status: Enabled
             ExpirationInDays: 90
 
+  FrontendStaticBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub nockbill-frontend-static-${AWS::AccountId}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      LoggingConfiguration:
+        DestinationBucketName: !Ref CloudFrontAccessLogsBucket
+        LogFilePrefix: s3-frontend-access/
+
+  FrontendS3OAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub NockBillFrontendS3OAC-${AWS::AccountId}
+        Description: SigV4 Origin Access Control locking private S3 static bucket exclusively to CloudFront
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  SpaRewriteFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub NockBillSpaRewrite-${AWS::AccountId}
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Rewrite extensionless React SPA GET/HEAD routes to /index.html without affecting /api/*
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          var method = (request.method || 'GET').toUpperCase();
+          if (method !== 'GET' && method !== 'HEAD') {
+            return request;
+          }
+          var uri = request.uri || '/';
+          if (uri === '/' || uri.charAt(uri.length - 1) === '/') {
+            request.uri = '/index.html';
+            return request;
+          }
+          var parts = uri.split('/');
+          var lastSegment = parts[parts.length - 1] || '';
+          if (lastSegment.indexOf('.') === -1) {
+            request.uri = '/index.html';
+          }
+          return request;
+        }
+
+  # ============================================================================
+  # 4. CLOUDFRONT DISTRIBUTION (Private S3 OAC + Backend API Gateway HTTP API)
+  # ============================================================================
   UnifiedDistribution:
     Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
         Enabled: true
-        Comment: Unified CDN routing for Kisan Seva Kendra
+        Comment: Unified hardened CDN routing for NockBill Solutions (Private S3 OAC + API Gateway)
+        DefaultRootObject: index.html
         Logging:
           Bucket: !GetAtt CloudFrontAccessLogsBucket.RegionalDomainName
           Prefix: cdn-access/
           IncludeCookies: false
-        Aliases:
-          - !Sub ${Subdomain}.${DomainName}
+        Aliases: !If
+          - UseWwwAlias
+          - - !Ref DomainName
+            - !Sub www.${DomainName}
+          - - !Ref DomainName
+        WebACLId: !If [HasWebAcl, !Ref WebAclId, !Ref AWS::NoValue]
         ViewerCertificate:
           AcmCertificateArn: !Ref AcmCertificateArn
           SslSupportMethod: sni-only
@@ -167,23 +230,16 @@ Resources:
         PriceClass: PriceClass_All
 
         Origins:
-          # Origin 1: Frontend SPA Lambda Function URL
-          - Id: FrontendSpaOrigin
-            DomainName: !Ref FrontendFunctionUrlDomain
-            OriginCustomHeaders: !If
-              - HasOriginVerifySecret
-              - - HeaderName: X-Origin-Verify
-                  HeaderValue: !Ref OriginVerifySecret
-              - !Ref AWS::NoValue
-            CustomOriginConfig:
-              HTTPSPort: 443
-              OriginProtocolPolicy: https-only
-              OriginSSLProtocols:
-                - TLSv1.2
+          # Origin 1: Private Encrypted S3 Bucket via CloudFront OAC (SigV4)
+          - Id: FrontendS3Origin
+            DomainName: !GetAtt FrontendStaticBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt FrontendS3OAC.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
 
-          # Origin 2: Backend FastAPI Lambda Function URL
+          # Origin 2: Backend FastAPI API Gateway HTTP API (locked via X-Origin-Verify)
           - Id: BackendApiOrigin
-            DomainName: !Ref BackendFunctionUrlDomain
+            DomainName: !Ref BackendApiDomain
             OriginCustomHeaders: !If
               - HasOriginVerifySecret
               - - HeaderName: X-Origin-Verify
@@ -195,20 +251,22 @@ Resources:
               OriginSSLProtocols:
                 - TLSv1.2
 
-        # Default Behavior: Frontend SPA (/*)
+        # Default Behavior: Private S3 SPA & root files (/*)
         DefaultCacheBehavior:
-          TargetOriginId: FrontendSpaOrigin
+          TargetOriginId: FrontendS3Origin
           ViewerProtocolPolicy: redirect-to-https
           AllowedMethods: [GET, HEAD, OPTIONS]
           CachedMethods: [GET, HEAD]
           Compress: true
           CachePolicyId: !Ref SpaDocumentCachePolicy
           ResponseHeadersPolicyId: !Ref EdgeSecurityHeadersPolicy
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt SpaRewriteFunction.FunctionARN
 
-        # Request flow (B4): API traffic goes Viewer -> CloudFront -> Backend Lambda Function URL
-        # directly (no Frontend Lambda hop). The Frontend Lambda serves ONLY the SPA / static
-        # assets (default behavior and /assets/*).
-        # Cache Behavior 1: Backend API (/api/*)
+        # Cache Behaviors:
+        #   /api/* and /uploads/* -> Backend API Gateway directly (CachingDisabled + AllViewerExceptHostHeader)
+        #   /assets/* and /images/* -> Private S3 Static Origin (1-year immutable CDN cache)
         CacheBehaviors:
           - PathPattern: /api/*
             TargetOriginId: BackendApiOrigin
@@ -220,7 +278,6 @@ Resources:
             OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
             ResponseHeadersPolicyId: !Ref EdgeSecurityHeadersPolicy
 
-          # Cache Behavior 1b: Uploaded files served by the backend (/uploads/*)
           - PathPattern: /uploads/*
             TargetOriginId: BackendApiOrigin
             ViewerProtocolPolicy: redirect-to-https
@@ -231,9 +288,8 @@ Resources:
             OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
             ResponseHeadersPolicyId: !Ref EdgeSecurityHeadersPolicy
 
-          # Cache Behavior 2: Static Hashed Assets (/assets/*)
           - PathPattern: /assets/*
-            TargetOriginId: FrontendSpaOrigin
+            TargetOriginId: FrontendS3Origin
             ViewerProtocolPolicy: redirect-to-https
             AllowedMethods: [GET, HEAD, OPTIONS]
             CachedMethods: [GET, HEAD]
@@ -241,25 +297,55 @@ Resources:
             CachePolicyId: !Ref StaticAssetCachePolicy
             ResponseHeadersPolicyId: !Ref EdgeSecurityHeadersPolicy
 
-          # Cache Behavior 3: Optimized Static Images (/images/*)
           - PathPattern: /images/*
-            TargetOriginId: FrontendSpaOrigin
+            TargetOriginId: FrontendS3Origin
             ViewerProtocolPolicy: redirect-to-https
             AllowedMethods: [GET, HEAD, OPTIONS]
             CachedMethods: [GET, HEAD]
             Compress: true
             CachePolicyId: !Ref StaticAssetCachePolicy
             ResponseHeadersPolicyId: !Ref EdgeSecurityHeadersPolicy
+
+  FrontendStaticBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendStaticBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontOACRead
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub ${FrontendStaticBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${UnifiedDistribution}
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource:
+              - !GetAtt FrontendStaticBucket.Arn
+              - !Sub ${FrontendStaticBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
 
 Outputs:
+  FrontendStaticBucketName:
+    Description: Private encrypted S3 Bucket holding Vite build static files
+    Value: !Ref FrontendStaticBucket
+
   CloudFrontDistributionId:
     Description: CloudFront Distribution ID
     Value: !Ref UnifiedDistribution
 
   CloudFrontDomainName:
-    Description: CloudFront Assigned Domain Name (e.g. d123456.cloudfront.net)
+    Description: CloudFront Assigned Domain Name (set Route 53 A & AAAA Alias records to this)
     Value: !GetAtt UnifiedDistribution.DomainName
 
   CustomApplicationUrl:
-    Description: Final Custom HTTPS URL after Route53 CNAME record creation
-    Value: !Sub https://${Subdomain}.${DomainName}
+    Description: Primary HTTPS Custom Application URL
+    Value: !Sub https://${DomainName}

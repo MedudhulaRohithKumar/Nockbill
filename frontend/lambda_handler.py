@@ -540,10 +540,23 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 return header_obj.get_all("Set-Cookie") or []
             return []
 
+        def _maybe_decompress_gzip(body_bytes: bytes, header_obj) -> bytes:
+            enc = ""
+            if hasattr(header_obj, "get"):
+                enc = header_obj.get("Content-Encoding") or header_obj.get("content-encoding") or ""
+            if "gzip" in enc.lower() and body_bytes:
+                try:
+                    return gzip.decompress(body_bytes)
+                except Exception:
+                    return body_bytes
+            return body_bytes
+
         req_headers = {
             k: v for k, v in event.get("headers", {}).items()
-            if k.lower() not in ("host", "content-length", "x-forwarded-for", "x-forwarded-proto")
+            if k.lower() not in ("host", "content-length", "x-forwarded-for", "x-forwarded-proto", "accept-encoding")
         }
+        # Avoid compressed upstream bodies when HOP_BY_HOP strips Content-Encoding
+        req_headers["Accept-Encoding"] = "identity"
 
         # Forward incoming cookies from Lambda payload format 2.0 event['cookies'] if missing from headers
         has_cookie = any(k.lower() == "cookie" for k in req_headers.keys())
@@ -557,7 +570,7 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             req = urllib.request.Request(target_url, data=body_data, headers=req_headers, method=method)
             # Keep upstream timeout (25s) strictly below FrontendFunction's 29s Lambda timeout (INF-02)
             with urllib.request.urlopen(req, timeout=25) as resp:
-                resp_bytes = resp.read()
+                resp_bytes = _maybe_decompress_gzip(resp.read(), resp.headers)
                 resp_headers = clean_headers(resp.getheaders())
                 cookie_list = get_response_cookies(resp.headers)
                 out_resp = {
@@ -570,7 +583,7 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                     out_resp["cookies"] = cookie_list
                 return out_resp
         except urllib.error.HTTPError as err:
-            err_bytes = err.read()
+            err_bytes = _maybe_decompress_gzip(err.read(), err.headers)
             err_headers = clean_headers(err.headers.items())
             cookie_list = get_response_cookies(err.headers)
             out_resp = {

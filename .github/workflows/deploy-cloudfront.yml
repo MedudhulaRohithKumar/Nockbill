@@ -1,0 +1,156 @@
+name: Deploy NockBill CloudFront & Private S3 CDN
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment matching nockbill-serverless-<env> (prod/dev/staging)'
+        required: true
+        default: 'prod'
+      domain_name:
+        description: 'Root custom domain (e.g. nockbill.com)'
+        required: true
+        default: 'nockbill.com'
+      include_www:
+        description: 'Include www.<domain_name> alias'
+        required: true
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+      acm_certificate_arn:
+        description: 'ACM Certificate ARN in us-east-1 covering domain_name and *.domain_name'
+        required: true
+      web_acl_id:
+        description: 'Optional AWS WAFv2 WebACL ARN (CLOUDFRONT scope in us-east-1)'
+        required: false
+        default: ''
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy-cloudfront:
+    name: Build Frontend SPA & Deploy CloudFront + Private S3 (OAC)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Node.js 24 LTS
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build Frontend Production Bundle
+        run: |
+          cd frontend
+          npm ci --ignore-scripts
+          npm run build
+          cd ..
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION || 'ap-south-2' }}
+
+      - name: Resolve Backend API Gateway Domain
+        env:
+          ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
+        run: |
+          BACKEND_URL=$(aws cloudformation describe-stacks \
+            --stack-name "nockbill-serverless-${ENV_NAME}" \
+            --region "${AWS_REGION}" \
+            --query "Stacks[0].Outputs[?OutputKey=='BackendFunctionUrl'].OutputValue | [0]" \
+            --output text)
+          BACKEND_DOMAIN=$(echo "${BACKEND_URL}" | sed -E 's#^https?://([^/]+)/?.*#\1#')
+          if [ -z "${BACKEND_DOMAIN}" ] || [ "${BACKEND_DOMAIN}" = "None" ]; then
+            echo "ERROR: Could not resolve BackendFunctionUrl from stack nockbill-serverless-${ENV_NAME} in ${AWS_REGION}." >&2
+            exit 1
+          fi
+          echo "Resolved BackendApiDomain=${BACKEND_DOMAIN}"
+          echo "BACKEND_API_DOMAIN=${BACKEND_DOMAIN}" >> "$GITHUB_ENV"
+
+      - name: Deploy CloudFront + Private S3 OAC Stack
+        env:
+          ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
+          DOMAIN_NAME: ${{ github.event.inputs.domain_name || 'nockbill.com' }}
+          INCLUDE_WWW: ${{ github.event.inputs.include_www || 'true' }}
+          ACM_CERT_ARN: ${{ github.event.inputs.acm_certificate_arn }}
+          WEB_ACL_ID: ${{ github.event.inputs.web_acl_id || '' }}
+          ORIGIN_VERIFY_SECRET: ${{ secrets.ORIGIN_VERIFY_SECRET }}
+        run: |
+          PARAMS=(
+            "DomainName=${DOMAIN_NAME}"
+            "IncludeWwwAlias=${INCLUDE_WWW}"
+            "BackendApiDomain=${BACKEND_API_DOMAIN}"
+            "AcmCertificateArn=${ACM_CERT_ARN}"
+            "WebAclId=${WEB_ACL_ID}"
+          )
+          if [ -n "${ORIGIN_VERIFY_SECRET:-}" ]; then
+            PARAMS+=("OriginVerifySecret=${ORIGIN_VERIFY_SECRET}")
+          fi
+
+          aws cloudformation deploy \
+            --template-file infrastructure/cloudfront_custom_domain.yaml \
+            --stack-name "nockbill-cloudfront-${ENV_NAME}" \
+            --region "${AWS_REGION}" \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides "${PARAMS[@]}"
+
+          CF_BUCKET=$(aws cloudformation describe-stacks \
+            --stack-name "nockbill-cloudfront-${ENV_NAME}" \
+            --region "${AWS_REGION}" \
+            --query "Stacks[0].Outputs[?OutputKey=='FrontendStaticBucketName'].OutputValue | [0]" \
+            --output text)
+          CF_DIST_ID=$(aws cloudformation describe-stacks \
+            --stack-name "nockbill-cloudfront-${ENV_NAME}" \
+            --region "${AWS_REGION}" \
+            --query "Stacks[0].Outputs[?OutputKey=='CloudFrontDistributionId'].OutputValue | [0]" \
+            --output text)
+          echo "CF_BUCKET=${CF_BUCKET}" >> "$GITHUB_ENV"
+          echo "CF_DIST_ID=${CF_DIST_ID}" >> "$GITHUB_ENV"
+
+      - name: Upload Frontend SPA to Private S3 Bucket & Invalidate CloudFront
+        env:
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
+        run: |
+          if [ -d "frontend/dist/assets" ]; then
+            aws s3 sync frontend/dist/assets "s3://${CF_BUCKET}/assets" \
+              --region "${AWS_REGION}" \
+              --cache-control "public, max-age=31536000, immutable" \
+              --delete
+          fi
+          if [ -d "frontend/dist/images" ]; then
+            aws s3 sync frontend/dist/images "s3://${CF_BUCKET}/images" \
+              --region "${AWS_REGION}" \
+              --cache-control "public, max-age=31536000, immutable" \
+              --delete
+          fi
+          aws s3 sync frontend/dist "s3://${CF_BUCKET}" \
+            --region "${AWS_REGION}" \
+            --exclude "assets/*" \
+            --exclude "images/*" \
+            --cache-control "no-cache, max-age=0, must-revalidate" \
+            --delete
+          aws cloudfront create-invalidation \
+            --distribution-id "${CF_DIST_ID}" \
+            --paths "/*"
+
+      - name: Print CloudFront Route 53 Alias Target
+        env:
+          ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
+        run: |
+          aws cloudformation describe-stacks \
+            --stack-name "nockbill-cloudfront-${ENV_NAME}" \
+            --region "${AWS_REGION}" \
+            --query "Stacks[0].Outputs[*].[OutputKey,OutputValue]" \
+            --output table

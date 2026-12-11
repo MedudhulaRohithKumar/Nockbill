@@ -5837,6 +5837,30 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
 
         cf_raw = (REPO_ROOT / "infrastructure" / "cloudfront_custom_domain.yaml").read_text(encoding="utf-8")
         self.assertNotIn("ks-", cf_raw)
+        cf_doc = yaml.load(cf_raw, Loader=_CfnLoader)
+        cf_res = cf_doc["Resources"]
+        for cf_key in ("FrontendStaticBucket", "FrontendS3OAC", "FrontendStaticBucketPolicy", "SpaRewriteFunction"):
+            self.assertIn(cf_key, cf_res)
+        pab = cf_res["FrontendStaticBucket"]["Properties"]["PublicAccessBlockConfiguration"]
+        for flag in ("BlockPublicAcls", "BlockPublicPolicy", "IgnorePublicAcls", "RestrictPublicBuckets"):
+            self.assertIs(pab[flag], True)
+        oac_cfg = cf_res["FrontendS3OAC"]["Properties"]["OriginAccessControlConfig"]
+        self.assertEqual(oac_cfg["SigningBehavior"], "always")
+        self.assertEqual(oac_cfg["SigningProtocol"], "sigv4")
+        self.assertEqual(cf_res["SpaRewriteFunction"]["Properties"]["FunctionConfig"]["Runtime"], "cloudfront-js-2.0")
+        self.assertIn("X-Origin-Verify", cf_raw)
+        self.assertIn("DenyInsecureTransport", cf_raw)
+        self.assertIn("AWS:SourceArn", cf_raw)
+
+        cf_wf_raw = (REPO_ROOT / ".github" / "workflows" / "deploy-cloudfront.yml").read_text(encoding="utf-8")
+        cf_wf_doc = yaml.safe_load(cf_wf_raw)
+        self.assertEqual(cf_wf_doc["permissions"].get("id-token"), "write")
+        self.assertIn("secrets.AWS_DEPLOY_ROLE_ARN", cf_wf_raw)
+        self.assertNotIn("aws-access-key-id", cf_wf_raw)
+        self.assertNotIn("aws-secret-access-key", cf_wf_raw)
+        self.assertIn("ap-south-2", cf_wf_raw)
+        self.assertIn("OriginVerifySecret", workflow_raw)
+        self.assertIn("nockbill-cloudfront-", workflow_raw)
 
         self.assertIn("568608671756", workflow_raw)
         self.assertIn("fck-nat-al2023-*", workflow_raw)
@@ -6007,6 +6031,103 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
                 self.assertIn("sms:+919811009988", skip_res.get("sms_url") or "")
         finally:
             db.close()
+
+    def test_frontend_api_proxy_forces_identity_and_decompresses_gzip(self):
+        """Ensure FrontendFunction /api/* proxy requests Accept-Encoding: identity and decompresses gzipped 200/404 responses."""
+        import base64 as _b64
+        import email.message
+        import gzip as _gzip
+        import importlib.util
+        import io as _io
+        import json as _json
+        import urllib.error
+
+        spec = importlib.util.spec_from_file_location(
+            "fe_lambda_proxy",
+            os.path.abspath(os.path.join(os.path.dirname(__file__), "../../frontend/lambda_handler.py")),
+        )
+        fe_mod = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        spec.loader.exec_module(fe_mod)
+
+        captured_headers = []
+        captcha_json = _json.dumps({"captcha_token": "tok-1", "captcha_image": "data:image/png;base64,AAA"}).encode("utf-8")
+        not_found_json = _json.dumps({"detail": {"code": "ACCOUNT_NOT_FOUND", "email": "owner@example.com"}}).encode("utf-8")
+
+        class _GzipResp:
+            def __init__(self, payload: bytes):
+                self.status = 200
+                self._payload = _gzip.compress(payload)
+                self.headers = email.message.Message()
+                self.headers["Content-Type"] = "application/json"
+                self.headers["Content-Encoding"] = "gzip"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return self._payload
+
+            def getheaders(self):
+                return list(self.headers.items())
+
+        def _fake_urlopen(req, timeout=25):
+            captured_headers.append(dict(req.header_items()))
+            if req.full_url.endswith("/api/auth/captcha"):
+                return _GzipResp(captcha_json)
+            err_hdrs = email.message.Message()
+            err_hdrs["Content-Type"] = "application/json"
+            err_hdrs["Content-Encoding"] = "gzip"
+            raise urllib.error.HTTPError(
+                req.full_url,
+                404,
+                "Not Found",
+                err_hdrs,
+                _io.BytesIO(_gzip.compress(not_found_json)),
+            )
+
+        prev_backend_url = os.environ.get("BACKEND_API_URL")
+        os.environ["BACKEND_API_URL"] = "https://backend.example.com"
+        try:
+            with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                resp_200 = fe_mod.handler(
+                    {
+                        "rawPath": "/api/auth/captcha",
+                        "headers": {"accept-encoding": "gzip, deflate, br"},
+                        "requestContext": {"http": {"method": "GET", "path": "/api/auth/captcha"}},
+                    },
+                    None,
+                )
+                self.assertEqual(resp_200["statusCode"], 200)
+                self.assertNotIn("Content-Encoding", resp_200["headers"])
+                decoded_200 = _json.loads(_b64.b64decode(resp_200["body"]).decode("utf-8"))
+                self.assertEqual(decoded_200["captcha_token"], "tok-1")
+
+                resp_404 = fe_mod.handler(
+                    {
+                        "rawPath": "/api/auth/google",
+                        "headers": {"Accept-Encoding": "gzip, br"},
+                        "body": '{"credential":"tok"}',
+                        "requestContext": {"http": {"method": "POST", "path": "/api/auth/google"}},
+                    },
+                    None,
+                )
+                self.assertEqual(resp_404["statusCode"], 404)
+                decoded_404 = _json.loads(_b64.b64decode(resp_404["body"]).decode("utf-8"))
+                self.assertEqual(decoded_404["detail"]["code"], "ACCOUNT_NOT_FOUND")
+
+            self.assertEqual(len(captured_headers), 2)
+            for hdrs in captured_headers:
+                lower_hdrs = {k.lower(): v for k, v in hdrs.items()}
+                self.assertEqual(lower_hdrs.get("accept-encoding"), "identity")
+        finally:
+            if prev_backend_url is None:
+                os.environ.pop("BACKEND_API_URL", None)
+            else:
+                os.environ["BACKEND_API_URL"] = prev_backend_url
 
 
 if __name__ == "__main__":
