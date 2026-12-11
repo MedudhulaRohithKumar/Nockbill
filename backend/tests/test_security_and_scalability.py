@@ -5660,6 +5660,60 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
             self.assertEqual(esc_ticket.status_code, 201, esc_ticket.text)
             self.assertEqual(esc_ticket.json()["status"], "OPEN")
 
+    def test_frontend_lambda_serves_llms_txt_and_ard_well_known_safely(self):
+        """Frontend Lambda must serve /llms.txt, /.well-known/ard.json & ai-catalog.json while blocking hidden dotfiles and traversal."""
+        import base64
+        import gzip
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "frontend_lambda_ard", str(REPO_ROOT / "frontend" / "lambda_handler.py")
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        def decode_body(resp):
+            raw_body = resp.get("body", "")
+            if resp.get("isBase64Encoded"):
+                raw_bytes = base64.b64decode(raw_body)
+                if resp.get("headers", {}).get("Content-Encoding") == "gzip":
+                    raw_bytes = gzip.decompress(raw_bytes)
+                return raw_bytes.decode("utf-8")
+            return raw_body
+
+        # Path helper unit checks
+        self.assertEqual(mod._normalize_request_path("/.well-known/ard.json"), ".well-known/ard.json")
+        self.assertEqual(mod._normalize_request_path("/llms.txt?v=1"), "llms.txt")
+        self.assertEqual(mod._normalize_request_path("/.env"), "")
+        self.assertEqual(mod._normalize_request_path("/.well-known/../.env"), "")
+        self.assertEqual(mod._normalize_request_path("/.git/config"), "")
+
+        if os.path.isfile(os.path.join(mod.DIST_DIR, "index.html")):
+            llms_resp = mod.handler(
+                {"requestContext": {"http": {"method": "GET", "path": "/llms.txt"}}, "headers": {}},
+                None,
+            )
+            self.assertEqual(llms_resp["statusCode"], 200)
+            self.assertEqual(llms_resp["headers"].get("Content-Type"), "text/plain; charset=utf-8")
+            self.assertTrue(decode_body(llms_resp).startswith("# NockBill"))
+
+            for path in ("/.well-known/ard.json", "/.well-known/ai-catalog.json", "/ai-catalog.json"):
+                ard_resp = mod.handler(
+                    {"requestContext": {"http": {"method": "GET", "path": path}}, "headers": {}},
+                    None,
+                )
+                self.assertEqual(ard_resp["statusCode"], 200, path)
+                self.assertEqual(ard_resp["headers"].get("Content-Type"), "application/json", path)
+                parsed = json.loads(decode_body(ard_resp))
+                self.assertIn("entries", parsed)
+                self.assertIsInstance(parsed["entries"], list)
+
+            env_resp = mod.handler(
+                {"requestContext": {"http": {"method": "GET", "path": "/.well-known/../.env"}}, "headers": {}},
+                None,
+            )
+            self.assertEqual(env_resp["headers"].get("Content-Type"), "text/html; charset=utf-8")
+
 
 if __name__ == "__main__":
     unittest.main()

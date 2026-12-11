@@ -1,0 +1,18 @@
+# NockBill Solutions
+
+> India's agro-retail POS billing, FEFO batch inventory, digital Farmer Khata credit ledger, Form O & GST statutory compliance, and agronomic AI platform for fertilizer, seed, and pesticide dealerships.
+
+## Platform Pages
+
+- [NockBill Home](https://nockbill.com/): Overview of agro-retail POS billing, crop advisory workflows, GST/Tally exports, and statutory compliance tools.
+- [Dealer Sign In](https://nockbill.com/login): Secure counter workspace sign-in for registered agro-input store owners and counter staff.
+- [Open Store Registration](https://nockbill.com/register): Create a new multi-tenant agro-retail store workspace with GSTIN, FCO/Pesticide license metadata, and counter terminal setup.
+- [Sitemap](https://nockbill.com/sitemap.xml): XML sitemap of public NockBill web routes.
+- [Agentic Resource Catalog](https://nockbill.com/.well-known/ard.json): Machine-readable Agentic Resource Discovery manifest for NockBill.
+
+## Core Capabilities
+
+- [3-Second Agro POS & Split Checkout](https://nockbill.com/#platform-features): Barcode and molecule search with FEFO batch allocation, Cash/UPI/Khata split payments, bill parking, and automatic WhatsApp PDF invoice delivery.
+- [FEFO Batch Inventory & Expiry Control](https://nockbill.com/#platform-features): Lot-level stock ledger prioritizing oldest non-expired batches first, near-expiry alerts, and purchase return tracking.
+- [Digital Farmer Khata & Crop Advisory](https://nockbill.com/#platform-features): Farmer credit balances, purchase frequency leaderboard, molecule rotation visibility, and pest/crop WhatsApp advisories.
+- [Statutory GST, Form O & Tally Export](https://nockbill.com/#platform-features): GST slab sales breakdowns, principal certificate Form O registers, and one-click Tally Prime XML/Excel exports.

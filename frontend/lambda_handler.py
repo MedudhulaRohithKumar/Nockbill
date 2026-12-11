@@ -274,6 +274,24 @@ def get_content_type(file_path: str) -> str:
     return mime or "application/octet-stream"
 
 
+def _normalize_request_path(raw_path: str) -> str:
+    """Normalize URL path without escaping DIST_DIR while preserving RFC 8615 top-level .well-known/."""
+    path_only = (raw_path or "/").split("?", 1)[0].replace("\\", "/")
+    resolved: list[str] = []
+    for seg in path_only.split("/"):
+        if not seg or seg == ".":
+            continue
+        if seg == "..":
+            if resolved:
+                resolved.pop()
+            continue
+        # Block hidden dotfiles (e.g. .env, .git) everywhere except top-level .well-known
+        if seg.startswith(".") and not (len(resolved) == 0 and seg == ".well-known"):
+            return ""
+        resolved.append(seg)
+    return "/".join(resolved)
+
+
 def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     """Lambda Function URL / API Gateway Payload v2 entrypoint or Step Functions action."""
     # Step Functions or EventBridge warmup / validation actions
@@ -297,12 +315,7 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         }
 
     raw_path = event.get("rawPath") or event.get("requestContext", {}).get("http", {}).get("path", "/")
-    
-    # Strip query parameters if any
-    clean_path = raw_path.split("?")[0].lstrip("/")
-    
-    # Prevent directory traversal attacks
-    clean_path = os.path.normpath(clean_path).lstrip("/\\.")
+    clean_path = _normalize_request_path(raw_path)
 
     # Google OAuth Verification Bridge (runs in Frontend Lambda outside VPC with direct internet)
     if clean_path == "oauth/google-verify":

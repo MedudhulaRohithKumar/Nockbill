@@ -1485,7 +1485,7 @@ export const HomePage: React.FC = () => {
                       href={buildWhatsAppShareUrl(adv)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      aria-label={`Share ${adv.pest} on ${adv.crop} advisory via WhatsApp`}
+                      aria-label={`Share via WhatsApp: ${adv.pest} on ${adv.crop} advisory`}
                       className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-800 hover:bg-emerald-900 text-white shadow-xs transition-colors shrink-0"
                     >
                       <Send className="w-3.5 h-3.5" />

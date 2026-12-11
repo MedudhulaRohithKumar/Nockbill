@@ -640,24 +640,30 @@ async function runFrontendSuite() {
   console.log('✓ [Test 3u] Full-stack frontend performance gates verified');
 
   // Test 3v: Photorealistic Walk-In Namaskaram Farmer, Mobile Rendering Hygiene, GIS Singleton & One-By-One Stacked Scroller
+  const sheetAssetPath = path.join(FRONTEND_DIR, 'public/images/farmer_namaskaram_sheet.webp');
   assert.ok(
     loginCheck.includes('lg:h-[100dvh]') &&
       loginCheck.includes('lg:overflow-hidden') &&
       loginCheck.includes('initializedGisClientId') &&
-      namaskaramTsx.includes('/images/farmer_real_walk1.webp') &&
-      namaskaramTsx.includes('/images/farmer_real_walk2.webp') &&
+      namaskaramTsx.includes('/images/farmer_namaskaram_sheet.webp') &&
       namaskaramTsx.includes('/images/farmer_real_namaskaram.webp') &&
-      namaskaramTsx.includes('/images/farmer_real_bow.webp') &&
+      namaskaramTsx.includes('<canvas') &&
+      namaskaramTsx.includes('requestAnimationFrame') &&
       !namaskaramTsx.includes('Move cursor') &&
       !namaskaramTsx.includes('Tap to greet') &&
       !fs.existsSync(path.join(SRC_DIR, 'components/auth/farmer3dRenderer.ts')) &&
+      fs.existsSync(sheetAssetPath) &&
+      fs.statSync(sheetAssetPath).size < 450000 &&
+      !fs.existsSync(path.join(FRONTEND_DIR, 'public/images/farmer_real_walk1.webp')) &&
+      !fs.existsSync(path.join(FRONTEND_DIR, 'public/images/farmer_real_walk2.webp')) &&
+      !fs.existsSync(path.join(FRONTEND_DIR, 'public/images/farmer_real_bow.webp')) &&
       homeTsx.includes('deckTrackRef') &&
       homeTsx.includes('deckProgress') &&
       homeTsx.includes('stacking-feature-card') &&
       homeTsx.includes('feature-tilt-card') &&
       indexCss.includes('overflow-x: clip') &&
       indexCss.includes('farmer-real-vignette'),
-    'LoginPage must render photorealistic walk-in Namaskaram sequence without prompt text, HomePage one-by-one pinned deck scroller, and overflow-x clip mobile framing'
+    'LoginPage must render 60 FPS canvas sprite-sheet Namaskaram farmer without prompt text, HomePage one-by-one pinned deck scroller, and overflow-x clip mobile framing'
   );
   totalAssertions += 1;
   console.log('✓ [Test 3v] Photorealistic Walk-In Namaskaram, Mobile Framing, GIS Singleton & One-By-One Stacked Scroller verified');
@@ -686,6 +692,46 @@ async function runFrontendSuite() {
   );
   totalAssertions += 2;
   console.log('✓ [Test 3w] Navbar Docs, Searchable Docs & FAQs Page, and AI Support Chatbot verified');
+
+  // Test 3x: Lighthouse 13.5 WCAG 2.5.3 label-content-name parity, deduplicated favicon, llms.txt & ARD manifests
+  const homeTsxSrc = fs.readFileSync(path.join(SRC_DIR, 'pages/HomePage.tsx'), 'utf8');
+  assert.ok(
+    homeTsxSrc.includes('aria-label={`Share via WhatsApp: ${adv.pest} on ${adv.crop} advisory`}') &&
+      homeTsxSrc.includes('<span>Share via WhatsApp</span>'),
+    'HomePage WhatsApp advisory links must start aria-label with visible text for WCAG 2.5.3 compliance'
+  );
+  const indexHtmlSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'index.html'), 'utf8');
+  const faviconOccurrences = (indexHtmlSrc.match(/\/favicon\.svg/g) || []).length;
+  assert.strictEqual(
+    faviconOccurrences,
+    1,
+    'index.html must reference /favicon.svg only once to avoid duplicate network fetches'
+  );
+  const llmsTxtPath = path.join(FRONTEND_DIR, 'public', 'llms.txt');
+  assert.ok(fs.existsSync(llmsTxtPath), 'frontend/public/llms.txt must exist');
+  const llmsTxt = fs.readFileSync(llmsTxtPath, 'utf8');
+  assert.ok(
+    llmsTxt.startsWith('# ') &&
+      /\n>\s+\S+/.test(llmsTxt) &&
+      /\[[^\]]+\]\(https?:\/\/[^)]+\)/.test(llmsTxt) &&
+      !/microgreens|godown|\bvip\b/i.test(llmsTxt),
+    'llms.txt must start with H1, include summary blockquote + links, and exclude removed terms'
+  );
+  for (const relManifest of [
+    'public/ai-catalog.json',
+    'public/.well-known/ai-catalog.json',
+    'public/.well-known/ard.json',
+  ]) {
+    const manifestPath = path.join(FRONTEND_DIR, relManifest);
+    assert.ok(fs.existsSync(manifestPath), `${relManifest} must exist`);
+    const parsedManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    assert.ok(
+      parsedManifest && Array.isArray(parsedManifest.entries),
+      `${relManifest} must parse cleanly and include an entries array`
+    );
+  }
+  totalAssertions += 6;
+  console.log('✓ [Test 3x] WCAG 2.5.3 WhatsApp label parity, single favicon fetch, llms.txt & ARD manifests verified');
 
   const runtimeAssertions = await runRuntimeUnitTests();
   totalAssertions += runtimeAssertions;
