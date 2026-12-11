@@ -5753,6 +5753,18 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertEqual(res["BackendFunction"]["Properties"]["FunctionName"], {"!Sub": "nockbill-backend-api-${Environment}"})
         self.assertEqual(res["FrontendFunction"]["Properties"]["FunctionName"], {"!Sub": "nockbill-frontend-spa-${Environment}"})
         self.assertEqual(res["PostgreSqlInstance"]["Properties"]["DBInstanceIdentifier"], {"!Sub": "nockbill-postgres-${Environment}"})
+        for api_key in ("BackendHttpApi", "FrontendHttpApi", "BackendHttpApiLogGroup", "FrontendHttpApiLogGroup"):
+            self.assertIn(api_key, res)
+        self.assertNotIn("FunctionUrlConfig", cfn_raw)
+        admin_cfn_raw = (REPO_ROOT / "infrastructure" / "cloudformation_admin_portal.yaml").read_text(encoding="utf-8")
+        self.assertIn("AdminPortalHttpApi", admin_cfn_raw)
+        self.assertIn("AdminPortalHttpApiLogGroup", admin_cfn_raw)
+        self.assertNotIn("FunctionUrlConfig", admin_cfn_raw)
+        for dest in (
+            res["BackendHttpApi"]["Properties"]["AccessLogSettings"]["DestinationArn"]["!Sub"],
+            res["FrontendHttpApi"]["Properties"]["AccessLogSettings"]["DestinationArn"]["!Sub"],
+        ):
+            self.assertFalse(dest.endswith(":*"))
 
         sg_ingress = res["FckNatSecurityGroup"]["Properties"]["SecurityGroupIngress"]
         self.assertEqual(len(sg_ingress), 1)

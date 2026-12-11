@@ -161,6 +161,24 @@ Resources:
                   - !Ref AdminEdgeAccessSecret
                   - !Ref AdminOwnerCredentialsSecret
 
+  AdminPortalHttpApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/apigateway/nockbill-admin-http-api-${Environment}
+      RetentionInDays: 30
+
+  AdminPortalHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Name: !Sub nockbill-admin-http-api-${Environment}
+      StageName: $default
+      AccessLogSettings:
+        DestinationArn: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AdminPortalHttpApiLogGroup}
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","method":"$context.httpMethod","path":"$context.path","status":"$context.status","latency":"$context.responseLatency"}'
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 100
+        ThrottlingRateLimit: 50
+
   AdminPortalFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -188,8 +206,19 @@ Resources:
           ADMIN_ALLOWED_IPS: !Ref AdminAllowedIps
           ADMIN_SESSION_MINUTES: !Ref AdminSessionMinutes
           AWS_REGION_NAME: !Ref AWS::Region
-      FunctionUrlConfig:
-        AuthType: NONE
+      Events:
+        RootProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref AdminPortalHttpApi
+            Path: /
+            Method: ANY
+        WildcardProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref AdminPortalHttpApi
+            Path: /{proxy+}
+            Method: ANY
     Metadata:
       DockerTag: latest
       DockerContext: ..
@@ -273,7 +302,7 @@ Resources:
         PriceClass: PriceClass_100
         Origins:
           - Id: AdminLambdaOrigin
-            DomainName: !Select [2, !Split ['/', !GetAtt AdminPortalFunctionUrl.FunctionUrl]]
+            DomainName: !Sub ${AdminPortalHttpApi}.execute-api.${AWS::Region}.amazonaws.com
             OriginCustomHeaders:
               - HeaderName: X-Admin-Edge-Secret
                 HeaderValue: !Sub '{{resolve:secretsmanager:${AdminEdgeAccessSecret}:SecretString:secret}}'

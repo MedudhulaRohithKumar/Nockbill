@@ -3,7 +3,7 @@ Transform: AWS::Serverless-2016-10-31
 Description: >
   NockBill Solutions - Serverless Architecture:
   FastAPI Backend (Lambda Container) + React Frontend (Lambda) + RDS PostgreSQL
-  + 4 Dedicated S3 Buckets (Date-wise Folders) + Step Functions + Lambda Function URLs
+  + 4 Dedicated S3 Buckets (Date-wise Folders) + Step Functions + API Gateway HTTP APIs
 
 Parameters:
   Environment:
@@ -811,6 +811,24 @@ Resources:
                 Resource:
                   - !Sub arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*
 
+  BackendHttpApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/apigateway/nockbill-backend-http-api-${Environment}
+      RetentionInDays: 30
+
+  BackendHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Name: !Sub nockbill-backend-http-api-${Environment}
+      StageName: $default
+      AccessLogSettings:
+        DestinationArn: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BackendHttpApiLogGroup}
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","method":"$context.httpMethod","path":"$context.path","status":"$context.status","latency":"$context.responseLatency"}'
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 200
+        ThrottlingRateLimit: 100
+
   BackendFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -863,8 +881,19 @@ Resources:
           GROQ_API_KEY: !Ref GroqApiKey
           WHATSAPP_PHONE_NUMBER_ID: !Ref WhatsAppPhoneNumberId
           WHATSAPP_ACCESS_TOKEN: !Ref WhatsAppAccessToken
-      FunctionUrlConfig:
-        AuthType: NONE
+      Events:
+        RootProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BackendHttpApi
+            Path: /
+            Method: ANY
+        WildcardProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BackendHttpApi
+            Path: /{proxy+}
+            Method: ANY
     Metadata:
       DockerTag: latest
       DockerContext: ../backend
@@ -893,6 +922,24 @@ Resources:
                   - secretsmanager:GetSecretValue
                 Resource: !Ref GoogleBridgeSigningSecret
 
+  FrontendHttpApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/apigateway/nockbill-frontend-http-api-${Environment}
+      RetentionInDays: 30
+
+  FrontendHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Name: !Sub nockbill-frontend-http-api-${Environment}
+      StageName: $default
+      AccessLogSettings:
+        DestinationArn: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${FrontendHttpApiLogGroup}
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","method":"$context.httpMethod","path":"$context.path","status":"$context.status","latency":"$context.responseLatency"}'
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 500
+        ThrottlingRateLimit: 250
+
   FrontendFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -907,29 +954,24 @@ Resources:
         Variables:
           ENVIRONMENT: !Ref BackendEnvironment
           ALLOWED_ORIGINS: !Join [",", !Ref AllowedOrigins]
-          BACKEND_API_URL: !GetAtt BackendFunctionUrl.FunctionUrl
+          BACKEND_API_URL: !Sub https://${BackendHttpApi}.execute-api.${AWS::Region}.amazonaws.com/
           AWS_REGION_NAME: !Ref AWS::Region
           GOOGLE_CLIENT_ID: "995123724994-6ejbal37p88sp32fmedph6k296uf8n7k.apps.googleusercontent.com"
           GOOGLE_BRIDGE_SECRET_ARN: !Ref GoogleBridgeSigningSecret
           ORIGIN_VERIFY_SECRET: !Ref OriginVerifySecret
-      FunctionUrlConfig:
-        AuthType: NONE
-        Cors:
-          AllowOrigins: !Ref AllowedOrigins
-          AllowMethods:
-            - GET
-            - POST
-            - PUT
-            - PATCH
-            - DELETE
-            - HEAD
-          AllowHeaders:
-            - Authorization
-            - Content-Type
-            - Accept
-            - X-Requested-With
-            - Idempotency-Key
-          MaxAge: 86400
+      Events:
+        RootProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrontendHttpApi
+            Path: /
+            Method: ANY
+        WildcardProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrontendHttpApi
+            Path: /{proxy+}
+            Method: ANY
 
   # ============================================================================
   # 6. ORCHESTRATION: AWS STEP FUNCTIONS (BACKEND & FRONTEND SEPARATELY)
@@ -1100,12 +1142,12 @@ Resources:
 
 Outputs:
   FrontendFunctionUrl:
-    Description: Immediate public HTTPS Function URL to access Frontend SPA
-    Value: !GetAtt FrontendFunctionUrl.FunctionUrl
+    Description: Immediate public HTTPS API Gateway HTTP API URL to access Frontend SPA
+    Value: !Sub https://${FrontendHttpApi}.execute-api.${AWS::Region}.amazonaws.com/
 
   BackendFunctionUrl:
-    Description: Immediate public HTTPS Function URL to access Backend FastAPI
-    Value: !GetAtt BackendFunctionUrl.FunctionUrl
+    Description: Immediate public HTTPS API Gateway HTTP API URL to access Backend FastAPI
+    Value: !Sub https://${BackendHttpApi}.execute-api.${AWS::Region}.amazonaws.com/
 
   PaymentWebhookSecretArn:
     Description: Secrets Manager ARN of the payment webhook HMAC secret (configure the same value at the payment provider)
