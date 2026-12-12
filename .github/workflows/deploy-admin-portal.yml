@@ -12,6 +12,22 @@ on:
           - prod
           - staging
           - dev
+      enable_cloudfront:
+        description: 'Front Admin Portal with CloudFront (false = direct API Gateway HTTP API in ap-south-2)'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+      custom_domain:
+        description: 'Optional custom domain (e.g. admin.nockbill.com)'
+        required: false
+        default: ''
+      acm_certificate_arn:
+        description: 'Optional ACM cert ARN (ap-south-2 regional cert when enable_cloudfront=false)'
+        required: false
+        default: ''
 
 permissions:
   id-token: write
@@ -47,6 +63,19 @@ jobs:
       - name: Validate Admin Portal SAM Template
         run: |
           sam validate --lint --template-file infrastructure/cloudformation_admin_portal.yaml
+
+      - name: Clean Up Stuck Empty Admin Stack (REVIEW_IN_PROGRESS / ROLLBACK_COMPLETE)
+        env:
+          ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
+          AWS_REGION: ${{ secrets.AWS_REGION || 'ap-south-2' }}
+        run: |
+          STACK_NAME="nockbill-admin-portal-${ENV_NAME}"
+          STATUS=$(aws cloudformation describe-stacks --stack-name "${STACK_NAME}" --region "${AWS_REGION}" --query "Stacks[0].StackStatus" --output text 2>/dev/null || echo "NONE")
+          echo "Current stack status for ${STACK_NAME}: ${STATUS}"
+          if [ "${STATUS}" = "REVIEW_IN_PROGRESS" ] || [ "${STATUS}" = "ROLLBACK_COMPLETE" ]; then
+            aws cloudformation delete-stack --stack-name "${STACK_NAME}" --region "${AWS_REGION}"
+            aws cloudformation wait stack-delete-complete --stack-name "${STACK_NAME}" --region "${AWS_REGION}"
+          fi
 
       - name: Resolve Shared VPC & RDS Parameters from Main Stack
         env:
@@ -115,8 +144,9 @@ jobs:
           OWNER_HASH: ${{ secrets.ADMIN_OWNER_PASSWORD_HASH }}
           OWNER_TOTP: ${{ secrets.ADMIN_TOTP_SECRET }}
           ALLOWED_IPS: ${{ vars.ADMIN_ALLOWED_IPS || '' }}
-          CUSTOM_DOMAIN: ${{ vars.ADMIN_CUSTOM_DOMAIN || '' }}
-          ACM_CERT_ARN: ${{ secrets.ADMIN_ACM_CERT_ARN || '' }}
+          ENABLE_CLOUDFRONT: ${{ github.event.inputs.enable_cloudfront || 'false' }}
+          CUSTOM_DOMAIN: ${{ github.event.inputs.custom_domain || vars.ADMIN_CUSTOM_DOMAIN || '' }}
+          ACM_CERT_ARN: ${{ github.event.inputs.acm_certificate_arn || secrets.ADMIN_ACM_CERT_ARN || '' }}
           WAF_ACL_ARN: ${{ vars.ADMIN_WAF_ACL_ARN || '' }}
         run: |
           if [ -z "${OWNER_EMAIL}" ] || [ -z "${OWNER_HASH}" ] || [ -z "${OWNER_TOTP}" ]; then
@@ -126,6 +156,7 @@ jobs:
 
           PARAM_OVERRIDES=(
             "Environment=${ENV_NAME}"
+            "EnableCloudFront=${ENABLE_CLOUDFRONT}"
             "PrivateSubnet1Id=${PRIVATE_SUBNET_1}"
             "PrivateSubnet2Id=${PRIVATE_SUBNET_2}"
             "LambdaSecurityGroupId=${LAMBDA_SG_ID}"

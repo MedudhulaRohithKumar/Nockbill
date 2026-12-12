@@ -75,25 +75,38 @@ Parameters:
     MaxValue: 120
     Description: Owner session timeout in minutes
 
+  EnableCloudFront:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Set 'true' to front AdminPortalHttpApi with CloudFront; 'false' exposes AdminPortalHttpApi directly (and supports API Gateway Custom Domain in ap-south-2)
+
   AdminCustomDomain:
     Type: String
     Default: ""
-    Description: Optional isolated domain alias (e.g. ops.nockbill.com)
+    Description: Optional isolated domain (e.g. admin.nockbill.com or ops.nockbill.com)
 
   AcmCertificateArn:
     Type: String
     Default: ""
-    Description: Optional us-east-1 ACM certificate ARN required when AdminCustomDomain is set
+    Description: Optional ACM certificate ARN (ap-south-2 regional cert when EnableCloudFront=false; us-east-1 cert when EnableCloudFront=true)
 
   WebAclId:
     Type: String
     Default: ""
-    Description: Optional us-east-1 AWS WAFv2 WebACL ARN (e.g. strict owner IP allowlist at CloudFront edge)
+    Description: Optional us-east-1 AWS WAFv2 WebACL ARN (used when EnableCloudFront=true)
 
 Conditions:
+  UseCloudFront: !Equals [!Ref EnableCloudFront, 'true']
   HasCustomDomain: !And
     - !Not [!Equals [!Ref AdminCustomDomain, ""]]
     - !Not [!Equals [!Ref AcmCertificateArn, ""]]
+  UseCloudFrontCustomDomain: !And
+    - !Condition UseCloudFront
+    - !Condition HasCustomDomain
+  UseApiGatewayCustomDomain: !And
+    - !Not [!Condition UseCloudFront]
+    - !Condition HasCustomDomain
   HasWebAcl: !Not [!Equals [!Ref WebAclId, ""]]
 
 Resources:
@@ -114,6 +127,7 @@ Resources:
 
   AdminEdgeAccessSecret:
     Type: AWS::SecretsManager::Secret
+    Condition: UseCloudFront
     Properties:
       Name: !Sub nockbill/admin-portal/${Environment}/edge-access-secret
       Description: Secret header X-Admin-Edge-Secret shared strictly between CloudFront and Admin Lambda
@@ -158,7 +172,7 @@ Resources:
                 Resource:
                   - !Ref PostgreSqlSecretArn
                   - !Ref AdminJwtSigningSecret
-                  - !Ref AdminEdgeAccessSecret
+                  - !If [UseCloudFront, !Ref AdminEdgeAccessSecret, !Ref AWS::NoValue]
                   - !Ref AdminOwnerCredentialsSecret
 
   AdminPortalHttpApiLogGroup:
@@ -201,7 +215,7 @@ Resources:
           ADMIN_DB_PORT: !Ref RdsPort
           ADMIN_DB_NAME: !Ref DbName
           ADMIN_JWT_SECRET_ARN: !Ref AdminJwtSigningSecret
-          ADMIN_EDGE_ACCESS_SECRET_ARN: !Ref AdminEdgeAccessSecret
+          ADMIN_EDGE_ACCESS_SECRET_ARN: !If [UseCloudFront, !Ref AdminEdgeAccessSecret, ""]
           ADMIN_OWNER_SECRET_ARN: !Ref AdminOwnerCredentialsSecret
           ADMIN_ALLOWED_IPS: !Ref AdminAllowedIps
           ADMIN_SESSION_MINUTES: !Ref AdminSessionMinutes
@@ -225,10 +239,33 @@ Resources:
       Dockerfile: admin-console/Dockerfile.lambda
 
   # ============================================================================
-  # 3. DEDICATED CLOUDFRONT ACCESS LOGS & HARDENED EDGE DISTRIBUTION
+  # 2b. OPTIONAL REGIONAL API GATEWAY CUSTOM DOMAIN (When EnableCloudFront=false)
+  # ============================================================================
+  AdminApiCustomDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Condition: UseApiGatewayCustomDomain
+    Properties:
+      DomainName: !Ref AdminCustomDomain
+      DomainNameConfigurations:
+        - CertificateArn: !Ref AcmCertificateArn
+          EndpointType: REGIONAL
+          SecurityPolicy: TLS_1_2
+
+  AdminApiDomainMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Condition: UseApiGatewayCustomDomain
+    DependsOn: AdminPortalHttpApiApiGatewayDefaultStage
+    Properties:
+      ApiId: !Ref AdminPortalHttpApi
+      DomainName: !Ref AdminApiCustomDomain
+      Stage: $default
+
+  # ============================================================================
+  # 3. OPTIONAL CLOUDFRONT ACCESS LOGS & EDGE DISTRIBUTION (When EnableCloudFront=true)
   # ============================================================================
   AdminPortalAccessLogsBucket:
     Type: AWS::S3::Bucket
+    Condition: UseCloudFront
     Properties:
       BucketName: !Sub nockbill-admin-cf-logs-${AWS::AccountId}-${Environment}
       BucketEncryption:
@@ -251,6 +288,7 @@ Resources:
 
   AdminSecurityHeadersPolicy:
     Type: AWS::CloudFront::ResponseHeadersPolicy
+    Condition: UseCloudFront
     Properties:
       ResponseHeadersPolicyConfig:
         Name: !Sub NockBillOwnerPortalHeaders-${Environment}
@@ -279,6 +317,7 @@ Resources:
 
   AdminPortalDistribution:
     Type: AWS::CloudFront::Distribution
+    Condition: UseCloudFront
     Properties:
       DistributionConfig:
         Enabled: true
@@ -288,12 +327,12 @@ Resources:
           Prefix: admin-portal-access/
           IncludeCookies: false
         Aliases: !If
-          - HasCustomDomain
+          - UseCloudFrontCustomDomain
           - - !Ref AdminCustomDomain
           - !Ref AWS::NoValue
         WebACLId: !If [HasWebAcl, !Ref WebAclId, !Ref AWS::NoValue]
         ViewerCertificate: !If
-          - HasCustomDomain
+          - UseCloudFrontCustomDomain
           - AcmCertificateArn: !Ref AcmCertificateArn
             SslSupportMethod: sni-only
             MinimumProtocolVersion: TLSv1.2_2021
@@ -323,16 +362,34 @@ Resources:
           ResponseHeadersPolicyId: !Ref AdminSecurityHeadersPolicy
 
 Outputs:
+  AdminPortalApiUrl:
+    Description: Direct HTTPS API Gateway HTTP API URL for the Isolated Owner Admin Portal
+    Value: !Sub https://${AdminPortalHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+
+  AdminApiGatewayTargetDomain:
+    Condition: UseApiGatewayCustomDomain
+    Description: Regional API Gateway target domain (create Route 53 A & AAAA Alias record to this)
+    Value: !GetAtt AdminApiCustomDomain.RegionalDomainName
+
+  AdminApiGatewayHostedZoneId:
+    Condition: UseApiGatewayCustomDomain
+    Description: Regional API Gateway Hosted Zone ID for Route 53 Alias record
+    Value: !GetAtt AdminApiCustomDomain.RegionalHostedZoneId
+
   AdminPortalCloudFrontUrl:
+    Condition: UseCloudFront
     Description: Primary HTTPS CloudFront URL for the Isolated Owner Admin Portal
     Value: !Sub https://${AdminPortalDistribution.DomainName}
 
   AdminPortalCustomUrl:
-    Description: Custom Domain URL if configured, otherwise CloudFront URL
+    Description: Primary HTTPS URL for the Isolated Owner Admin Portal
     Value: !If
       - HasCustomDomain
       - !Sub https://${AdminCustomDomain}
-      - !Sub https://${AdminPortalDistribution.DomainName}
+      - !If
+        - UseCloudFront
+        - !Sub https://${AdminPortalDistribution.DomainName}
+        - !Sub https://${AdminPortalHttpApi}.execute-api.${AWS::Region}.amazonaws.com
 
   AdminPortalFunctionArn:
     Description: ARN of the Isolated Owner Admin Portal Lambda Function
