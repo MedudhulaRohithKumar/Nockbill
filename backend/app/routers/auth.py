@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import json
 import secrets
 import hmac
@@ -6,6 +7,7 @@ import hashlib
 from typing import Optional
 from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Header, status, Response, Request
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, func
@@ -16,10 +18,12 @@ from app.models.models import (
     Expense,
     KhataPayment,
     PasswordResetCode,
+    PaymentCheckoutLead,
     Purchase,
     Sale,
     SalesReturn,
     ShopSettings,
+    SubscriptionPaymentRecord,
     UsedWebhookEvent,
     User,
     UserRole,
@@ -483,6 +487,129 @@ def register_shop(payload: ShopRegistrationRequest, request: Request, response: 
     return reg_response
 
 
+_ALLOWED_CHECKOUT_STAGES = {
+    "VIEWED_PAYMENT_PAGE",
+    "INITIATED_CHECKOUT",
+    "EXITED_PAYMENT",
+    "PAYMENT_FAILED",
+}
+
+
+class CheckoutIntentRequest(BaseModel):
+    plan_id: Optional[str] = Field(default=None, max_length=80)
+    plan_name: Optional[str] = Field(default=None, max_length=150)
+    amount: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
+    payment_method: Optional[str] = Field(default=None, max_length=40)
+    stage: str = Field(default="VIEWED_PAYMENT_PAGE", max_length=40)
+    exit_reason: Optional[str] = Field(default=None, max_length=300)
+
+
+def _mark_shop_checkout_leads_converted(db: Session, shop_id: int) -> None:
+    db.query(PaymentCheckoutLead).filter(
+        PaymentCheckoutLead.shop_id == shop_id,
+        PaymentCheckoutLead.stage != "CONVERTED",
+    ).update(
+        {
+            PaymentCheckoutLead.stage: "CONVERTED",
+            PaymentCheckoutLead.followup_status: "CONVERTED",
+        },
+        synchronize_session=False,
+    )
+
+
+@router.post("/checkout-intent")
+def record_checkout_intent(
+    payload: CheckoutIntentRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Capture real customer checkout visits, payment attempts, and drop-offs for Admin sales follow-up."""
+    shop_id = getattr(current_user, "shop_id", None)
+    if not shop_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User account is not linked to a valid shop.",
+        )
+
+    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
+    if not shop:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shop record not found.")
+
+    stage = (payload.stage or "VIEWED_PAYMENT_PAGE").strip().upper()
+    if stage not in _ALLOWED_CHECKOUT_STAGES:
+        stage = "VIEWED_PAYMENT_PAGE"
+
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=24)
+    lead = (
+        db.query(PaymentCheckoutLead)
+        .filter(
+            PaymentCheckoutLead.shop_id == shop_id,
+            PaymentCheckoutLead.stage != "CONVERTED",
+            PaymentCheckoutLead.created_at >= cutoff,
+        )
+        .order_by(PaymentCheckoutLead.id.desc())
+        .first()
+    )
+
+    clean_plan_amount = Decimal(str(payload.amount or 0)).quantize(Decimal("0.01"))
+    contact_name = (
+        (getattr(current_user, "full_name", None) or "").strip()
+        or (getattr(shop, "proprietor_name", None) or "").strip()
+        or (getattr(current_user, "username", None) or "Shop Owner")
+    )
+    phone = (getattr(shop, "phone", None) or getattr(current_user, "phone", None) or "").strip() or None
+    email = (getattr(shop, "email", None) or getattr(current_user, "email", None) or "").strip() or None
+
+    if lead is None:
+        lead = PaymentCheckoutLead(
+            shop_id=shop_id,
+            user_id=current_user.id,
+            shop_name=(shop.shop_name or f"Shop #{shop_id}")[:200],
+            contact_name=contact_name[:150],
+            phone=phone[:30] if phone else None,
+            email=email[:150] if email else None,
+            city=(shop.city or "")[:100] or None,
+            state=(shop.state or "")[:100] or None,
+            gstin=(shop.gstin or "")[:30] or None,
+            plan_id=(payload.plan_id or "")[:80] or None,
+            plan_name=(payload.plan_name or "")[:150] or None,
+            plan_amount=clean_plan_amount,
+            payment_method=(payload.payment_method or "")[:40] or None,
+            stage=stage,
+            exit_reason=(payload.exit_reason or "")[:300] or None,
+            followup_status="NEW",
+        )
+        db.add(lead)
+    else:
+        lead.shop_name = (shop.shop_name or lead.shop_name)[:200]
+        lead.contact_name = contact_name[:150]
+        if phone:
+            lead.phone = phone[:30]
+        if email:
+            lead.email = email[:150]
+        lead.city = (shop.city or "")[:100] or lead.city
+        lead.state = (shop.state or "")[:100] or lead.state
+        lead.gstin = (shop.gstin or "")[:30] or lead.gstin
+        if payload.plan_id:
+            lead.plan_id = payload.plan_id[:80]
+        if payload.plan_name:
+            lead.plan_name = payload.plan_name[:150]
+        lead.plan_amount = clean_plan_amount
+        if payload.payment_method:
+            lead.payment_method = payload.payment_method[:40]
+        # Never downgrade EXITED_PAYMENT / PAYMENT_FAILED back to VIEWED_PAYMENT_PAGE on stale beacons
+        if not (lead.stage in ("EXITED_PAYMENT", "PAYMENT_FAILED") and stage == "VIEWED_PAYMENT_PAGE"):
+            lead.stage = stage
+        if payload.exit_reason:
+            lead.exit_reason = payload.exit_reason.strip()[:300]
+        lead.updated_at = now
+
+    db.commit()
+    db.refresh(lead)
+    return {"recorded": True, "lead_id": lead.id, "stage": lead.stage}
+
+
 @router.post("/activate-subscription")
 def activate_subscription(
     payload: SubscriptionPaymentRequest,
@@ -543,6 +670,7 @@ def activate_subscription(
             description=f"1-Month Free Trial (All Features) activated for shop {shop.shop_name}. Ref: {clean_ref}",
         )
         db.add(audit)
+        _mark_shop_checkout_leads_converted(db, shop_id)
         db.commit()
 
         return {
@@ -580,6 +708,7 @@ def activate_subscription(
         description=f"Subscription activated in demo mode: {clean_plan_name} (demo mode, no payment processed) Ref: {clean_ref}",
     )
     db.add(audit)
+    _mark_shop_checkout_leads_converted(db, shop_id)
     db.commit()
 
     return {
@@ -668,6 +797,23 @@ async def subscription_payment_webhook(
             reference_type="ShopSettings",
             description=f"Verified subscription payment webhook: plan={parsed.plan_name}, ref={clean_payment_ref}",
         ))
+        total_paid = Decimal(str(getattr(parsed, "amount", 0) or 0)).quantize(Decimal("0.01"))
+        if total_paid > Decimal("0"):
+            base_paid = (total_paid / Decimal("1.18")).quantize(Decimal("0.01"))
+            gst_paid = (total_paid - base_paid).quantize(Decimal("0.01"))
+            db.add(
+                SubscriptionPaymentRecord(
+                    shop_id=parsed.shop_id,
+                    plan_name=(parsed.plan_name or "Subscription Plan")[:150],
+                    base_amount=base_paid,
+                    gst_amount=gst_paid,
+                    total_amount=total_paid,
+                    gateway="GATEWAY",
+                    payment_ref=clean_payment_ref,
+                    status="CAPTURED",
+                )
+            )
+        _mark_shop_checkout_leads_converted(db, parsed.shop_id)
         db.commit()
     except IntegrityError:
         db.rollback()

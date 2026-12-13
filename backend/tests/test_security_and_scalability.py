@@ -5291,6 +5291,180 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertEqual(verified_res.status_code, 200)
         self.assertTrue(any(p["hsn_code"] == "31021000" for p in verified_res.json()["products"]))
 
+        # 8. Customer Payment Page Drop-Off Capture -> Admin Revenue, Dunning, Promos & GSTR-1 CSV
+        lead_view = self.client.post(
+            "/api/auth/checkout-intent",
+            json={
+                "plan_id": "plan_annual_pro_1y",
+                "plan_name": "Annual Agro Cloud License (12 Months)",
+                "amount": "9897.84",
+                "payment_method": "UPI",
+                "stage": "VIEWED_PAYMENT_PAGE",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(lead_view.status_code, 200, lead_view.text)
+
+        lead_exit = self.client.post(
+            "/api/auth/checkout-intent",
+            json={
+                "plan_id": "plan_annual_pro_1y",
+                "plan_name": "Annual Agro Cloud License (12 Months)",
+                "amount": "9897.84",
+                "payment_method": "UPI",
+                "stage": "EXITED_PAYMENT",
+                "exit_reason": "Clicked Exit on payment page",
+            },
+            headers=self.owner_a_headers,
+        )
+        self.assertEqual(lead_exit.status_code, 200, lead_exit.text)
+        lead_id = lead_exit.json()["lead_id"]
+
+        rev_res = admin_client.get("/admin-api/revenue/summary?stage=EXITED", headers=edge_headers)
+        self.assertEqual(rev_res.status_code, 200, rev_res.text)
+        rev_data = rev_res.json()
+        self.assertGreaterEqual(rev_data["kpis"]["abandoned_checkout_count"], 1)
+        matched_lead = next(i for i in rev_data["dunning_queue"] if i["lead_id"] == lead_id)
+        self.assertEqual(matched_lead["stage"], "EXITED_PAYMENT")
+        self.assertAlmostEqual(matched_lead["plan_amount"], 9897.84, places=2)
+
+        followup_res = admin_client.patch(
+            f"/admin-api/revenue/leads/{lead_id}",
+            json={
+                "followup_status": "CONTACTED",
+                "assigned_staff_email": "sales.staff@nockbill.com",
+                "followup_notes": "Called shop owner, sending UPI link",
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(followup_res.status_code, 200, followup_res.text)
+        self.assertEqual(followup_res.json()["followup_status"], "CONTACTED")
+
+        grace_res = admin_client.post(
+            f"/admin-api/revenue/shops/{shop_a_id}/extend-grace",
+            json={"days": 7, "reason": "Waiting on UPI settlement"},
+            headers=edge_headers,
+        )
+        self.assertEqual(grace_res.status_code, 200, grace_res.text)
+
+        promo_res = admin_client.post(
+            "/admin-api/revenue/promos",
+            json={"code": "KHARIF26", "discount_type": "PERCENT", "discount_value": "20", "max_redemptions": 100},
+            headers=edge_headers,
+        )
+        self.assertEqual(promo_res.status_code, 200, promo_res.text)
+        promo_id = promo_res.json()["id"]
+
+        promo_toggle = admin_client.patch(
+            f"/admin-api/revenue/promos/{promo_id}",
+            json={"is_active": True},
+            headers=edge_headers,
+        )
+        self.assertEqual(promo_toggle.status_code, 200)
+
+        pay_rec = admin_client.post(
+            "/admin-api/revenue/payments",
+            json={
+                "shop_id": shop_a_id,
+                "plan_name": "Annual Agro Cloud License (12 Months)",
+                "total_amount": "9897.84",
+                "gateway": "UPI",
+                "payment_ref": "UTR-TEST-998877",
+                "promo_code": "KHARIF26",
+                "activate_days": 365,
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(pay_rec.status_code, 200, pay_rec.text)
+        self.assertAlmostEqual(pay_rec.json()["gst_amount"], 1509.84, places=2)
+
+        gstr1_csv = admin_client.get("/admin-api/revenue/gstr1-csv", headers=edge_headers)
+        self.assertEqual(gstr1_csv.status_code, 200)
+        self.assertIn("UTR-TEST-998877", gstr1_csv.text)
+        self.assertIn("998314", gstr1_csv.text)
+
+        # 9. Onboarding Funnel, Shop Health & Time-Boxed Read-Only Support Impersonation
+        health_res = admin_client.get("/admin-api/onboarding/health", headers=edge_headers)
+        self.assertEqual(health_res.status_code, 200, health_res.text)
+        health_data = health_res.json()
+        self.assertEqual(len(health_data["funnel"]), 4)
+        self.assertTrue(any(s["shop_id"] == shop_a_id and len(s["daily_volume_14d"]) == 14 for s in health_data["shops_health"]))
+
+        imp_res = admin_client.post(
+            f"/admin-api/onboarding/shops/{shop_a_id}/impersonate-readonly",
+            headers=edge_headers,
+        )
+        self.assertEqual(imp_res.status_code, 200, imp_res.text)
+        self.assertEqual(imp_res.json()["mode"], "READ_ONLY_SUPPORT_SNAPSHOT")
+
+        onb_csv = admin_client.get("/admin-api/onboarding/csv", headers=edge_headers)
+        self.assertEqual(onb_csv.status_code, 200)
+        self.assertIn("Health Score", onb_csv.text)
+
+        # 10. Admin Team & RBAC Lifecycle (Create/Edit/Reset Password/Permissions/Delete)
+        create_staff = admin_client.post(
+            "/admin-api/team/users",
+            json={
+                "email": "sales.staff@nockbill.com",
+                "full_name": "Sales Followup Staff",
+                "phone": "9876543210",
+                "role": "STAFF",
+                "password": "StaffStrongPass!2026",
+                "permissions": ["tickets", "revenue"],
+                "enable_totp": True,
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(create_staff.status_code, 200, create_staff.text)
+        staff_id = create_staff.json()["id"]
+        staff_totp_secret = create_staff.json()["totp_secret"]
+        self.assertTrue(len(staff_totp_secret) >= 16)
+
+        # Delegated staff signs in and is strictly restricted to granted modules only
+        staff_client = TestClient(admin_app)
+        staff_login = staff_client.post(
+            "/admin-api/auth/login",
+            json={
+                "email": "sales.staff@nockbill.com",
+                "password": "StaffStrongPass!2026",
+                "totp_code": generate_totp_code(staff_totp_secret),
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(staff_login.status_code, 200, staff_login.text)
+        self.assertEqual(staff_login.json()["role"], "STAFF")
+        self.assertEqual(staff_client.get("/admin-api/revenue/summary", headers=edge_headers).status_code, 200)
+        self.assertEqual(staff_client.get("/admin-api/team/users", headers=edge_headers).status_code, 403)
+        self.assertEqual(staff_client.get("/admin-api/audit-logs", headers=edge_headers).status_code, 403)
+
+        # Owner updates permissions, resets password (+ disables TOTP), verifies login, then deletes staff
+        edit_staff = admin_client.patch(
+            f"/admin-api/team/users/{staff_id}",
+            json={"permissions": ["tickets", "revenue", "onboarding"], "is_active": True},
+            headers=edge_headers,
+        )
+        self.assertEqual(edit_staff.status_code, 200)
+        self.assertIn("onboarding", edit_staff.json()["permissions"])
+
+        reset_pw = admin_client.post(
+            f"/admin-api/team/users/{staff_id}/reset-password",
+            json={"new_password": "ResetStaffPass!2026", "totp_action": "DISABLE"},
+            headers=edge_headers,
+        )
+        self.assertEqual(reset_pw.status_code, 200)
+        self.assertFalse(reset_pw.json()["totp_enabled"])
+
+        staff_relogin = staff_client.post(
+            "/admin-api/auth/login",
+            json={"email": "sales.staff@nockbill.com", "password": "ResetStaffPass!2026"},
+            headers=edge_headers,
+        )
+        self.assertEqual(staff_relogin.status_code, 200)
+
+        del_staff = admin_client.delete(f"/admin-api/team/users/{staff_id}", headers=edge_headers)
+        self.assertEqual(del_staff.status_code, 200)
+        self.assertEqual(staff_client.get("/admin-api/revenue/summary", headers=edge_headers).status_code, 401)
+
         audit_res = admin_client.get("/admin-api/audit-logs", headers=edge_headers)
         self.assertEqual(audit_res.status_code, 200)
         actions = [log["action"] for log in audit_res.json()["logs"]]
@@ -5299,6 +5473,12 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertIn("TICKET_REPLY", actions)
         self.assertIn("SHOP_SUBSCRIPTION_UPDATE", actions)
         self.assertIn("MASTER_PRODUCT_SYNC", actions)
+        self.assertIn("CHECKOUT_LEAD_FOLLOWUP", actions)
+        self.assertIn("SUBSCRIPTION_PAYMENT_RECORDED", actions)
+        self.assertIn("SHOP_READONLY_VIEW", actions)
+        self.assertIn("ADMIN_USER_CREATED", actions)
+        self.assertIn("ADMIN_USER_PASSWORD_RESET", actions)
+        self.assertIn("ADMIN_USER_DELETED", actions)
 
         reset_all_lockouts()
 

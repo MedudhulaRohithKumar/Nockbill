@@ -184,10 +184,13 @@
 
           <!-- Desktop Segmented Pill Nav -->
           <nav class="desktop-nav" aria-label="Primary Workspace">
-            <button type="button" class="nav-tab active" data-tab="tickets">Support Inbox</button>
-            <button type="button" class="nav-tab" data-tab="shops">Shops &amp; Plans</button>
-            <button type="button" class="nav-tab" data-tab="products">Master Product DB</button>
-            <button type="button" class="nav-tab" data-tab="audit">Security Audit</button>
+            <button type="button" class="nav-tab active" data-tab="tickets" data-perm="tickets">Support Inbox</button>
+            <button type="button" class="nav-tab" data-tab="shops" data-perm="shops">Shops &amp; Plans</button>
+            <button type="button" class="nav-tab" data-tab="revenue" data-perm="revenue">Revenue &amp; Dunning</button>
+            <button type="button" class="nav-tab" data-tab="onboarding" data-perm="onboarding">Onboarding &amp; Health</button>
+            <button type="button" class="nav-tab" data-tab="products" data-perm="products">Master DB</button>
+            <button type="button" class="nav-tab" data-tab="team" data-perm="team">Team &amp; RBAC</button>
+            <button type="button" class="nav-tab" data-tab="audit" data-perm="audit">Security Audit</button>
           </nav>
 
           <div class="header-right">
@@ -216,10 +219,13 @@
 
         <!-- Mobile Horizontal Pill Switcher -->
         <nav class="mobile-pill-nav" aria-label="Section Tabs">
-          <button type="button" class="mobile-pill-tab active" data-tab="tickets">Support Inbox</button>
-          <button type="button" class="mobile-pill-tab" data-tab="shops">Shops &amp; Plans</button>
-          <button type="button" class="mobile-pill-tab" data-tab="products">Master DB</button>
-          <button type="button" class="mobile-pill-tab" data-tab="audit">Audit</button>
+          <button type="button" class="mobile-pill-tab active" data-tab="tickets" data-perm="tickets">Support Inbox</button>
+          <button type="button" class="mobile-pill-tab" data-tab="shops" data-perm="shops">Shops &amp; Plans</button>
+          <button type="button" class="mobile-pill-tab" data-tab="revenue" data-perm="revenue">Revenue &amp; Dunning</button>
+          <button type="button" class="mobile-pill-tab" data-tab="onboarding" data-perm="onboarding">Onboarding &amp; Health</button>
+          <button type="button" class="mobile-pill-tab" data-tab="products" data-perm="products">Master DB</button>
+          <button type="button" class="mobile-pill-tab" data-tab="team" data-perm="team">Team &amp; RBAC</button>
+          <button type="button" class="mobile-pill-tab" data-tab="audit" data-perm="audit">Audit</button>
         </nav>
       </header>
 
@@ -513,6 +519,296 @@
           </div>
         </section>
 
+        <!-- ========== TAB 5: REVENUE, DUNNING & ABANDONED CHECKOUT LEADS ========== -->
+        <section id="tab-revenue" class="tab-panel hidden">
+          <div class="page-head-row">
+            <div>
+              <h1 class="page-title">Revenue &amp; Dunning</h1>
+              <p class="text-muted text-sm">Real subscription telemetry, payment drop-off sales follow-ups, promo engine, and 18% GST reconciliation.</p>
+            </div>
+            <div class="action-row">
+              <button type="button" id="open-record-payment-btn" class="btn-emerald-sm">+ Record Payment</button>
+              <button type="button" id="export-gstr1-btn" class="btn-outline-sm">Export GSTR-1 CSV</button>
+            </div>
+          </div>
+
+          <div id="revenue-kpi-strip" class="bento-kpi-four" aria-label="Revenue and Dunning Telemetry"></div>
+
+          <div class="split-grid-revenue">
+            <!-- Left 7-col: Failed Payments & Abandoned Checkout Drop-Off Queue -->
+            <div class="bento-card queue-card">
+              <div class="card-head-block">
+                <div class="space-between wrap-gap">
+                  <div>
+                    <h2 class="section-title">Failed Payments &amp; Checkout Drop-Off Follow-Ups</h2>
+                    <p class="text-muted text-sm">Users who exited the payment page or missed renewal — ready for staff sales outreach</p>
+                  </div>
+                  <span id="dunning-count-badge" class="mono-code text-muted tabular-nums">0 AT RISK</span>
+                </div>
+                <div class="input-wrap">
+                  <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  <label for="revenue-search" class="sr-only">Search checkout leads and dunning queue</label>
+                  <input
+                    id="revenue-search"
+                    type="search"
+                    placeholder="Search shop, owner name, phone, email, city, or plan..."
+                    class="text-input compact with-left-icon"
+                  />
+                </div>
+                <div class="filter-pills" id="revenue-stage-pills">
+                  <button type="button" class="filter-pill active" data-rev-stage="ALL">All</button>
+                  <button type="button" class="filter-pill" data-rev-stage="EXITED">Payment Exited</button>
+                  <button type="button" class="filter-pill" data-rev-stage="FAILED">Payment Failed</button>
+                  <button type="button" class="filter-pill" data-rev-stage="DUNNING">Grace / Expired</button>
+                  <button type="button" class="filter-pill" data-rev-stage="CONVERTED">Converted</button>
+                </div>
+              </div>
+              <div id="dunning-queue-list" class="scroll-list padded-list"></div>
+            </div>
+
+            <!-- Right 5-col: Promo Engine + GST & Payout Reconciliation -->
+            <div class="inspector-stack">
+              <!-- Record Manual/UPI Payment Drawer Card (collapsible) -->
+              <div id="record-payment-card" class="bento-card pad-card hidden">
+                <div class="space-between">
+                  <span class="mono-eyebrow text-emerald">RECORD VERIFIED SUBSCRIPTION PAYMENT</span>
+                  <button type="button" id="close-record-payment-btn" class="btn-outline-xs">Close</button>
+                </div>
+                <form id="record-payment-form" class="form-stack mt-3">
+                  <div class="grid-2-gap">
+                    <div class="field-group">
+                      <label class="field-label" for="pay-shop-id">SHOP ID</label>
+                      <input id="pay-shop-id" type="number" min="1" required placeholder="e.g., 1" class="text-input compact mono-text" />
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="pay-amount">TOTAL PAID (₹ INCL. GST)</label>
+                      <input id="pay-amount" type="number" step="0.01" min="1" required placeholder="9897.84" class="text-input compact mono-text" />
+                    </div>
+                  </div>
+                  <div class="grid-2-gap">
+                    <div class="field-group">
+                      <label class="field-label" for="pay-plan-name">PLAN NAME</label>
+                      <input id="pay-plan-name" type="text" required value="Annual Agro Cloud License" class="text-input compact" />
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="pay-gateway">GATEWAY / MODE</label>
+                      <select id="pay-gateway" class="select-input compact">
+                        <option value="UPI">UPI</option>
+                        <option value="RAZORPAY">RAZORPAY</option>
+                        <option value="CASHFREE">CASHFREE</option>
+                        <option value="MANUAL">MANUAL</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="grid-2-gap">
+                    <div class="field-group">
+                      <label class="field-label" for="pay-ref">PAYMENT REF / UTR</label>
+                      <input id="pay-ref" type="text" placeholder="UTR / Razorpay ID" class="text-input compact mono-text" />
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="pay-days">ACTIVATE DAYS</label>
+                      <input id="pay-days" type="number" min="0" max="730" value="365" class="text-input compact mono-text" />
+                    </div>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="pay-promo">PROMO CODE (OPTIONAL)</label>
+                    <input id="pay-promo" type="text" placeholder="e.g., KHARIF25" class="text-input compact mono-text" />
+                  </div>
+                  <p id="record-payment-feedback" class="feedback-line"></p>
+                  <button type="submit" class="btn-emerald-cta compact-cta">Record Payment &amp; Activate Shop</button>
+                </form>
+              </div>
+
+              <!-- Coupon & Referral Engine -->
+              <div class="bento-card pad-card">
+                <div class="space-between wrap-gap">
+                  <div>
+                    <h2 class="section-title">Coupon &amp; Referral Engine</h2>
+                    <p class="text-muted text-sm">Real promo codes &amp; redemption attribution</p>
+                  </div>
+                  <button type="button" id="toggle-promo-form-btn" class="btn-emerald-sm">+ Create Promo</button>
+                </div>
+                <form id="create-promo-form" class="form-stack mt-3 hidden">
+                  <div class="grid-2-gap">
+                    <div class="field-group">
+                      <label class="field-label" for="promo-code-input">PROMO CODE</label>
+                      <input id="promo-code-input" type="text" required minlength="3" maxlength="40" placeholder="KHARIF26" class="text-input compact mono-text" />
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="promo-type-select">DISCOUNT TYPE</label>
+                      <select id="promo-type-select" class="select-input compact">
+                        <option value="PERCENT">Percent (%)</option>
+                        <option value="FLAT">Flat (₹)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="grid-2-gap">
+                    <div class="field-group">
+                      <label class="field-label" for="promo-val-input">DISCOUNT VALUE</label>
+                      <input id="promo-val-input" type="number" step="0.01" min="1" required placeholder="20" class="text-input compact mono-text" />
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="promo-max-input">MAX REDEMPTIONS</label>
+                      <input id="promo-max-input" type="number" min="1" placeholder="Optional" class="text-input compact mono-text" />
+                    </div>
+                  </div>
+                  <p id="promo-feedback" class="feedback-line"></p>
+                  <button type="submit" class="btn-emerald-cta compact-cta">Save Promo Code</button>
+                </form>
+                <div id="promo-list" class="kv-list mt-3"></div>
+              </div>
+
+              <!-- GST & Payout Reconciliation -->
+              <div class="bento-card pad-card">
+                <div class="space-between">
+                  <div>
+                    <h2 class="section-title">GST &amp; Payout Reconciliation</h2>
+                    <p class="text-muted text-sm">Live gateway settlements vs. 18% GST ledger (HSN 998314)</p>
+                  </div>
+                  <span class="badge badge-emerald">LIVE LEDGER</span>
+                </div>
+                <div id="gst-reconciliation-rows" class="kv-list mt-3"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== TAB 6: ONBOARDING & SHOP HEALTH ========== -->
+        <section id="tab-onboarding" class="tab-panel hidden">
+          <div class="page-head-row">
+            <div>
+              <h1 class="page-title">Onboarding &amp; Health</h1>
+              <p class="text-muted text-sm">Live tenant activation funnel, churn risk telemetry, and audited 15m read-only support view.</p>
+            </div>
+            <div class="action-row">
+              <span class="badge badge-cyan">WINDOW: LAST 30 DAYS</span>
+              <button type="button" id="export-onboarding-csv-btn" class="btn-outline-sm">Export CSV</button>
+            </div>
+          </div>
+
+          <div id="onboarding-kpi-strip" class="bento-kpi-four" aria-label="Onboarding and Health Metrics"></div>
+
+          <!-- Full-Width Shop Onboarding Funnel Bento Card -->
+          <div class="bento-card pad-card">
+            <div class="space-between wrap-gap">
+              <div>
+                <h2 class="section-title">Shop Onboarding Funnel</h2>
+                <p class="text-muted text-sm">Real cohort progression from registration to first POS invoice</p>
+              </div>
+              <span id="funnel-overall-badge" class="badge badge-emerald">0% OVERALL CONVERSION</span>
+            </div>
+            <div id="onboarding-funnel-grid" class="funnel-grid-4 mt-3"></div>
+          </div>
+
+          <div class="split-grid-shops">
+            <!-- Left 5-col: Churn & Health Score Alerts -->
+            <div class="bento-card queue-card">
+              <div class="card-head-block">
+                <div class="space-between">
+                  <h2 class="section-title">Churn &amp; Health Score Alerts</h2>
+                  <span id="at-risk-badge" class="badge badge-danger">0 AT RISK</span>
+                </div>
+              </div>
+              <div id="health-alerts-list" class="scroll-list padded-list"></div>
+            </div>
+
+            <!-- Right 7-col: Shop Health Inspector & Read-Only Support Impersonation -->
+            <div id="health-inspector" class="inspector-stack">
+              <div class="bento-card pad-card">
+                <div class="empty-state">
+                  <p class="text-muted">Select a shop on the left to inspect 14-day POS billing velocity and start a read-only support view.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== TAB 7: TEAM & RBAC MANAGEMENT ========== -->
+        <section id="tab-team" class="tab-panel hidden">
+          <div class="page-head-row">
+            <div>
+              <h1 class="page-title">Admin Team &amp; RBAC Permissions</h1>
+              <p class="text-muted text-sm">Create, edit, reset passwords, delete Admin &amp; Staff operators, and assign granular module permissions.</p>
+            </div>
+            <button type="button" id="toggle-create-user-btn" class="btn-solid-emerald-sm">+ Create Admin / Staff User</button>
+          </div>
+
+          <div id="team-kpi-strip" class="bento-kpi-four" aria-label="Platform Team Metrics"></div>
+
+          <!-- Create New Team User Bento Card -->
+          <div id="create-team-user-card" class="bento-card pad-card hidden">
+            <div class="space-between">
+              <span class="mono-eyebrow text-emerald">PROVISION NEW ADMIN / STAFF ACCOUNT</span>
+              <button type="button" id="close-create-user-btn" class="btn-outline-xs">Close</button>
+            </div>
+            <form id="create-team-user-form" class="form-stack mt-3">
+              <div class="grid-2-gap">
+                <div class="field-group">
+                  <label class="field-label" for="team-new-name">FULL NAME</label>
+                  <input id="team-new-name" type="text" required minlength="2" placeholder="e.g., Priya Sharma" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="team-new-email">LOGIN EMAIL</label>
+                  <input id="team-new-email" type="email" required placeholder="staff@nockbill.com" class="text-input compact" />
+                </div>
+              </div>
+              <div class="grid-3-gap">
+                <div class="field-group">
+                  <label class="field-label" for="team-new-phone">PHONE (OPTIONAL)</label>
+                  <input id="team-new-phone" type="tel" placeholder="+91 9876543210" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="team-new-role">ROLE</label>
+                  <select id="team-new-role" class="select-input compact">
+                    <option value="STAFF">STAFF (Sales / Support Operator)</option>
+                    <option value="ADMIN">ADMIN (Senior Portal Manager)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="team-new-password">INITIAL PASSWORD (MIN 8 CHARS)</label>
+                  <input id="team-new-password" type="password" required minlength="8" placeholder="StrongPass!2026" class="text-input compact" />
+                </div>
+              </div>
+              <div class="field-group">
+                <span class="field-label">MODULE PERMISSIONS</span>
+                <div id="team-new-perms-grid" class="perms-grid"></div>
+              </div>
+              <label class="checkbox-row">
+                <input id="team-new-totp" type="checkbox" />
+                <span>Require 6-digit TOTP Authenticator MFA for this user (shows setup secret once)</span>
+              </label>
+              <p id="team-create-feedback" class="feedback-line"></p>
+              <div id="team-totp-secret-banner" class="policy-card hidden"></div>
+              <button type="submit" class="btn-emerald-cta compact-cta">Create Team Operator</button>
+            </form>
+          </div>
+
+          <div class="split-grid-shops">
+            <!-- Left 5-col: Team Roster -->
+            <div class="bento-card queue-card">
+              <div class="card-head-block">
+                <div class="space-between">
+                  <h2 class="section-title">Portal Operators</h2>
+                  <span id="team-count-badge" class="mono-code text-muted tabular-nums">1 MEMBER</span>
+                </div>
+              </div>
+              <div id="team-users-list" class="scroll-list padded-list"></div>
+            </div>
+
+            <!-- Right 7-col: Selected Team User Editor / Permissions / Reset Password / Delete -->
+            <div id="team-user-inspector" class="inspector-stack">
+              <div class="bento-card pad-card">
+                <div class="empty-state">
+                  <p class="text-muted">Select an Admin or Staff operator on the left to edit permissions, reset password, deactivate, or delete.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- ========== TAB 4: SECURITY AUDIT LOG ========== -->
         <section id="tab-audit" class="tab-panel hidden">
           <div id="audit-kpi-strip" class="bento-kpi-four" aria-label="Security Audit Telemetry"></div>
@@ -571,16 +867,16 @@
         </div>
       </footer>
 
-      <!-- Mobile Fixed Bottom Navigation Bar -->
-      <nav class="mobile-bottom-nav" aria-label="Bottom Navigation">
-        <button type="button" class="bottom-nav-btn active" data-tab="tickets">
+      <!-- Mobile Fixed Bottom Navigation Bar (5 slots matching Stitch Mobile) -->
+      <nav class="mobile-bottom-nav mobile-bottom-nav-5" aria-label="Bottom Navigation">
+        <button type="button" class="bottom-nav-btn active" data-tab="tickets" data-perm="tickets">
           <svg class="icon-nav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
             <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
             <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
           </svg>
           <span>Inbox</span>
         </button>
-        <button type="button" class="bottom-nav-btn" data-tab="shops">
+        <button type="button" class="bottom-nav-btn" data-tab="shops" data-perm="shops">
           <svg class="icon-nav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
             <path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7" />
             <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
@@ -588,24 +884,75 @@
           </svg>
           <span>Shops</span>
         </button>
-        <button type="button" class="bottom-nav-btn" data-tab="products">
+        <button type="button" class="bottom-nav-btn" data-tab="revenue" data-perm="revenue">
           <svg class="icon-nav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <path d="m7.5 4.27 9 5.15" />
-            <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
-            <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-            <line x1="12" y1="22.08" x2="12" y2="12" />
+            <rect x="2" y="5" width="20" height="14" rx="2" />
+            <line x1="2" y1="10" x2="22" y2="10" />
           </svg>
-          <span>Products</span>
+          <span>Revenue</span>
         </button>
-        <button type="button" class="bottom-nav-btn" data-tab="audit">
+        <button type="button" class="bottom-nav-btn" data-tab="onboarding" data-perm="onboarding">
           <svg class="icon-nav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-            <path d="m9 12 2 2 4-4" />
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
           </svg>
-          <span>Audit</span>
+          <span>Health</span>
+        </button>
+        <button type="button" id="mobile-more-btn" class="bottom-nav-btn">
+          <svg class="icon-nav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <circle cx="12" cy="12" r="1.5" />
+            <circle cx="19" cy="12" r="1.5" />
+            <circle cx="5" cy="12" r="1.5" />
+          </svg>
+          <span>More</span>
         </button>
       </nav>
     </div>
+
+    <!-- Mobile More Sheet + Read-Only Shop Diagnostic Drawer -->
+    <div id="more-sheet-backdrop" class="drawer-backdrop hidden"></div>
+    <aside id="more-sheet" class="more-sheet hidden" aria-label="More Workspace Sections">
+      <div class="drawer-head">
+        <h2 class="section-title">More Modules</h2>
+        <button type="button" id="close-more-sheet-btn" class="icon-action-btn" aria-label="Close menu">
+          <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="drawer-body">
+        <button type="button" class="shop-dir-card more-nav-item" data-tab="products" data-perm="products">
+          <span>Master Product DB</span>
+          <span class="mono-code text-emerald">HSN / GST</span>
+        </button>
+        <button type="button" class="shop-dir-card more-nav-item" data-tab="team" data-perm="team">
+          <span>Admin Team &amp; RBAC</span>
+          <span class="mono-code text-cyan">USERS</span>
+        </button>
+        <button type="button" class="shop-dir-card more-nav-item" data-tab="audit" data-perm="audit">
+          <span>Security Audit Log</span>
+          <span class="mono-code text-muted">IMMUTABLE</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Time-Boxed Read-Only Support Impersonation Drawer -->
+    <div id="impersonate-backdrop" class="drawer-backdrop hidden"></div>
+    <aside id="impersonate-drawer" class="rules-drawer hidden" aria-label="Read-Only Shop Diagnostic Snapshot">
+      <div class="drawer-head">
+        <div>
+          <span class="badge badge-emerald">READ-ONLY • 15M AUDITED SESSION</span>
+          <h2 id="impersonate-title" class="section-title mt-1">Shop Snapshot</h2>
+        </div>
+        <button type="button" id="close-impersonate-btn" class="icon-action-btn" aria-label="Close read-only view">
+          <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div id="impersonate-body" class="drawer-body"></div>
+    </aside>
 
     <!-- Slide-Over Security Policy & Rate-Limit Rules Drawer -->
     <div id="rules-drawer-backdrop" class="drawer-backdrop hidden"></div>
@@ -654,6 +1001,7 @@
       </div>
     </aside>
 
+    <script src="/static/portal_views.js" defer></script>
     <script src="/static/app.js" defer></script>
   </body>
 </html>

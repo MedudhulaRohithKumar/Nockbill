@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useShop } from '../context/ShopContext';
+import api from '../api/client';
 import { getErrorMessage } from '../api';
 
 interface PlanData {
@@ -149,6 +150,94 @@ export const SubscriptionPaymentPage: React.FC = () => {
 
   const currentPlan = plansData[activePlanKey];
 
+  const convertedRef = useRef<boolean>(false);
+  const latestCheckoutRef = useRef<{
+    plan_id: string;
+    plan_name: string;
+    amount: number;
+    payment_method: string;
+  }>({
+    plan_id: currentPlan.id,
+    plan_name: currentPlan.title,
+    amount: currentPlan.total,
+    payment_method: paymentTab.toUpperCase(),
+  });
+
+  useEffect(() => {
+    latestCheckoutRef.current = {
+      plan_id: currentPlan.id,
+      plan_name: currentPlan.title,
+      amount: currentPlan.total,
+      payment_method: paymentTab.toUpperCase(),
+    };
+  }, [currentPlan.id, currentPlan.title, currentPlan.total, paymentTab]);
+
+  const sendCheckoutIntent = useCallback(
+    (
+      stage: 'VIEWED_PAYMENT_PAGE' | 'INITIATED_CHECKOUT' | 'EXITED_PAYMENT' | 'PAYMENT_FAILED',
+      exitReason?: string,
+      useKeepalive = false
+    ) => {
+      const snap = latestCheckoutRef.current;
+      const body = {
+        plan_id: snap.plan_id,
+        plan_name: snap.plan_name,
+        amount: snap.amount,
+        payment_method: snap.payment_method,
+        stage,
+        exit_reason: exitReason || null,
+      };
+      if (useKeepalive) {
+        try {
+          void fetch('/api/auth/checkout-intent', {
+            method: 'POST',
+            credentials: 'include',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+        } catch {
+          // Best-effort beacon on tab exit
+        }
+        return;
+      }
+      void api.post('/auth/checkout-intent', body).catch(() => undefined);
+    },
+    []
+  );
+
+  // Capture payment page visit + automatic drop-off when user exits without completing payment
+  useEffect(() => {
+    sendCheckoutIntent('VIEWED_PAYMENT_PAGE');
+    const handlePageHide = () => {
+      if (!convertedRef.current) {
+        sendCheckoutIntent('EXITED_PAYMENT', 'Closed or navigated away from payment page', true);
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      if (!convertedRef.current) {
+        sendCheckoutIntent('EXITED_PAYMENT', 'Left payment page before completing checkout', true);
+      }
+    };
+  }, [sendCheckoutIntent]);
+
+  const handleExitBeforePayment = async (reason: string) => {
+    if (!convertedRef.current) {
+      try {
+        await api.post('/auth/checkout-intent', {
+          ...latestCheckoutRef.current,
+          stage: 'EXITED_PAYMENT',
+          exit_reason: reason,
+        });
+      } catch {
+        // Proceed with logout even if telemetry fails
+      }
+    }
+    logout();
+  };
+
   const formatINR = (num: number) => {
     return '₹' + num.toLocaleString('en-IN', {
       minimumFractionDigits: 2,
@@ -188,6 +277,7 @@ export const SubscriptionPaymentPage: React.FC = () => {
   const handleTriggerActivation = async () => {
     setError(null);
     setIsProcessing(true);
+    sendCheckoutIntent('INITIATED_CHECKOUT');
 
     try {
       const isFreeTrial = activePlanKey === 'trial';
@@ -204,6 +294,7 @@ export const SubscriptionPaymentPage: React.FC = () => {
         payment_method: paymentTab.toUpperCase(),
         payment_ref: generatedRef,
       });
+      convertedRef.current = true;
 
       // Calculate future expiry date
       const futureDate = new Date();
@@ -224,7 +315,9 @@ export const SubscriptionPaymentPage: React.FC = () => {
       });
     } catch (err: any) {
       console.error('Subscription activation failed:', err);
-      setError(getErrorMessage(err, 'Failed to activate license. Please try again or switch to 1-Month Free Trial.'));
+      const errMsg = getErrorMessage(err, 'Failed to activate license. Please try again or switch to 1-Month Free Trial.');
+      setError(errMsg);
+      sendCheckoutIntent('PAYMENT_FAILED', errMsg);
     } finally {
       setIsProcessing(false);
     }
@@ -302,7 +395,7 @@ export const SubscriptionPaymentPage: React.FC = () => {
               Agro Manuals
             </button>
             <button
-              onClick={() => logout()}
+              onClick={() => void handleExitBeforePayment('Clicked Switch Outlet on payment page')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800/80 hover:bg-slate-700/80 text-slate-200 rounded-lg border border-slate-700/70 transition"
               type="button"
             >
@@ -312,7 +405,7 @@ export const SubscriptionPaymentPage: React.FC = () => {
               <span className="hidden sm:inline">Switch Outlet</span>
             </button>
             <button
-              onClick={() => logout()}
+              onClick={() => void handleExitBeforePayment('Clicked Exit on payment page')}
               className="inline-flex items-center gap-1 px-3 py-1.5 text-rose-300 hover:text-rose-200 bg-rose-950/30 hover:bg-rose-950/60 border border-rose-800/40 rounded-lg transition"
               title="Log Out Session"
               type="button"

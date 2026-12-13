@@ -185,11 +185,22 @@ def reset_all_lockouts() -> None:
     _DEFAULT_DEV_LOCK.clear()
 
 
-def create_admin_token(cfg: AdminSettings, owner_email: str) -> str:
+_ALLOWED_ADMIN_ROLES = {"PLATFORM_OWNER", "ADMIN", "STAFF"}
+
+
+def create_admin_token(
+    cfg: AdminSettings,
+    owner_email: str,
+    *,
+    role: str = "PLATFORM_OWNER",
+    user_id: Optional[int] = None,
+) -> str:
     now = datetime.now(timezone.utc)
+    clean_role = role if role in _ALLOWED_ADMIN_ROLES else "STAFF"
     payload = {
         "sub": owner_email,
-        "role": "PLATFORM_OWNER",
+        "role": clean_role,
+        "uid": user_id,
         "aud": _TOKEN_AUDIENCE,
         "iat": now,
         "exp": now + timedelta(minutes=max(5, int(cfg.admin_session_minutes or 30))),
@@ -197,7 +208,7 @@ def create_admin_token(cfg: AdminSettings, owner_email: str) -> str:
     return jwt.encode(payload, cfg.admin_jwt_secret, algorithm=cfg.admin_algorithm)
 
 
-def decode_admin_token(token: str, cfg: AdminSettings) -> Dict[str, str]:
+def decode_admin_token(token: str, cfg: AdminSettings) -> Dict[str, object]:
     try:
         decoded = jwt.decode(
             token,
@@ -205,9 +216,14 @@ def decode_admin_token(token: str, cfg: AdminSettings) -> Dict[str, str]:
             algorithms=[cfg.admin_algorithm],
             audience=_TOKEN_AUDIENCE,
         )
-        if decoded.get("role") != "PLATFORM_OWNER" or not decoded.get("sub"):
+        role = str(decoded.get("role") or "")
+        if role not in _ALLOWED_ADMIN_ROLES or not decoded.get("sub"):
             raise HTTPException(status_code=401, detail="Invalid owner session token.")
-        return {"email": str(decoded["sub"]), "role": "PLATFORM_OWNER"}
+        return {
+            "email": str(decoded["sub"]),
+            "role": role,
+            "user_id": decoded.get("uid"),
+        }
     except (PyJWTError, InvalidTokenError):
         raise HTTPException(status_code=401, detail="Owner session expired or invalid.")
 

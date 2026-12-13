@@ -20,7 +20,10 @@
     },
   ];
 
+  const ALL_TABS = ['tickets', 'shops', 'revenue', 'onboarding', 'products', 'team', 'audit'];
+
   const state = {
+    actor: null,
     overview: null,
     tickets: [],
     shops: [],
@@ -178,15 +181,31 @@
     return cell;
   }
 
+  function hasPermission(perm) {
+    if (!state.actor) return false;
+    if (state.actor.role === 'PLATFORM_OWNER') return true;
+    return Array.isArray(state.actor.permissions) && state.actor.permissions.includes(perm);
+  }
+
+  function applyRbacNavigation() {
+    document.querySelectorAll('[data-perm]').forEach((node) => {
+      const perm = node.getAttribute('data-perm');
+      node.classList.toggle('hidden', Boolean(perm && !hasPermission(perm)));
+    });
+    if (!hasPermission(state.activeTab)) {
+      const firstAllowed = ALL_TABS.find((t) => hasPermission(t)) || 'tickets';
+      switchTab(firstAllowed);
+    }
+  }
+
   function switchTab(target) {
-    const validTabs = ['tickets', 'shops', 'products', 'audit'];
-    if (!validTabs.includes(target)) return;
+    if (!ALL_TABS.includes(target) || (state.actor && !hasPermission(target))) return;
     state.activeTab = target;
 
     document.querySelectorAll('.nav-tab, .mobile-pill-tab, .bottom-nav-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-tab') === target);
     });
-    for (const name of validTabs) {
+    for (const name of ALL_TABS) {
       const panel = el(`tab-${name}`);
       if (panel) panel.classList.toggle('hidden', name !== target);
     }
@@ -198,14 +217,18 @@
   }
 
   function showLogin() {
+    state.actor = null;
     el('login-screen').classList.remove('hidden');
     el('portal-screen').classList.add('hidden');
   }
 
   function showPortal(me) {
+    state.actor = me;
     el('login-screen').classList.add('hidden');
     el('portal-screen').classList.remove('hidden');
-    el('owner-identity-pill').textContent = `${me.name || me.email} • ${me.totp_required ? 'TOTP MFA' : 'DEV SESSION'}`;
+    const roleTag = me.role === 'PLATFORM_OWNER' ? 'OWNER' : (me.role || 'STAFF');
+    el('owner-identity-pill').textContent = `${me.name || me.email} • ${roleTag}`;
+    applyRbacNavigation();
   }
 
   async function checkSession() {
@@ -292,6 +315,7 @@
   }
 
   async function loadTickets() {
+    if (!hasPermission('tickets')) return;
     const params = new URLSearchParams();
     const search = el('ticket-search').value.trim();
     const status = el('ticket-status-filter').value;
@@ -587,6 +611,7 @@
   }
 
   async function loadShops() {
+    if (!hasPermission('shops')) return;
     const search = el('shop-search').value.trim();
     const qs = search ? `?search=${encodeURIComponent(search)}` : '';
     const data = await apiRequest(`/shops${qs}`);
@@ -726,6 +751,7 @@
 
   /* ==================== TAB 3: MASTER PRODUCT DB ==================== */
   async function loadProducts() {
+    if (!hasPermission('products')) return;
     const params = new URLSearchParams();
     const search = el('product-search').value.trim();
     if (search) params.set('search', search);
@@ -903,6 +929,7 @@
   }
 
   async function loadAuditLogs() {
+    if (!hasPermission('audit')) return;
     const data = await apiRequest('/audit-logs?limit=150');
     state.auditLogs = data.logs || [];
     renderAuditKpis();
@@ -1021,9 +1048,39 @@
     container.appendChild(payloadSec);
   }
 
+  const portalViews = window.NockBillPortalViews.createPortalViews({
+    el,
+    apiRequest,
+    clearChildren,
+    makeEl,
+    isSafeHref,
+    badgeClass,
+    formatInr,
+    formatCompactInr,
+    formatDate,
+    formatShortDate,
+    buildKpiTile,
+    buildMetaBox,
+    buildMetaCell,
+    syncPillGroup,
+    switchTab,
+    hasPermission,
+    getCurrentActor: () => state.actor,
+    refreshAll,
+  });
+
   /* ==================== GLOBAL REFRESH & EVENT WIRING ==================== */
   async function refreshAll() {
-    await Promise.all([loadOverview(), loadTickets(), loadShops(), loadProducts(), loadAuditLogs()]);
+    await Promise.all([
+      loadOverview(),
+      loadTickets(),
+      loadShops(),
+      loadProducts(),
+      loadAuditLogs(),
+      portalViews.loadRevenue(),
+      portalViews.loadOnboarding(),
+      portalViews.loadTeam(),
+    ]);
   }
 
   function sanitizeDigitsInput(inputEl) {
@@ -1200,8 +1257,15 @@
     el('open-rules-drawer-btn').addEventListener('click', () => setDrawerOpen(true));
     el('close-rules-drawer-btn').addEventListener('click', () => setDrawerOpen(false));
     el('rules-drawer-backdrop').addEventListener('click', () => setDrawerOpen(false));
+    portalViews.wireExtendedEvents();
     document.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape') setDrawerOpen(false);
+      if (ev.key === 'Escape') {
+        setDrawerOpen(false);
+        el('impersonate-backdrop').classList.add('hidden');
+        el('impersonate-drawer').classList.add('hidden');
+        el('more-sheet-backdrop').classList.add('hidden');
+        el('more-sheet').classList.add('hidden');
+      }
     });
   }
 

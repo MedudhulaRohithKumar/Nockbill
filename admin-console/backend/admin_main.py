@@ -35,6 +35,7 @@ if _MAIN_BACKEND_DIR.exists() and str(_MAIN_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_MAIN_BACKEND_DIR))
 
 from app.models.models import (  # noqa: E402
+    PlatformAdminUser,
     PlatformAuditLog,
     Product,
     Sale,
@@ -44,6 +45,11 @@ from app.models.models import (  # noqa: E402
     User,
 )
 from admin_config import AdminSettings, admin_settings  # noqa: E402
+from admin_extensions import (  # noqa: E402
+    ALL_ADMIN_PERMISSIONS,
+    parse_permissions,
+    register_admin_extension_routes,
+)
 from admin_security import (  # noqa: E402
     AdminSecurityHeadersMiddleware,
     check_login_lockout,
@@ -217,7 +223,10 @@ def create_admin_app(
         finally:
             db.close()
 
-    def require_owner(request: Request) -> Dict[str, str]:
+    def require_owner(
+        request: Request,
+        db: Session = Depends(get_admin_db),
+    ) -> Dict[str, Any]:
         enforce_network_edge_gates(request, active_cfg)
         token = request.cookies.get(active_cfg.admin_cookie_name)
         if not token:
@@ -226,7 +235,39 @@ def create_admin_app(
                 token = auth_header[7:].strip()
         if not token:
             raise HTTPException(status_code=401, detail="Owner authentication required.")
-        return decode_admin_token(token, active_cfg)
+        decoded = decode_admin_token(token, active_cfg)
+        if decoded["role"] == "PLATFORM_OWNER":
+            return {
+                "email": str(decoded["email"]),
+                "name": active_cfg.admin_owner_name,
+                "role": "PLATFORM_OWNER",
+                "user_id": None,
+                "permissions": list(ALL_ADMIN_PERMISSIONS),
+            }
+        staff = (
+            db.query(PlatformAdminUser)
+            .filter(func.lower(PlatformAdminUser.email) == str(decoded["email"]).lower())
+            .first()
+        )
+        if staff is None or not bool(staff.is_active):
+            raise HTTPException(status_code=401, detail="Admin operator account is inactive or removed.")
+        return {
+            "email": staff.email,
+            "name": staff.full_name,
+            "role": staff.role,
+            "user_id": staff.id,
+            "permissions": parse_permissions(staff.permissions),
+        }
+
+    def require_permission(permission: str) -> Callable:
+        def _checker(actor: Dict[str, Any] = Depends(require_owner)) -> Dict[str, Any]:
+            if actor["role"] == "PLATFORM_OWNER":
+                return actor
+            if permission not in (actor.get("permissions") or []):
+                raise HTTPException(status_code=403, detail=f"Missing required permission: {permission}.")
+            return actor
+
+        return _checker
 
     docs_enabled = bool(active_cfg.debug and not active_cfg.is_production)
     app = FastAPI(
@@ -244,7 +285,7 @@ def create_admin_app(
             CORSMiddleware,
             allow_origins=cors_list,
             allow_credentials=True,
-            allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+            allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["Content-Type", "Authorization", "X-Admin-Edge-Secret"],
         )
 
@@ -272,12 +313,64 @@ def create_admin_app(
 
         expected_email = active_cfg.admin_owner_email.strip().lower()
         email_ok = hmac.compare_digest(email_in, expected_email)
-        pw_ok = verify_owner_password(payload.password, active_cfg.admin_owner_password_hash)
 
-        totp_secret = (active_cfg.admin_totp_secret or "").strip()
-        totp_ok = True if not totp_secret else verify_totp_code(totp_secret, payload.totp_code)
+        if email_ok:
+            pw_ok = verify_owner_password(payload.password, active_cfg.admin_owner_password_hash)
+            totp_secret = (active_cfg.admin_totp_secret or "").strip()
+            totp_ok = True if not totp_secret else verify_totp_code(totp_secret, payload.totp_code)
+            if not (pw_ok and totp_ok):
+                record_failed_login(bucket)
+                record_platform_audit(
+                    db,
+                    admin_identity=email_in,
+                    action=_LOGIN_ACTION_FAIL,
+                    target_type="OwnerSession",
+                    ip_address=client_ip,
+                    reason="Invalid credentials or TOTP code",
+                )
+                db.commit()
+                raise HTTPException(status_code=401, detail="Invalid owner credentials or authenticator code.")
 
-        if not (email_ok and pw_ok and totp_ok):
+            clear_failed_logins(bucket)
+            token = create_admin_token(active_cfg, expected_email, role="PLATFORM_OWNER")
+            response.set_cookie(
+                key=active_cfg.admin_cookie_name,
+                value=token,
+                httponly=True,
+                secure=active_cfg.is_production,
+                samesite="strict",
+                max_age=max(300, int(active_cfg.admin_session_minutes or 30) * 60),
+                path="/",
+            )
+            record_platform_audit(
+                db,
+                admin_identity=expected_email,
+                action=_LOGIN_ACTION_OK,
+                target_type="OwnerSession",
+                ip_address=client_ip,
+                details="Verified Platform Owner session issued",
+            )
+            db.commit()
+            return {
+                "authenticated": True,
+                "email": expected_email,
+                "name": active_cfg.admin_owner_name,
+                "role": "PLATFORM_OWNER",
+                "permissions": list(ALL_ADMIN_PERMISSIONS),
+                "totp_enforced": bool(totp_secret),
+            }
+
+        # Delegated Admin / Staff login
+        staff_user = (
+            db.query(PlatformAdminUser)
+            .filter(func.lower(PlatformAdminUser.email) == email_in)
+            .first()
+        )
+        staff_pw_ok = bool(staff_user and staff_user.is_active and verify_owner_password(payload.password, staff_user.password_hash))
+        staff_totp = (staff_user.totp_secret or "").strip() if staff_user else ""
+        staff_totp_ok = True if not staff_totp else verify_totp_code(staff_totp, payload.totp_code)
+
+        if not (staff_user and staff_pw_ok and staff_totp_ok):
             record_failed_login(bucket)
             record_platform_audit(
                 db,
@@ -285,13 +378,14 @@ def create_admin_app(
                 action=_LOGIN_ACTION_FAIL,
                 target_type="OwnerSession",
                 ip_address=client_ip,
-                reason="Invalid credentials or TOTP code",
+                reason="Invalid credentials, inactive user, or TOTP code",
             )
             db.commit()
-            raise HTTPException(status_code=401, detail="Invalid owner credentials or authenticator code.")
+            raise HTTPException(status_code=401, detail="Invalid credentials or authenticator code.")
 
         clear_failed_logins(bucket)
-        token = create_admin_token(active_cfg, expected_email)
+        staff_user.last_login_at = datetime.now(timezone.utc)
+        token = create_admin_token(active_cfg, staff_user.email, role=staff_user.role, user_id=staff_user.id)
         response.set_cookie(
             key=active_cfg.admin_cookie_name,
             value=token,
@@ -303,19 +397,21 @@ def create_admin_app(
         )
         record_platform_audit(
             db,
-            admin_identity=expected_email,
+            admin_identity=staff_user.email,
             action=_LOGIN_ACTION_OK,
-            target_type="OwnerSession",
+            target_type="PlatformAdminUser",
+            target_id=str(staff_user.id),
             ip_address=client_ip,
-            details="Verified Platform Owner session issued",
+            details=f"Verified {staff_user.role} session issued",
         )
         db.commit()
         return {
             "authenticated": True,
-            "email": expected_email,
-            "name": active_cfg.admin_owner_name,
-            "role": "PLATFORM_OWNER",
-            "totp_enforced": bool(totp_secret),
+            "email": staff_user.email,
+            "name": staff_user.full_name,
+            "role": staff_user.role,
+            "permissions": parse_permissions(staff_user.permissions),
+            "totp_enforced": bool(staff_totp),
         }
 
     @app.post(f"{_ADMIN_API_PREFIX}/auth/logout")
@@ -344,12 +440,13 @@ def create_admin_app(
         return {"logged_out": True}
 
     @app.get(f"{_ADMIN_API_PREFIX}/auth/me")
-    def owner_me(owner: Dict[str, str] = Depends(require_owner)):
+    def owner_me(owner: Dict[str, Any] = Depends(require_owner)):
         return {
             "authenticated": True,
             "email": owner["email"],
-            "name": active_cfg.admin_owner_name,
+            "name": owner["name"],
             "role": owner["role"],
+            "permissions": owner["permissions"],
             "totp_required": bool((active_cfg.admin_totp_secret or "").strip()),
         }
 
@@ -389,7 +486,7 @@ def create_admin_app(
         priority: Optional[str] = Query(default=None),
         search: Optional[str] = Query(default=None, max_length=120),
         db: Session = Depends(get_admin_db),
-        _owner: Dict[str, str] = Depends(require_owner),
+        _owner: Dict[str, Any] = Depends(require_permission("tickets")),
     ):
         tickets = (
             db.query(SupportTicket)
@@ -423,7 +520,7 @@ def create_admin_app(
     def admin_get_ticket_detail(
         ticket_id: int,
         db: Session = Depends(get_admin_db),
-        _owner: Dict[str, str] = Depends(require_owner),
+        _owner: Dict[str, Any] = Depends(require_permission("tickets")),
     ):
         ticket = (
             db.query(SupportTicket)
@@ -472,7 +569,7 @@ def create_admin_app(
         payload: AdminTicketReplyRequest,
         request: Request,
         db: Session = Depends(get_admin_db),
-        owner: Dict[str, str] = Depends(require_owner),
+        owner: Dict[str, Any] = Depends(require_permission("tickets")),
     ):
         ticket = (
             db.query(SupportTicket)
@@ -493,7 +590,7 @@ def create_admin_app(
                 ticket_id=ticket.id,
                 shop_id=ticket.shop_id,
                 sender_type="PLATFORM_ADMIN",
-                sender_name=active_cfg.admin_owner_name,
+                sender_name=owner.get("name") or active_cfg.admin_owner_name,
                 message=msg_text,
                 is_internal_note=bool(payload.is_internal_note),
             )
@@ -531,7 +628,7 @@ def create_admin_app(
         payload: AdminTicketUpdateRequest,
         request: Request,
         db: Session = Depends(get_admin_db),
-        owner: Dict[str, str] = Depends(require_owner),
+        owner: Dict[str, Any] = Depends(require_permission("tickets")),
     ):
         ticket = (
             db.query(SupportTicket)
@@ -574,7 +671,7 @@ def create_admin_app(
     def admin_list_shops(
         search: Optional[str] = Query(default=None, max_length=120),
         db: Session = Depends(get_admin_db),
-        _owner: Dict[str, str] = Depends(require_owner),
+        _owner: Dict[str, Any] = Depends(require_permission("shops")),
     ):
         shops = db.query(ShopSettings).order_by(ShopSettings.id.desc()).all()
         users = db.query(User).all()
@@ -640,7 +737,7 @@ def create_admin_app(
         payload: AdminSubscriptionUpdateRequest,
         request: Request,
         db: Session = Depends(get_admin_db),
-        owner: Dict[str, str] = Depends(require_owner),
+        owner: Dict[str, Any] = Depends(require_permission("shops")),
     ):
         totp_secret = (active_cfg.admin_totp_secret or "").strip()
         if totp_secret and not verify_totp_code(totp_secret, payload.totp_code):
@@ -694,7 +791,7 @@ def create_admin_app(
     def admin_get_audit_logs(
         limit: int = Query(default=100, ge=1, le=500),
         db: Session = Depends(get_admin_db),
-        _owner: Dict[str, str] = Depends(require_owner),
+        _owner: Dict[str, Any] = Depends(require_permission("audit")),
     ):
         logs = (
             db.query(PlatformAuditLog)
@@ -726,7 +823,7 @@ def create_admin_app(
         category: Optional[str] = Query(default=None, max_length=60),
         status_filter: Optional[str] = Query(default=None, alias="status", max_length=30),
         db: Session = Depends(get_admin_db),
-        _owner: Dict[str, str] = Depends(require_owner),
+        _owner: Dict[str, Any] = Depends(require_permission("products")),
     ):
         rows = (
             db.query(Product)
@@ -842,7 +939,7 @@ def create_admin_app(
         payload: AdminProductSpecUpdateRequest,
         request: Request,
         db: Session = Depends(get_admin_db),
-        owner: Dict[str, str] = Depends(require_owner),
+        owner: Dict[str, Any] = Depends(require_permission("products")),
     ):
         product = db.query(Product).filter(Product.id == product_id).first()
         if product is None:
@@ -893,6 +990,13 @@ def create_admin_app(
             "gst_rate": float(Decimal(str(product.gst_rate or 0)).quantize(Decimal("0.01"))),
             "category": product.category,
         }
+
+    register_admin_extension_routes(
+        app,
+        get_admin_db=get_admin_db,
+        require_permission=require_permission,
+        active_cfg=active_cfg,
+    )
 
     if _ADMIN_FRONTEND_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(_ADMIN_FRONTEND_DIR)), name="admin_static")

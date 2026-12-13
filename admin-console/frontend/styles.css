@@ -1675,4 +1675,174 @@ body {
   .split-grid-audit {
     grid-template-columns: 5fr 7fr;
   }
+  .split-grid-revenue {
+    grid-template-columns: 7fr 5fr;
+  }
+  .funnel-grid-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .grid-3-gap {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* ==================== REVENUE, ONBOARDING & TEAM RBAC ==================== */
+.page-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.page-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.split-grid-revenue {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.funnel-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.funnel-stage-card {
+  border-radius: 10px;
+  background: var(--surface-lowest);
+  border: 1px solid var(--border);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.funnel-count {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.dunning-card {
+  border-radius: 11px;
+  background: var(--surface-low);
+  border: 1px solid var(--border);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.dunning-card.exited {
+  border-left: 3px solid var(--warn);
+}
+
+.dunning-card.failed {
+  border-left: 3px solid var(--danger-solid);
+}
+
+.dunning-card.converted {
+  border-left: 3px solid var(--primary);
+}
+
+.followup-inline-form {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.grid-3-gap {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.perms-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface-lowest);
+  border: 1px solid var(--border);
+}
+
+.chart-box {
+  border-radius: 10px;
+  background: var(--surface-lowest);
+  border: 1px solid var(--border);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.volume-svg {
+  width: 100%;
+  height: 112px;
+  display: block;
+}
+
+.mobile-bottom-nav-5 {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.more-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  border-radius: 16px 16px 0 0;
+  box-shadow: 0 -20px 50px rgba(0, 0, 0, 0.65);
+  max-height: 70dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.desktop-nav {
+  flex-wrap: wrap;
+}
+.desktop-nav .nav-tab {
+  padding: 6px 11px;
+  font-size: 12.5px;
+}
+
+@media (min-width: 640px) {
+  .perms-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .followup-inline-form {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (min-width: 1024px) {
+  .split-grid-revenue {
+    grid-template-columns: 7fr 5fr;
+  }
+  .funnel-grid-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .grid-3-gap {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .perms-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }

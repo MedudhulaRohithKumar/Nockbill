@@ -725,4 +725,90 @@ class PlatformAuditLog(Base):
     created_at = Column(DateTime, default=_utc_now, nullable=False, index=True)
 
 
+class PlatformAdminUser(Base):
+    """Delegated Admin & Staff operators created by the Platform Owner inside the isolated Admin Portal."""
+    __tablename__ = "platform_admin_users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String(150), unique=True, nullable=False, index=True)
+    full_name = Column(String(150), nullable=False)
+    phone = Column(String(30), nullable=True)
+    role = Column(String(30), nullable=False, default="STAFF")  # ADMIN | STAFF
+    password_hash = Column(String(255), nullable=False)
+    totp_secret = Column(String(64), nullable=True)
+    permissions = Column(Text, nullable=False, default="[]")  # JSON list of module keys
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_by = Column(String(150), nullable=True)
+    last_login_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+
+
+class PaymentCheckoutLead(Base):
+    """Captures real users who reached the Subscription Payment page and exited or failed before completing payment."""
+    __tablename__ = "payment_checkout_leads"
+
+    id = Column(Integer, primary_key=True, index=True)
+    shop_id = Column(Integer, ForeignKey("shop_settings.id"), nullable=False, index=True)
+    user_id = Column(Integer, nullable=True, index=True)
+    shop_name = Column(String(200), nullable=False)
+    contact_name = Column(String(150), nullable=False)
+    phone = Column(String(30), nullable=True)
+    email = Column(String(150), nullable=True)
+    city = Column(String(100), nullable=True)
+    state = Column(String(100), nullable=True)
+    gstin = Column(String(30), nullable=True)
+    plan_id = Column(String(80), nullable=True)
+    plan_name = Column(String(150), nullable=True)
+    plan_amount = Column(Numeric(12, 2), nullable=False, default=0)
+    payment_method = Column(String(40), nullable=True)
+    stage = Column(String(40), nullable=False, default="VIEWED_PAYMENT_PAGE", index=True)
+    exit_reason = Column(String(300), nullable=True)
+    followup_status = Column(String(30), nullable=False, default="NEW", index=True)
+    assigned_staff_email = Column(String(150), nullable=True)
+    followup_notes = Column(Text, nullable=True)
+    last_contacted_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False, index=True)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+
+    __table_args__ = (
+        Index("ix_payment_lead_shop_stage", "shop_id", "stage"),
+    )
+
+
+class PlatformPromoCode(Base):
+    """Real platform subscription promo / referral codes managed in the Admin Portal."""
+    __tablename__ = "platform_promo_codes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(40), unique=True, nullable=False, index=True)
+    discount_type = Column(String(20), nullable=False, default="PERCENT")  # PERCENT | FLAT
+    discount_value = Column(Numeric(10, 2), nullable=False, default=0)
+    max_redemptions = Column(Integer, nullable=True)
+    redemptions_count = Column(Integer, nullable=False, default=0)
+    attributed_revenue = Column(Numeric(12, 2), nullable=False, default=0)
+    is_active = Column(Boolean, nullable=False, default=True)
+    expires_at = Column(DateTime, nullable=True)
+    created_by = Column(String(150), nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+
+
+class SubscriptionPaymentRecord(Base):
+    """Real subscription payment ledger for live MRR, 18% GST collection, and gateway reconciliation."""
+    __tablename__ = "subscription_payment_records"
+
+    id = Column(Integer, primary_key=True, index=True)
+    shop_id = Column(Integer, ForeignKey("shop_settings.id"), nullable=False, index=True)
+    plan_name = Column(String(150), nullable=False)
+    base_amount = Column(Numeric(12, 2), nullable=False, default=0)
+    gst_amount = Column(Numeric(12, 2), nullable=False, default=0)
+    total_amount = Column(Numeric(12, 2), nullable=False, default=0)
+    gateway = Column(String(40), nullable=False, default="UPI")
+    payment_ref = Column(String(120), unique=True, nullable=True)
+    status = Column(String(30), nullable=False, default="CAPTURED", index=True)
+    promo_code = Column(String(40), nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False, index=True)
+
+
+
 
