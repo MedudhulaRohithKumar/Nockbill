@@ -36,6 +36,7 @@ if _MAIN_BACKEND_DIR.exists() and str(_MAIN_BACKEND_DIR) not in sys.path:
 
 from app.models.models import (  # noqa: E402
     PlatformAuditLog,
+    Product,
     Sale,
     ShopSettings,
     SupportTicket,
@@ -60,6 +61,7 @@ from admin_security import (  # noqa: E402
 _ALLOWED_SUBSCRIPTION_STATUSES = {"ACTIVE", "TRIAL", "PENDING", "EXPIRED", "SUSPENDED", "CANCELLED"}
 _ALLOWED_TICKET_STATUSES = {"OPEN", "IN_PROGRESS", "WAITING_ON_CUSTOMER", "RESOLVED", "CLOSED"}
 _ALLOWED_TICKET_PRIORITIES = {"LOW", "MEDIUM", "HIGH", "URGENT"}
+_FORM_O_CATEGORIES = {"FERTILIZER", "PESTICIDE", "INSECTICIDE", "FUNGICIDE", "HERBICIDE", "BIO-FERTILIZER"}
 _ADMIN_API_PREFIX = "/admin-api"
 _LOGIN_ACTION_FAIL = "OWNER_LOGIN_FAILED"
 _LOGIN_ACTION_OK = "OWNER_LOGIN"
@@ -88,6 +90,14 @@ class AdminSubscriptionUpdateRequest(BaseModel):
     subscription_expires_at: Optional[str] = Field(default=None, max_length=40)
     reason: str = Field(..., min_length=4, max_length=300)
     totp_code: Optional[str] = Field(default=None, max_length=12)
+
+
+class AdminProductSpecUpdateRequest(BaseModel):
+    hsn_code: Optional[str] = Field(default=None, max_length=50)
+    gst_rate: Optional[Decimal] = Field(default=None, ge=Decimal("0"), le=Decimal("28"))
+    category: Optional[str] = Field(default=None, max_length=100)
+    sync_matching: bool = False
+    reason: Optional[str] = Field(default=None, max_length=300)
 
 
 def _to_iso(dt: Optional[datetime]) -> Optional[str]:
@@ -708,6 +718,180 @@ def create_admin_app(
                 }
                 for row in logs
             ]
+        }
+
+    @app.get(f"{_ADMIN_API_PREFIX}/products")
+    def admin_list_master_products(
+        search: Optional[str] = Query(default=None, max_length=120),
+        category: Optional[str] = Query(default=None, max_length=60),
+        status_filter: Optional[str] = Query(default=None, alias="status", max_length=30),
+        db: Session = Depends(get_admin_db),
+        _owner: Dict[str, str] = Depends(require_owner),
+    ):
+        rows = (
+            db.query(Product)
+            .filter(Product.is_active == True)  # noqa: E712
+            .order_by(Product.id.desc())
+            .all()
+        )
+        groups: Dict[tuple, Dict[str, Any]] = {}
+        for p in rows:
+            clean_name = (p.product_name or "").strip()
+            clean_cat = (p.category or "General").strip()
+            clean_hsn = (p.hsn_code or "").strip()
+            key = (clean_name.lower(), clean_hsn, clean_cat.lower())
+            if key not in groups:
+                groups[key] = {
+                    "product_id": p.id,
+                    "sku_code": p.product_code or f"PRD-{p.id}",
+                    "product_name": clean_name,
+                    "company_name": (p.company_name or "").strip() or "-",
+                    "trade_name": (p.trade_name or "").strip() or "-",
+                    "category": clean_cat,
+                    "hsn_code": clean_hsn,
+                    "gst_rate": float(Decimal(str(p.gst_rate or 0)).quantize(Decimal("0.01"))),
+                    "barcode": (p.barcode or "").strip() or "-",
+                    "unit": (p.unit or "Units").strip(),
+                    "shop_ids": set(),
+                    "prices": [],
+                    "total_stock": Decimal("0"),
+                    "batch_tracked": False,
+                }
+            g = groups[key]
+            g["shop_ids"].add(p.shop_id)
+            if p.selling_price is not None:
+                g["prices"].append(Decimal(str(p.selling_price)))
+            g["total_stock"] += Decimal(str(p.current_stock or 0))
+            if p.batch_number or p.expiry_date:
+                g["batch_tracked"] = True
+
+        master_items = []
+        verified_count = 0
+        pending_count = 0
+        form_o_count = 0
+        for g in groups.values():
+            hsn_digits = "".join(ch for ch in g["hsn_code"] if ch.isdigit())
+            is_verified = 4 <= len(hsn_digits) <= 8
+            is_form_o = g["category"].upper() in _FORM_O_CATEGORIES
+            if is_verified:
+                verified_count += 1
+            else:
+                pending_count += 1
+            if is_form_o:
+                form_o_count += 1
+            avg_price = (
+                (sum(g["prices"], Decimal("0")) / Decimal(len(g["prices"]))).quantize(Decimal("0.01"))
+                if g["prices"]
+                else Decimal("0.00")
+            )
+            master_items.append(
+                {
+                    "product_id": g["product_id"],
+                    "sku_code": g["sku_code"],
+                    "product_name": g["product_name"],
+                    "company_name": g["company_name"],
+                    "trade_name": g["trade_name"],
+                    "category": g["category"],
+                    "hsn_code": g["hsn_code"] or "-",
+                    "gst_rate": g["gst_rate"],
+                    "barcode": g["barcode"],
+                    "unit": g["unit"],
+                    "status": "VERIFIED" if is_verified else "PENDING",
+                    "form_o_regulated": is_form_o,
+                    "batch_tracked": g["batch_tracked"],
+                    "shop_adoption": len(g["shop_ids"]),
+                    "avg_mrp": float(avg_price),
+                    "total_stock": float(g["total_stock"].quantize(Decimal("0.01"))),
+                }
+            )
+
+        filtered = master_items
+        if category and category.strip().upper() != "ALL":
+            cat_q = category.strip().lower()
+            filtered = [item for item in filtered if cat_q in item["category"].lower()]
+        if status_filter and status_filter.strip().upper() != "ALL":
+            st_q = status_filter.strip().upper()
+            filtered = [item for item in filtered if item["status"] == st_q]
+        if search and search.strip():
+            q = search.strip().lower()
+            filtered = [
+                item
+                for item in filtered
+                if q in item["product_name"].lower()
+                or q in item["sku_code"].lower()
+                or q in item["hsn_code"].lower()
+                or q in item["barcode"].lower()
+                or q in item["company_name"].lower()
+                or q in item["category"].lower()
+            ]
+
+        return {
+            "total": len(filtered),
+            "summary": {
+                "total_master_skus": len(master_items),
+                "verified_hsn_count": verified_count,
+                "pending_hsn_count": pending_count,
+                "form_o_count": form_o_count,
+            },
+            "products": filtered[:250],
+        }
+
+    @app.patch(f"{_ADMIN_API_PREFIX}/products/{{product_id}}")
+    def admin_update_master_product(
+        product_id: int,
+        payload: AdminProductSpecUpdateRequest,
+        request: Request,
+        db: Session = Depends(get_admin_db),
+        owner: Dict[str, str] = Depends(require_owner),
+    ):
+        product = db.query(Product).filter(Product.id == product_id).first()
+        if product is None:
+            raise HTTPException(status_code=404, detail="Product SKU not found.")
+
+        targets = [product]
+        if payload.sync_matching and product.product_name:
+            targets = (
+                db.query(Product)
+                .filter(func.lower(Product.product_name) == product.product_name.strip().lower())
+                .all()
+            )
+
+        changes = []
+        for target in targets:
+            if payload.hsn_code is not None:
+                target.hsn_code = payload.hsn_code.strip()
+            if payload.gst_rate is not None:
+                target.gst_rate = payload.gst_rate
+            if payload.category is not None and payload.category.strip():
+                target.category = payload.category.strip()
+
+        if payload.hsn_code is not None:
+            changes.append(f"hsn={payload.hsn_code.strip()}")
+        if payload.gst_rate is not None:
+            changes.append(f"gst={payload.gst_rate}%")
+        if payload.category is not None and payload.category.strip():
+            changes.append(f"category={payload.category.strip()}")
+
+        record_platform_audit(
+            db,
+            admin_identity=owner["email"],
+            action="MASTER_PRODUCT_SYNC" if payload.sync_matching else "MASTER_PRODUCT_UPDATE",
+            target_type="Product",
+            target_id=str(product.id),
+            shop_id=product.shop_id,
+            ip_address=extract_client_ip(request),
+            reason=(payload.reason or "Master catalog compliance standardization").strip(),
+            details=f"updated_rows={len(targets)}; " + ", ".join(changes),
+        )
+        db.commit()
+        return {
+            "success": True,
+            "product_id": product.id,
+            "product_name": product.product_name,
+            "updated_count": len(targets),
+            "hsn_code": product.hsn_code,
+            "gst_rate": float(Decimal(str(product.gst_rate or 0)).quantize(Decimal("0.01"))),
+            "category": product.category,
         }
 
     if _ADMIN_FRONTEND_DIR.exists():

@@ -4,155 +4,655 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex, nofollow" />
-    <title>NockBill Platform Owner Control Plane</title>
+    <meta name="theme-color" content="#0b1210" />
+    <title>NockBill — Owner Control Plane</title>
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
-    <div id="login-screen" class="login-shell">
-      <div class="login-card">
-        <div class="brand-row">
-          <div class="brand-badge">NB</div>
-          <div>
-            <h1>NockBill Owner Portal</h1>
-            <p class="muted">Isolated Control Plane • Company Owner Access Only</p>
+    <!-- ==================== OWNER PLATFORM LOGIN ==================== -->
+    <div id="login-screen" class="login-page">
+      <header class="login-header">
+        <div class="login-header-inner">
+          <div class="brand-group">
+            <div class="brand-monogram">NB</div>
+            <span class="brand-title">NockBill Owner</span>
           </div>
-        </div>
-
-        <div class="security-banner">
-          Strict Single-Owner Access • HttpOnly Strict Session • TOTP MFA • Immutable Audit Trail
-        </div>
-
-        <form id="owner-login-form" class="form-stack">
-          <div class="field">
-            <label for="owner-email">Owner Email</label>
-            <input id="owner-email" type="email" required autocomplete="username" placeholder="owner@nockbill.com" />
+          <div class="enforced-pill">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <rect x="9" y="10" width="6" height="5" rx="1" />
+              <path d="M10 10V8a2 2 0 1 1 4 0v2" />
+            </svg>
+            <span>2FA ENFORCED</span>
           </div>
-          <div class="field">
-            <label for="owner-password">Master Password</label>
-            <input id="owner-password" type="password" required autocomplete="current-password" placeholder="••••••••••••" />
-          </div>
-          <div class="field">
-            <label for="owner-totp">Authenticator Code (6-Digit TOTP)</label>
-            <input id="owner-totp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="123456" />
-          </div>
-          <p id="login-error" class="error-box hidden"></p>
-          <button type="submit" id="login-submit-btn" class="btn btn-primary btn-full">
-            Unlock Owner Control Plane
-          </button>
-        </form>
-      </div>
-    </div>
-
-    <div id="portal-screen" class="portal-shell hidden">
-      <header class="topbar">
-        <div class="brand-row">
-          <div class="brand-badge">NB</div>
-          <div>
-            <strong>NockBill Platform Owner Portal</strong>
-            <span id="owner-identity-pill" class="pill pill-green">Owner Verified</span>
-          </div>
-        </div>
-        <nav class="nav-tabs" aria-label="Owner Portal Sections">
-          <button type="button" class="tab-btn active" data-tab="tickets">Support Inbox</button>
-          <button type="button" class="tab-btn" data-tab="shops">Customer Shops &amp; Plans</button>
-          <button type="button" class="tab-btn" data-tab="audit">Security Audit Log</button>
-        </nav>
-        <div class="topbar-actions">
-          <button type="button" id="refresh-all-btn" class="btn btn-secondary">Refresh</button>
-          <button type="button" id="logout-btn" class="btn btn-danger">Lock &amp; Sign Out</button>
         </div>
       </header>
 
-      <section id="kpi-strip" class="kpi-grid"></section>
+      <main class="login-main">
+        <section class="status-strip" aria-label="Security Status">
+          <div class="status-strip-left">
+            <span class="pulse-dot-wrap" aria-hidden="true">
+              <span class="pulse-dot-ring"></span>
+              <span class="pulse-dot-core"></span>
+            </span>
+            <p class="status-strip-text">
+              Hardware/TOTP 2FA Required <span class="sep">&bull;</span>
+              <span class="text-emerald">Systems Operational</span>
+            </p>
+          </div>
+          <svg class="icon-md text-muted shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <path d="m9 12 2 2 4-4" />
+          </svg>
+        </section>
 
-      <main class="main-content">
-        <!-- Support Tickets Workspace -->
+        <section class="auth-card" aria-label="Owner Authentication">
+          <div class="auth-card-head">
+            <div class="auth-meta-row">
+              <span class="mono-eyebrow text-cyan">OWNER PORTAL ACCESS</span>
+              <span class="mono-code text-outline">isolated-prod</span>
+            </div>
+            <h1 class="auth-heading">Welcome Back, Owner</h1>
+            <p class="auth-subtitle">Authenticate with your root credentials and hardware/TOTP token.</p>
+          </div>
+
+          <form id="owner-login-form" class="form-stack">
+            <div class="field-group">
+              <label class="field-label" for="owner-email">OPERATOR EMAIL</label>
+              <div class="input-wrap">
+                <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" />
+                </svg>
+                <input
+                  id="owner-email"
+                  name="email"
+                  type="email"
+                  required
+                  autocomplete="email"
+                  placeholder="owner@nockbill.com"
+                  class="text-input with-left-icon"
+                />
+              </div>
+            </div>
+
+            <div class="field-group">
+              <div class="field-label-row">
+                <label class="field-label" for="owner-password">MASTER PASSWORD</label>
+                <span class="mono-code text-cyan">BCRYPT-12</span>
+              </div>
+              <div class="input-wrap">
+                <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <circle cx="7.5" cy="15.5" r="4.5" />
+                  <path d="m21 2-9.6 9.6" />
+                  <path d="m15.5 7.5 3 3L22 7l-3-3" />
+                </svg>
+                <input
+                  id="owner-password"
+                  name="password"
+                  type="password"
+                  required
+                  autocomplete="current-password"
+                  placeholder="••••••••••••••••"
+                  class="text-input with-both-icons"
+                />
+                <button
+                  type="button"
+                  id="toggle-password-btn"
+                  class="input-icon-btn"
+                  aria-label="Toggle password visibility"
+                >
+                  <svg id="toggle-eye-open" class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                  <svg id="toggle-eye-closed" class="icon-md hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a21.8 21.8 0 0 1 5.06-5.94" />
+                    <path d="M9.9 4.24A10.94 10.94 0 0 1 12 5c6.5 0 10 7 10 7a21.8 21.8 0 0 1-3.17 4.49" />
+                    <line x1="1" y1="1" x2="23" y2="23" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <div class="field-label-row">
+                <label class="field-label" for="owner-totp">6-DIGIT AUTH CODE (TOTP)</label>
+                <span class="mono-code text-emerald">SYNCED</span>
+              </div>
+              <div class="input-wrap">
+                <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <rect x="3" y="11" width="18" height="11" rx="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+                <input
+                  id="owner-totp"
+                  name="totp"
+                  type="text"
+                  inputmode="numeric"
+                  maxlength="6"
+                  autocomplete="one-time-code"
+                  placeholder="000000"
+                  class="text-input with-left-icon totp-input"
+                />
+              </div>
+            </div>
+
+            <p id="login-error" class="error-banner hidden" role="alert"></p>
+
+            <button type="submit" id="login-submit-btn" class="btn-emerald-cta">
+              <span id="login-submit-text">Authenticate &amp; Enter Portal &rarr;</span>
+            </button>
+          </form>
+        </section>
+      </main>
+
+      <footer class="login-footer">
+        <div class="login-footer-inner">
+          <div class="footer-links">
+            <span class="footer-tag">HttpOnly Strict Session</span>
+            <span class="footer-tag">Zero Public Registration</span>
+            <span class="footer-tag">Immutable Audit</span>
+          </div>
+          <p class="footer-copy">&copy; 2026 NockBill Platform. All rights reserved.</p>
+        </div>
+      </footer>
+    </div>
+
+    <!-- ==================== OWNER CONSOLE WORKSPACE ==================== -->
+    <div id="portal-screen" class="portal-page hidden">
+      <!-- Sticky Top Navigation Bar -->
+      <header class="portal-header">
+        <div class="portal-header-inner">
+          <div class="header-left">
+            <div class="brand-group">
+              <div class="brand-monogram brand-monogram-lg">NB</div>
+              <div class="brand-stack">
+                <div class="brand-line">
+                  <span class="brand-name">NockBill</span>
+                  <span class="brand-slash">/</span>
+                  <span class="brand-sub">Owner Console</span>
+                </div>
+                <span id="owner-identity-pill" class="identity-sub">LIVE TELEMETRY</span>
+              </div>
+            </div>
+            <div class="live-ops-pill">
+              <span class="live-dot"></span>
+              <span>LIVE OPS</span>
+            </div>
+          </div>
+
+          <!-- Desktop Segmented Pill Nav -->
+          <nav class="desktop-nav" aria-label="Primary Workspace">
+            <button type="button" class="nav-tab active" data-tab="tickets">Support Inbox</button>
+            <button type="button" class="nav-tab" data-tab="shops">Shops &amp; Plans</button>
+            <button type="button" class="nav-tab" data-tab="products">Master Product DB</button>
+            <button type="button" class="nav-tab" data-tab="audit">Security Audit</button>
+          </nav>
+
+          <div class="header-right">
+            <button type="button" id="notifications-btn" class="icon-action-btn" aria-label="Unread Support Tickets">
+              <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+              <span id="unread-bell-badge" class="bell-badge hidden">0</span>
+            </button>
+            <button type="button" id="refresh-all-btn" class="icon-action-btn" aria-label="Refresh Telemetry" title="Refresh Telemetry">
+              <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <polyline points="21 3 21 9 15 9" />
+              </svg>
+            </button>
+            <button type="button" id="logout-btn" class="lock-btn">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="3" y="11" width="18" height="11" rx="2" />
+                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+              </svg>
+              <span class="lock-btn-label">Lock &amp; Sign Out</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Mobile Horizontal Pill Switcher -->
+        <nav class="mobile-pill-nav" aria-label="Section Tabs">
+          <button type="button" class="mobile-pill-tab active" data-tab="tickets">Support Inbox</button>
+          <button type="button" class="mobile-pill-tab" data-tab="shops">Shops &amp; Plans</button>
+          <button type="button" class="mobile-pill-tab" data-tab="products">Master DB</button>
+          <button type="button" class="mobile-pill-tab" data-tab="audit">Audit</button>
+        </nav>
+      </header>
+
+      <!-- Main Bento Canvas -->
+      <main class="portal-main">
+        <!-- ========== TAB 1: SUPPORT INBOX ========== -->
         <section id="tab-tickets" class="tab-panel">
-          <div class="toolbar">
-            <div class="field-inline">
-              <label for="ticket-search" class="sr-only">Search tickets</label>
-              <input id="ticket-search" type="search" placeholder="Search ticket #, subject, shop name, or customer phone..." />
-            </div>
-            <div class="field-inline">
-              <label for="ticket-status-filter" class="sr-only">Status filter</label>
-              <select id="ticket-status-filter">
-                <option value="ALL">All Statuses</option>
-                <option value="OPEN">Open</option>
-                <option value="IN_PROGRESS">In Progress</option>
-                <option value="WAITING_ON_CUSTOMER">Waiting on Customer</option>
-                <option value="RESOLVED">Resolved</option>
-                <option value="CLOSED">Closed</option>
-              </select>
-            </div>
-            <div class="field-inline">
-              <label for="ticket-priority-filter" class="sr-only">Priority filter</label>
-              <select id="ticket-priority-filter">
-                <option value="ALL">All Priorities</option>
-                <option value="URGENT">Urgent</option>
-                <option value="HIGH">High</option>
-                <option value="MEDIUM">Medium</option>
-                <option value="LOW">Low</option>
-              </select>
-            </div>
-          </div>
+          <!-- Top Asymmetric Bento KPI Row -->
+          <div id="kpi-strip" class="bento-kpi-asymmetric" aria-label="Live SLA and Platform Metrics"></div>
 
-          <div class="split-layout">
-            <div id="ticket-list" class="ticket-list card"></div>
-            <div id="ticket-detail" class="ticket-detail card">
-              <p class="muted">Select a support ticket on the left to inspect shop context, connect via WhatsApp/Call, and reply.</p>
+          <!-- 12-Column Split Support Workspace -->
+          <div class="split-grid-support">
+            <!-- Left 4-col Queue Card -->
+            <div class="bento-card queue-card">
+              <div class="card-head-block">
+                <div class="space-between">
+                  <h2 class="section-title">Support Queue</h2>
+                  <span id="ticket-queue-count" class="mono-code text-muted tabular-nums">0 OPEN</span>
+                </div>
+                <div class="input-wrap">
+                  <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  <label for="ticket-search" class="sr-only">Search tickets</label>
+                  <input
+                    id="ticket-search"
+                    type="search"
+                    placeholder="Search ticket ID, shop, phone, or issue..."
+                    class="text-input compact with-left-icon"
+                  />
+                </div>
+                <div class="filter-bar">
+                  <div class="filter-pills" id="ticket-priority-pills">
+                    <button type="button" class="filter-pill active" data-priority="ALL">All</button>
+                    <button type="button" class="filter-pill" data-priority="URGENT">Urgent</button>
+                    <button type="button" class="filter-pill" data-priority="HIGH">High</button>
+                    <button type="button" class="filter-pill" data-priority="MEDIUM">Medium</button>
+                  </div>
+                  <div class="status-select-wrap">
+                    <label for="ticket-status-filter" class="sr-only">Filter by ticket status</label>
+                    <select id="ticket-status-filter" class="select-input compact">
+                      <option value="ALL">All Statuses</option>
+                      <option value="OPEN">Open</option>
+                      <option value="IN_PROGRESS">In Progress</option>
+                      <option value="WAITING_ON_CUSTOMER">Waiting</option>
+                      <option value="RESOLVED">Resolved</option>
+                      <option value="CLOSED">Closed</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+              <div id="ticket-list" class="scroll-list"></div>
+            </div>
+
+            <!-- Right 8-col Ticket Detail & Resolution Bento Card -->
+            <div id="ticket-detail" class="bento-card detail-card">
+              <div class="empty-state">
+                <p class="text-muted">Select a support ticket on the left to inspect shop dossier, connect via WhatsApp/Call, and reply.</p>
+              </div>
             </div>
           </div>
         </section>
 
-        <!-- Customer Shops & Subscriptions Workspace -->
+        <!-- ========== TAB 2: CUSTOMER SHOPS & PLANS ========== -->
         <section id="tab-shops" class="tab-panel hidden">
-          <div class="toolbar">
-            <div class="field-inline">
-              <label for="shop-search" class="sr-only">Search customer shops</label>
-              <input id="shop-search" type="search" placeholder="Search shop name, proprietor, phone, city, or GSTIN..." />
+          <div id="shops-kpi-strip" class="bento-kpi-four" aria-label="Shop Plan Telemetry"></div>
+
+          <div class="split-grid-shops">
+            <!-- Left 5-col Directory -->
+            <div class="bento-card queue-card">
+              <div class="card-head-block">
+                <div class="space-between">
+                  <h2 class="section-title">Shop Directory</h2>
+                  <span id="shops-count-badge" class="mono-code text-muted tabular-nums">0 SHOPS</span>
+                </div>
+                <div class="input-wrap">
+                  <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  <label for="shop-search" class="sr-only">Search customer shops</label>
+                  <input
+                    id="shop-search"
+                    type="search"
+                    placeholder="Search shop name, ID, GSTIN, city, or owner..."
+                    class="text-input compact with-left-icon"
+                  />
+                </div>
+                <div class="filter-pills" id="shop-plan-pills">
+                  <button type="button" class="filter-pill active" data-shop-filter="ALL">All</button>
+                  <button type="button" class="filter-pill" data-shop-filter="ACTIVE">Active</button>
+                  <button type="button" class="filter-pill" data-shop-filter="TRIAL_PENDING">Trial / Pending</button>
+                  <button type="button" class="filter-pill" data-shop-filter="SUSPENDED_EXPIRED">Suspended / Expired</button>
+                </div>
+              </div>
+              <div id="shops-list" class="scroll-list padded-list"></div>
             </div>
-          </div>
-          <div class="split-layout">
-            <div id="shops-list" class="card"></div>
-            <div id="shop-manage-panel" class="card">
-              <h3>Manage Shop Subscription (Step-Up MFA Required)</h3>
-              <p class="muted" id="selected-shop-caption">Select a customer shop on the left to update plan status.</p>
-              <form id="subscription-form" class="form-stack hidden">
-                <div class="field">
-                  <label for="sub-status-select">Subscription Status</label>
-                  <select id="sub-status-select">
-                    <option value="ACTIVE">ACTIVE</option>
-                    <option value="TRIAL">TRIAL</option>
-                    <option value="PENDING">PENDING</option>
-                    <option value="EXPIRED">EXPIRED</option>
-                    <option value="SUSPENDED">SUSPENDED</option>
-                    <option value="CANCELLED">CANCELLED</option>
-                  </select>
+
+            <!-- Right 7-col Shop Inspector -->
+            <div id="shop-manage-panel" class="inspector-stack">
+              <div class="bento-card inspector-header-card">
+                <div class="space-between wrap-gap">
+                  <div>
+                    <div class="inline-badges">
+                      <span id="shop-insp-id" class="mono-label text-emerald">#SHP-—</span>
+                      <span id="shop-insp-status-pill" class="badge badge-cyan">SELECT A SHOP</span>
+                    </div>
+                    <h2 id="shop-insp-name" class="inspector-title">Select a Customer Shop</h2>
+                    <p id="selected-shop-caption" class="text-muted text-sm">
+                      Inspect shop telemetry, bills, GMV, and apply step-up TOTP audited plan changes.
+                    </p>
+                  </div>
+                  <div id="shop-quick-actions" class="action-row hidden">
+                    <button type="button" id="quick-activate-shop-btn" class="btn-emerald-sm">Activate Plan</button>
+                    <button type="button" id="quick-suspend-shop-btn" class="btn-danger-outline-sm">Suspend Shop</button>
+                  </div>
                 </div>
-                <div class="field">
-                  <label for="sub-reason-input">Mandatory Audit Reason</label>
-                  <input id="sub-reason-input" type="text" required minlength="4" placeholder="e.g., Verified UPI annual renewal or billing hold" />
+                <div id="shop-meta-grid" class="meta-grid-4 hidden"></div>
+              </div>
+
+              <div id="shop-subcards" class="bento-subgrid-2 hidden">
+                <!-- Plan & Step-Up TOTP Mutation Card -->
+                <div class="bento-card pad-card">
+                  <div class="space-between">
+                    <span class="mono-eyebrow text-muted">SUBSCRIPTION &amp; PLAN CONTROL</span>
+                    <span class="mono-code text-emerald">STEP-UP 2FA</span>
+                  </div>
+                  <form id="subscription-form" class="form-stack mt-3">
+                    <div class="field-group">
+                      <label class="field-label" for="sub-status-select">TARGET PLAN STATUS</label>
+                      <select id="sub-status-select" class="select-input">
+                        <option value="ACTIVE">ACTIVE</option>
+                        <option value="TRIAL">TRIAL</option>
+                        <option value="PENDING">PENDING</option>
+                        <option value="EXPIRED">EXPIRED</option>
+                        <option value="SUSPENDED">SUSPENDED</option>
+                        <option value="CANCELLED">CANCELLED</option>
+                      </select>
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="sub-expiry-input">PLAN EXPIRY DATE (OPTIONAL)</label>
+                      <input id="sub-expiry-input" type="date" class="text-input compact" />
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="sub-reason-input">MANDATORY AUDIT REASON</label>
+                      <input
+                        id="sub-reason-input"
+                        type="text"
+                        required
+                        minlength="4"
+                        placeholder="e.g., Verified UPI annual renewal or billing hold"
+                        class="text-input compact"
+                      />
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="sub-totp-input">FRESH 6-DIGIT TOTP CODE</label>
+                      <input
+                        id="sub-totp-input"
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="6"
+                        placeholder="000000"
+                        class="text-input compact totp-input-sm"
+                      />
+                    </div>
+                    <p id="sub-feedback" class="feedback-line"></p>
+                    <button type="submit" class="btn-emerald-cta compact-cta">Apply Audited Plan Change</button>
+                  </form>
                 </div>
-                <div class="field">
-                  <label for="sub-totp-input">Fresh Authenticator TOTP Code (Step-Up)</label>
-                  <input id="sub-totp-input" type="text" inputmode="numeric" maxlength="6" placeholder="123456" />
+
+                <!-- Usage & Telemetry Sub-card -->
+                <div class="bento-card pad-card">
+                  <span class="mono-eyebrow text-muted">USAGE &amp; SHOP TELEMETRY</span>
+                  <div id="shop-telemetry-bars" class="telemetry-list mt-3"></div>
                 </div>
-                <p id="sub-feedback" class="muted"></p>
-                <button type="submit" class="btn btn-primary">Apply Audited Plan Change</button>
-              </form>
+              </div>
             </div>
           </div>
         </section>
 
-        <!-- Security Audit Log Workspace -->
+        <!-- ========== TAB 3: MASTER PRODUCT DB ========== -->
+        <section id="tab-products" class="tab-panel hidden">
+          <div id="products-kpi-strip" class="bento-kpi-four" aria-label="Master Product Database Telemetry"></div>
+
+          <div class="split-grid-products">
+            <!-- Left 7-col Master Catalog Table -->
+            <div class="bento-card queue-card">
+              <div class="card-head-block">
+                <div class="space-between">
+                  <h2 class="section-title">Master Product Catalog</h2>
+                  <span id="products-count-badge" class="mono-code text-muted tabular-nums">0 SKUS</span>
+                </div>
+                <div class="input-wrap">
+                  <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  <label for="product-search" class="sr-only">Search master products</label>
+                  <input
+                    id="product-search"
+                    type="search"
+                    placeholder="Search SKU, barcode, HSN, company, or product..."
+                    class="text-input compact with-left-icon"
+                  />
+                </div>
+                <div class="filter-pills" id="product-filter-pills">
+                  <button type="button" class="filter-pill active" data-prod-cat="ALL" data-prod-status="ALL">All</button>
+                  <button type="button" class="filter-pill" data-prod-cat="Fertilizer" data-prod-status="ALL">Fertilizers</button>
+                  <button type="button" class="filter-pill" data-prod-cat="Pesticide" data-prod-status="ALL">Pesticides</button>
+                  <button type="button" class="filter-pill" data-prod-cat="Seeds" data-prod-status="ALL">Seeds</button>
+                  <button type="button" class="filter-pill" data-prod-cat="ALL" data-prod-status="PENDING">Pending HSN</button>
+                </div>
+              </div>
+              <div class="table-scroll">
+                <table class="precision-table">
+                  <thead>
+                    <tr>
+                      <th>SKU ID</th>
+                      <th>Product Name</th>
+                      <th class="text-right">HSN</th>
+                      <th class="text-right">GST</th>
+                      <th class="text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="product-table-body"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Right 5-col Product Inspector -->
+            <div id="product-inspector-col" class="inspector-stack">
+              <div class="bento-card pad-card">
+                <div class="inline-badges">
+                  <span id="prod-insp-sku" class="mono-label text-emerald">#PRD-—</span>
+                  <span id="prod-insp-status" class="badge badge-emerald">SELECT SKU</span>
+                </div>
+                <h2 id="prod-insp-title" class="inspector-title mt-1">Select a Master SKU</h2>
+                <p id="prod-insp-company" class="text-muted text-sm">
+                  Inspect cross-shop adoption, HSN/GST compliance, and push standardized metadata.
+                </p>
+
+                <div id="prod-meta-grid" class="meta-grid-2 mt-3 hidden"></div>
+
+                <form id="product-spec-form" class="form-stack mt-3 hidden">
+                  <div class="grid-2-gap">
+                    <div class="field-group">
+                      <label class="field-label" for="prod-edit-hsn">HSN CODE</label>
+                      <input id="prod-edit-hsn" type="text" placeholder="31021000" class="text-input compact mono-text" />
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="prod-edit-gst">GST RATE (%)</label>
+                      <select id="prod-edit-gst" class="select-input compact">
+                        <option value="0">0%</option>
+                        <option value="5">5%</option>
+                        <option value="12">12%</option>
+                        <option value="18">18%</option>
+                        <option value="28">28%</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="prod-edit-category">CATEGORY</label>
+                    <input id="prod-edit-category" type="text" placeholder="Fertilizer" class="text-input compact" />
+                  </div>
+                  <label class="checkbox-row">
+                    <input id="prod-sync-matching" type="checkbox" checked />
+                    <span>Sync standardized HSN &amp; GST to all shops carrying this product name</span>
+                  </label>
+                  <p id="prod-feedback" class="feedback-line"></p>
+                  <button type="submit" class="btn-emerald-cta compact-cta">Approve &amp; Sync Spec</button>
+                </form>
+              </div>
+
+              <div id="prod-compliance-card" class="bento-card pad-card hidden">
+                <div class="space-between">
+                  <span class="mono-eyebrow text-emerald">REGULATORY &amp; FORM O COMPLIANCE</span>
+                  <span class="mono-code text-muted">FCO 1985</span>
+                </div>
+                <div id="prod-compliance-rows" class="kv-list mt-2"></div>
+              </div>
+
+              <div id="prod-telemetry-card" class="bento-card pad-card hidden">
+                <div class="space-between">
+                  <span class="mono-eyebrow text-cyan">SHOP ADOPTION &amp; PRICING TELEMETRY</span>
+                  <span class="mono-code text-muted">LIVE</span>
+                </div>
+                <div id="prod-telemetry-grid" class="meta-grid-2 mt-2"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== TAB 4: SECURITY AUDIT LOG ========== -->
         <section id="tab-audit" class="tab-panel hidden">
-          <div class="card">
-            <h3>Immutable Platform Owner Security Audit Log</h3>
-            <div id="audit-list" class="audit-list"></div>
+          <div id="audit-kpi-strip" class="bento-kpi-four" aria-label="Security Audit Telemetry"></div>
+
+          <div class="split-grid-audit">
+            <!-- Left 5-col Event Stream -->
+            <div class="bento-card queue-card">
+              <div class="card-head-block">
+                <div class="space-between">
+                  <h2 class="section-title">Immutable Audit Stream</h2>
+                  <button type="button" id="open-rules-drawer-btn" class="btn-outline-xs">Policy &amp; Rules</button>
+                </div>
+                <div class="input-wrap">
+                  <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  <label for="audit-search" class="sr-only">Search audit events</label>
+                  <input
+                    id="audit-search"
+                    type="search"
+                    placeholder="Search actor, IP, action, or target..."
+                    class="text-input compact with-left-icon"
+                  />
+                </div>
+                <div class="filter-pills" id="audit-filter-pills">
+                  <button type="button" class="filter-pill active" data-audit-filter="ALL">All</button>
+                  <button type="button" class="filter-pill" data-audit-filter="CRITICAL">Critical</button>
+                  <button type="button" class="filter-pill" data-audit-filter="AUTH">Auth &amp; 2FA</button>
+                  <button type="button" class="filter-pill" data-audit-filter="SHOP">Shops &amp; Plans</button>
+                  <button type="button" class="filter-pill" data-audit-filter="TICKET">Tickets</button>
+                </div>
+              </div>
+              <div id="audit-list" class="scroll-list"></div>
+            </div>
+
+            <!-- Right 7-col Forensics Inspector -->
+            <div id="audit-inspector" class="bento-card detail-card">
+              <div class="empty-state">
+                <p class="text-muted">Select an audit event on the left to inspect source IP, actor identity, and immutable payload.</p>
+              </div>
+            </div>
           </div>
         </section>
       </main>
+
+      <!-- Desktop Footer -->
+      <footer class="portal-footer">
+        <div class="portal-footer-inner">
+          <p class="footer-copy">&copy; 2026 NockBill Platform Owner Control Plane. Isolated Deployment.</p>
+          <div class="footer-links">
+            <span class="footer-status"><span class="live-dot"></span> System Operational</span>
+            <span class="footer-tag">TLS 1.2+ &bull; Strict CSP</span>
+            <span class="footer-tag">TOTP MFA Enforced</span>
+          </div>
+        </div>
+      </footer>
+
+      <!-- Mobile Fixed Bottom Navigation Bar -->
+      <nav class="mobile-bottom-nav" aria-label="Bottom Navigation">
+        <button type="button" class="bottom-nav-btn active" data-tab="tickets">
+          <svg class="icon-nav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+            <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+          </svg>
+          <span>Inbox</span>
+        </button>
+        <button type="button" class="bottom-nav-btn" data-tab="shops">
+          <svg class="icon-nav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7" />
+            <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+            <path d="M2 7h20v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7z" />
+          </svg>
+          <span>Shops</span>
+        </button>
+        <button type="button" class="bottom-nav-btn" data-tab="products">
+          <svg class="icon-nav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="m7.5 4.27 9 5.15" />
+            <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+            <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+            <line x1="12" y1="22.08" x2="12" y2="12" />
+          </svg>
+          <span>Products</span>
+        </button>
+        <button type="button" class="bottom-nav-btn" data-tab="audit">
+          <svg class="icon-nav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <path d="m9 12 2 2 4-4" />
+          </svg>
+          <span>Audit</span>
+        </button>
+      </nav>
     </div>
+
+    <!-- Slide-Over Security Policy & Rate-Limit Rules Drawer -->
+    <div id="rules-drawer-backdrop" class="drawer-backdrop hidden"></div>
+    <aside id="rules-drawer" class="rules-drawer hidden" aria-label="Security Policy and Rate-Limit Rules">
+      <div class="drawer-head">
+        <div>
+          <h2 class="section-title">Edge Firewall &amp; Rate-Limit Policies</h2>
+          <p class="text-muted text-sm">Active owner-portal defense-in-depth controls</p>
+        </div>
+        <button type="button" id="close-rules-drawer-btn" class="icon-action-btn" aria-label="Close drawer">
+          <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="drawer-body">
+        <div class="policy-card">
+          <div class="space-between">
+            <strong>Owner Auth &amp; 2FA Lockout</strong>
+            <span class="badge badge-emerald">ACTIVE</span>
+          </div>
+          <p class="text-muted text-sm mt-1">3 failed attempts trigger automatic 15-minute lockout (`429 Too Many Requests`).</p>
+        </div>
+        <div class="policy-card">
+          <div class="space-between">
+            <strong>API Gateway Burst Throttle</strong>
+            <span class="badge badge-emerald">50 req/s</span>
+          </div>
+          <p class="text-muted text-sm mt-1">Regional HTTP API enforces 50 req/s steady rate and 100 burst ceiling with CloudWatch access logs.</p>
+        </div>
+        <div class="policy-card">
+          <div class="space-between">
+            <strong>Step-Up TOTP on Mutations</strong>
+            <span class="badge badge-cyan">REQUIRED</span>
+          </div>
+          <p class="text-muted text-sm mt-1">Every shop subscription mutation requires a fresh 6-digit RFC 6238 TOTP code and mandatory audit reason.</p>
+        </div>
+        <div class="policy-card">
+          <div class="space-between">
+            <strong>Strict Session Isolation</strong>
+            <span class="badge badge-emerald">ENFORCED</span>
+          </div>
+          <p class="text-muted text-sm mt-1">30-minute `HttpOnly; Secure; SameSite=Strict` cookies signed with isolated Secrets Manager key (`aud=nockbill-platform-owner`).</p>
+        </div>
+      </div>
+    </aside>
 
     <script src="/static/app.js" defer></script>
   </body>

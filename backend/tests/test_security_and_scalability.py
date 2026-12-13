@@ -5231,6 +5231,66 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertEqual(ok_stepup.status_code, 200, ok_stepup.text)
         self.assertEqual(ok_stepup.json()["subscription_status"], "ACTIVE")
 
+        # 7. Master Product DB aggregation, HSN/GST cross-shop sync & strict security headers
+        for shop_headers in (self.owner_a_headers, self.owner_b_headers):
+            p_res = self.client.post(
+                "/api/products",
+                json={
+                    "product_name": "Master Urea 45kg",
+                    "company_name": "IFFCO",
+                    "category": "Fertilizer",
+                    "unit": "Bags",
+                    "purchase_price": "240",
+                    "selling_price": "266.50",
+                    "gst_rate": "5",
+                    "current_stock": "25",
+                },
+                headers=shop_headers,
+            )
+            self.assertIn(p_res.status_code, (200, 201), p_res.text)
+
+        prod_list_res = admin_client.get(
+            "/admin-api/products?category=Fertilizer&status=PENDING&search=Master",
+            headers=edge_headers,
+        )
+        self.assertEqual(prod_list_res.status_code, 200, prod_list_res.text)
+        self.assertIn("Strict-Transport-Security", prod_list_res.headers)
+        self.assertEqual(prod_list_res.headers.get("Cross-Origin-Opener-Policy"), "same-origin")
+        self.assertEqual(prod_list_res.headers.get("Cross-Origin-Resource-Policy"), "same-origin")
+        prod_payload = prod_list_res.json()
+        self.assertGreaterEqual(prod_payload["summary"]["pending_hsn_count"], 1)
+        self.assertGreaterEqual(prod_payload["summary"]["form_o_count"], 1)
+        master_urea = next(p for p in prod_payload["products"] if p["product_name"] == "Master Urea 45kg")
+        self.assertEqual(master_urea["status"], "PENDING")
+        self.assertEqual(master_urea["shop_adoption"], 2)
+        self.assertTrue(master_urea["form_o_regulated"])
+
+        sync_res = admin_client.patch(
+            f"/admin-api/products/{master_urea['product_id']}",
+            json={
+                "hsn_code": "31021000",
+                "gst_rate": 5,
+                "category": "Fertilizer",
+                "sync_matching": True,
+                "reason": "Standardize FCO HSN across shops",
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(sync_res.status_code, 200, sync_res.text)
+        self.assertEqual(sync_res.json()["updated_count"], 2)
+        self.assertEqual(sync_res.json()["hsn_code"], "31021000")
+
+        missing_prod_res = admin_client.patch(
+            "/admin-api/products/999999",
+            json={"hsn_code": "31021000"},
+            headers=edge_headers,
+        )
+        self.assertEqual(missing_prod_res.status_code, 404)
+
+        verified_res = admin_client.get("/admin-api/products?status=VERIFIED&search=Master", headers=edge_headers)
+        self.assertEqual(verified_res.status_code, 200)
+        self.assertTrue(any(p["hsn_code"] == "31021000" for p in verified_res.json()["products"]))
+
         audit_res = admin_client.get("/admin-api/audit-logs", headers=edge_headers)
         self.assertEqual(audit_res.status_code, 200)
         actions = [log["action"] for log in audit_res.json()["logs"]]
@@ -5238,6 +5298,7 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertIn("TICKET_INTERNAL_NOTE", actions)
         self.assertIn("TICKET_REPLY", actions)
         self.assertIn("SHOP_SUBSCRIPTION_UPDATE", actions)
+        self.assertIn("MASTER_PRODUCT_SYNC", actions)
 
         reset_all_lockouts()
 
@@ -5299,6 +5360,9 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         # Verify AWS CloudFormation, Lambda Dockerfile, and GitHub Actions hardening invariants
         cf_text = (REPO_ROOT / "infrastructure" / "cloudformation_admin_portal.yaml").read_text(encoding="utf-8")
         self.assertIn("AdminPortalDistribution", cf_text)
+        self.assertIn("AdminPortalHttpApi", cf_text)
+        self.assertIn("AdminApiCustomDomain", cf_text)
+        self.assertIn("EnableCloudFront", cf_text)
         self.assertIn("X-Admin-Edge-Secret", cf_text)
         self.assertIn("AdminOwnerCredentialsSecret", cf_text)
         self.assertIn("PublicAccessBlockConfiguration", cf_text)
