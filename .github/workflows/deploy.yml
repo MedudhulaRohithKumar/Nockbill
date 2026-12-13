@@ -34,13 +34,13 @@ on:
         required: false
         default: ''
       db_name:
-        description: 'PostgreSQL database name (use kisan_seva_db only when restoring a legacy snapshot)'
+        description: 'Optional runtime PostgreSQL database name override (e.g. kisan_seva_db after snapshot migration)'
         required: false
-        default: 'nockbill_db'
+        default: ''
       db_username:
-        description: 'PostgreSQL master username (use kisan_admin only when restoring a legacy snapshot)'
+        description: 'Optional runtime PostgreSQL username override (e.g. kisan_admin after snapshot migration)'
         required: false
-        default: 'nockbill_admin'
+        default: ''
 
 permissions:
   id-token: write
@@ -251,8 +251,10 @@ jobs:
           ENV_NAME: ${{ github.event.inputs.environment || 'prod' }}
           NAT_MODE: ${{ github.event.inputs.nat_mode || 'fck-nat' }}
           FCK_NAT_TYPE: ${{ github.event.inputs.fck_nat_instance_type || 't4g.micro' }}
-          DB_NAME: ${{ github.event.inputs.db_name || 'nockbill_db' }}
-          DB_USERNAME: ${{ github.event.inputs.db_username || 'nockbill_admin' }}
+          DB_NAME: nockbill_db
+          DB_USERNAME: nockbill_admin
+          RUNTIME_DB_NAME: ${{ github.event.inputs.db_name || vars.DB_NAME || '' }}
+          RUNTIME_DB_USERNAME: ${{ github.event.inputs.db_username || vars.DB_USERNAME || '' }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           NOTIFY_EMAIL: ${{ secrets.REPORT_NOTIFICATION_EMAIL || 'admin@nockbill.local' }}
           DB_BACKUP_RETENTION: ${{ vars.DB_BACKUP_RETENTION_DAYS || '1' }}
@@ -294,6 +296,12 @@ jobs:
             exit 1
           fi
           PARAM_OVERRIDES+=("FckNatAmiId=${FCK_NAT_AMI_ID}")
+          if [ -n "${RUNTIME_DB_NAME:-}" ]; then
+            PARAM_OVERRIDES+=("RuntimeDbName=${RUNTIME_DB_NAME}")
+          fi
+          if [ -n "${RUNTIME_DB_USERNAME:-}" ]; then
+            PARAM_OVERRIDES+=("RuntimeDbUsername=${RUNTIME_DB_USERNAME}")
+          fi
           if [ -n "${DB_SNAPSHOT_ID:-}" ]; then
             PARAM_OVERRIDES+=("DbSnapshotIdentifier=${DB_SNAPSHOT_ID}")
           fi

@@ -20,7 +20,21 @@ Parameters:
   DbName:
     Type: String
     Default: nockbill_db
-    Description: PostgreSQL database name (override to kisan_seva_db when restoring a legacy snapshot)
+    Description: Initial PostgreSQL database name for fresh RDS creation
+
+  RuntimeDbUsername:
+    Type: String
+    Default: ""
+    Description: >
+      Optional runtime PostgreSQL username override for Secrets Manager after restoring a cross-account
+      snapshot (e.g. kisan_admin). Avoids CloudFormation RDS instance replacement.
+
+  RuntimeDbName:
+    Type: String
+    Default: ""
+    Description: >
+      Optional runtime PostgreSQL database name override for Secrets Manager, Backend Lambda, and Admin Portal
+      after restoring a cross-account snapshot (e.g. kisan_seva_db). Avoids CloudFormation RDS instance replacement.
 
   DbPassword:
     Type: String
@@ -178,6 +192,8 @@ Conditions:
   EnableDeletionProtection: !Equals [!Ref DeletionProtectionEnabled, 'true']
   EnableMultiAz: !Equals [!Ref MultiAzEnabled, 'true']
   UseDbSnapshot: !Not [!Equals [!Ref DbSnapshotIdentifier, '']]
+  HasRuntimeDbName: !Not [!Equals [!Ref RuntimeDbName, '']]
+  HasRuntimeDbUsername: !Not [!Equals [!Ref RuntimeDbUsername, '']]
   UseExplicitDbEngineVersion: !And
     - !Equals [!Ref DbSnapshotIdentifier, '']
     - !Not [!Equals [!Ref DbEngineVersion, '']]
@@ -580,15 +596,20 @@ Resources:
       Name: !Sub nockbill-db-credentials-${Environment}
       Description: Database credentials for NockBill Solutions RDS
       # JSON keys consumed by the backend: username, password (+ host/port/dbname for reference).
-      SecretString: !Sub >
-        {
-          "username": "${DbUsername}",
-          "password": "${DbPassword}",
-          "engine": "postgres",
-          "host": "${PostgreSqlInstance.Endpoint.Address}",
-          "port": ${PostgreSqlInstance.Endpoint.Port},
-          "dbname": "${DbName}"
-        }
+      SecretString: !Sub
+        - |
+          {
+            "username": "${EffectiveUsername}",
+            "password": "${DbPassword}",
+            "engine": "postgres",
+            "host": "${DbHost}",
+            "port": ${DbPort},
+            "dbname": "${EffectiveDbName}"
+          }
+        - EffectiveUsername: !If [HasRuntimeDbUsername, !Ref RuntimeDbUsername, !Ref DbUsername]
+          EffectiveDbName: !If [HasRuntimeDbName, !Ref RuntimeDbName, !Ref DbName]
+          DbHost: !GetAtt PostgreSqlInstance.Endpoint.Address
+          DbPort: !GetAtt PostgreSqlInstance.Endpoint.Port
 
   JwtSigningSecret:
     Type: AWS::SecretsManager::Secret
@@ -871,7 +892,7 @@ Resources:
           DB_SECRET_ARN: !Ref PostgreSqlSecret
           DB_HOST: !GetAtt PostgreSqlInstance.Endpoint.Address
           DB_PORT: !GetAtt PostgreSqlInstance.Endpoint.Port
-          DB_NAME: !Ref DbName
+          DB_NAME: !If [HasRuntimeDbName, !Ref RuntimeDbName, !Ref DbName]
           # Lambda: one execution environment handles one request at a time -> tiny pool.
           DB_POOL_SIZE: "1"
           DB_MAX_OVERFLOW: "1"
@@ -1185,7 +1206,7 @@ Outputs:
 
   DbName:
     Description: PostgreSQL database name
-    Value: !Ref DbName
+    Value: !If [HasRuntimeDbName, !Ref RuntimeDbName, !Ref DbName]
 
   PrivateSubnet1Id:
     Description: Private Subnet 1 ID for VPC Lambda Attachment
