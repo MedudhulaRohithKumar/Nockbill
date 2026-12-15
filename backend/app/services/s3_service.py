@@ -19,15 +19,36 @@ logger = logging.getLogger(__name__)
 _s3_client = None
 
 
+def _resolve_s3_region() -> str:
+    return (
+        os.environ.get("AWS_REGION_NAME")
+        or os.environ.get("AWS_REGION")
+        or settings.aws_region
+        or "ap-south-2"
+    ).strip()
+
+
 def get_s3_client():
     global _s3_client
     if _s3_client is None:
         try:
             import boto3
             from botocore.config import Config
+
+            region = _resolve_s3_region()
+            # Opt-in regions like ap-south-2 require the explicit regional endpoint_url + SigV4
+            # virtual addressing; otherwise presigned URLs emit global s3.amazonaws.com and fail
+            # with AuthorizationQueryParametersError ("expecting 'us-east-1'").
             client_kwargs = {
-                "region_name": settings.aws_region,
-                "config": Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 2}),
+                "region_name": region,
+                "endpoint_url": f"https://s3.{region}.amazonaws.com",
+                "config": Config(
+                    signature_version="s3v4",
+                    s3={"addressing_style": "virtual"},
+                    connect_timeout=3,
+                    read_timeout=5,
+                    retries={"max_attempts": 2},
+                ),
             }
             access_key = (settings.aws_access_key_id or "").strip()
             secret_key = (settings.aws_secret_access_key or "").strip()

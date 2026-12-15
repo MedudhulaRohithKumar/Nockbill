@@ -625,6 +625,17 @@ export const settingsApi = {
     const res = await api.delete<ShopSettings>('/settings/logo');
     return res.data;
   },
+  testWhatsAppConnection: async (phone: string) => {
+    const res = await api.post<{
+      sent: boolean;
+      status: string;
+      message: string;
+      error?: string;
+      error_code?: string;
+      message_id?: string | null;
+    }>('/settings/whatsapp-test', { phone });
+    return res.data;
+  },
   getUpiQr: async (params?: { amount?: number; invoice_number?: string; upi_id?: string }) => {
     const res = await api.get<{
       upi_id: string;

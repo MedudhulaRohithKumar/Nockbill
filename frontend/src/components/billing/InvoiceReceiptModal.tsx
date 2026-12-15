@@ -749,9 +749,13 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({
 
   const handleShareWhatsApp = async () => {
     const cleanPhone = (sale.customer_phone || '').replace(/\D/g, '').slice(-10);
-    const baseWaUrl = buildWhatsAppInvoiceUrl(sale.customer_phone, sale, settings, waState?.pdf_download_url);
     if (!cleanPhone) {
-      window.open(baseWaUrl, '_blank', 'noopener,noreferrer');
+      setWaState({
+        status: 'NO_PHONE',
+        sent: false,
+        whatsapp_unsupported: false,
+        message: 'Add a 10-digit customer mobile number on the bill to send the PDF directly on WhatsApp.',
+      });
       return;
     }
 
@@ -762,13 +766,10 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({
       if (dispatch.sent || dispatch.whatsapp_unsupported) {
         return;
       }
-      const waUrl =
-        dispatch.wa_me_url ||
-        buildWhatsAppInvoiceUrl(sale.customer_phone, sale, settings, dispatch.pdf_download_url);
-      // Client fallback when Meta Cloud API is not configured: prepare verified PDF file & open WhatsApp / Web Share
+      // On mobile browsers that support native OS file sharing, attach the actual PDF binary directly
       const fallbackFilename = dispatch.filename || `Invoice_${sale.invoice_number || sale.id}.pdf`;
       try {
-        const { file, blob } = await fetchPdfFileForShare(`/invoices/${sale.id}/pdf`, fallbackFilename, {
+        const { file } = await fetchPdfFileForShare(`/invoices/${sale.id}/pdf`, fallbackFilename, {
           regenerate: true,
         });
         if (
@@ -783,24 +784,35 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({
           });
           return;
         }
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fallbackFilename;
-        a.rel = 'noopener';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        window.setTimeout(() => window.URL.revokeObjectURL(url), 60_000);
       } catch {
-        // Proceed to text + S3 PDF link chat fallback even if blob fetch fails
+        // Ignore if user cancels native share or browser does not support file sharing
       }
-      window.open(waUrl, '_blank', 'noopener,noreferrer');
+      // Do NOT auto-open WhatsApp Web: keep user on the bill with clear direct-API setup & explicit fallback controls
+      if (dispatch.cloud_api_configured === false) {
+        setWaState({
+          ...dispatch,
+          message:
+            'Direct background PDF delivery needs Meta WhatsApp Cloud API credentials (Settings → WhatsApp Cloud API). No WhatsApp Web tab opened.',
+        });
+      }
     } catch {
-      window.open(baseWaUrl, '_blank', 'noopener,noreferrer');
+      setWaState({
+        status: 'FAILED_RETRYABLE',
+        sent: false,
+        whatsapp_unsupported: false,
+        phone: cleanPhone,
+        message: 'Unable to send WhatsApp PDF right now. Check WhatsApp Cloud API credentials or use Download PDF / SMS.',
+      });
     } finally {
       setWaBusy(false);
     }
+  };
+
+  const handleOpenWhatsAppWebManual = () => {
+    const waUrl =
+      waState?.wa_me_url ||
+      buildWhatsAppInvoiceUrl(sale.customer_phone, sale, settings, waState?.pdf_download_url);
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
   };
 
   const handleCopyPdfLink = async () => {
@@ -936,6 +948,26 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              {waState?.cloud_api_configured === false && (
+                <a
+                  href="/settings?tab=bank&section=section-whatsapp-auto"
+                  className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold inline-flex items-center gap-1"
+                  title="Add Meta WhatsApp Cloud API Phone Number ID & Token for automatic background PDF sending"
+                >
+                  <span>Setup Direct WhatsApp PDF</span>
+                </a>
+              )}
+              {waState?.cloud_api_configured === false && !waState?.whatsapp_unsupported && (
+                <button
+                  type="button"
+                  onClick={handleOpenWhatsAppWebManual}
+                  className="px-2 py-0.5 rounded bg-white/90 hover:bg-white border border-current/25 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  title="Manually open WhatsApp Web with invoice details and PDF link"
+                >
+                  <Share2 className="w-3 h-3" />
+                  <span>Open WhatsApp Web</span>
+                </button>
+              )}
               {smsFallbackHref && (
                 <a
                   href={smsFallbackHref}

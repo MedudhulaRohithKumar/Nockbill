@@ -430,6 +430,47 @@ def send_invoice_pdf_via_whatsapp(
                     },
                 },
             )
+            template_name = (getattr(settings, "whatsapp_invoice_template_name", "") or "").strip()
+            template_lang = (getattr(settings, "whatsapp_invoice_template_lang", "") or "en").strip() or "en"
+            if msg_resp.status_code >= 400 and template_name:
+                err_code, _ = _extract_meta_error(msg_resp)
+                # Meta 131047 = outside 24h customer window -> automatically resend PDF via Utility Template
+                if err_code == "131047":
+                    msg_resp = client.post(
+                        msg_url,
+                        headers={**headers, "Content-Type": "application/json"},
+                        json={
+                            "messaging_product": "whatsapp",
+                            "to": f"91{clean_phone}",
+                            "type": "template",
+                            "template": {
+                                "name": template_name,
+                                "language": {"code": template_lang},
+                                "components": [
+                                    {
+                                        "type": "header",
+                                        "parameters": [
+                                            {
+                                                "type": "document",
+                                                "document": {
+                                                    "id": media_id,
+                                                    _KEY_FILENAME: filename,
+                                                },
+                                            }
+                                        ],
+                                    },
+                                    {
+                                        "type": "body",
+                                        "parameters": [
+                                            {"type": "text", "text": str(getattr(sale, "customer_name", None) or "Customer")},
+                                            {"type": "text", "text": str(sale.invoice_number or sale.id)},
+                                            {"type": "text", "text": f"Rs.{total_str}"},
+                                        ],
+                                    },
+                                ],
+                            },
+                        },
+                    )
             if msg_resp.status_code >= 400:
                 code, reason = _extract_meta_error(msg_resp)
                 if is_meta_non_whatsapp_error(code, reason):

@@ -6485,6 +6485,44 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
                 self.assertTrue(skip_res["whatsapp_unsupported"])
                 self.assertEqual(skip_res.get("fallback_channel"), "SMS")
                 self.assertIn("sms:+919811009988", skip_res.get("sms_url") or "")
+
+            # 6. Verify S3 presigned URLs ALWAYS use regional endpoint (s3.<region>.amazonaws.com) for opt-in ap-south-2
+            from app.services import s3_service
+            prev_s3_client = s3_service._s3_client
+            prev_region_env = os.environ.get("AWS_REGION_NAME")
+            prev_ak = settings.aws_access_key_id
+            prev_sk = settings.aws_secret_access_key
+            try:
+                s3_service._s3_client = None
+                os.environ["AWS_REGION_NAME"] = "ap-south-2"
+                settings.aws_access_key_id = "AKIATESTDUMMYACCESSKEY"
+                settings.aws_secret_access_key = "test-dummy-secret-key-for-sigv4-presign"
+                regional_url = s3_service.generate_presigned_download_url(
+                    key="shops/1/records/39/2026/12/15/Invoice.pdf",
+                    category=s3_service.ReportCategory.SALES_INVOICE,
+                    filename_override="Invoice.pdf",
+                )
+                self.assertIsNotNone(regional_url)
+                self.assertIn(".s3.ap-south-2.amazonaws.com/", regional_url or "")
+                self.assertNotIn(".s3.amazonaws.com/", regional_url or "")
+            finally:
+                s3_service._s3_client = prev_s3_client
+                settings.aws_access_key_id = prev_ak
+                settings.aws_secret_access_key = prev_sk
+                if prev_region_env is None:
+                    os.environ.pop("AWS_REGION_NAME", None)
+                else:
+                    os.environ["AWS_REGION_NAME"] = prev_region_env
+
+            # 7. Per-shop WhatsApp Cloud API live test endpoint (returns NOT_CONFIGURED before credentials saved)
+            wa_test_res = self.client.post(
+                "/api/settings/whatsapp-test",
+                json={"phone": "9876543210"},
+                headers=self.owner_a_headers,
+            )
+            self.assertEqual(wa_test_res.status_code, 200, wa_test_res.text)
+            self.assertFalse(wa_test_res.json()["sent"])
+            self.assertEqual(wa_test_res.json()["status"], "NOT_CONFIGURED")
         finally:
             db.close()
 

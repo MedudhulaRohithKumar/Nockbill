@@ -333,6 +333,50 @@ export const SettingsPage: React.FC = () => {
   const [liveQrSvg, setLiveQrSvg] = useState<string | null>(null);
   const [qrLoading, setQrLoading] = useState<boolean>(false);
 
+  // Per-shop WhatsApp Cloud API live test state
+  const [waTestPhone, setWaTestPhone] = useState<string>('');
+  const [waTestBusy, setWaTestBusy] = useState<boolean>(false);
+  const [waTestResult, setWaTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get('tab') as SettingsTabId | null;
+    const sectionParam = params.get('section');
+    if (tabParam && ['store', 'templates', 'bank', 'staff'].includes(tabParam)) {
+      setActiveTab(tabParam);
+    }
+    if (sectionParam) {
+      setHighlightedSection(sectionParam);
+      window.setTimeout(() => {
+        document.getElementById(sectionParam)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 150);
+    }
+  }, []);
+
+  const handleTestWhatsApp = async () => {
+    const cleanDigits = waTestPhone.replace(/\D/g, '').slice(-10);
+    if (cleanDigits.length !== 10) {
+      setWaTestResult({ ok: false, text: 'Enter a valid 10-digit WhatsApp mobile number to test.' });
+      return;
+    }
+    setWaTestBusy(true);
+    setWaTestResult(null);
+    try {
+      const res = await settingsApi.testWhatsAppConnection(cleanDigits);
+      setWaTestResult({
+        ok: Boolean(res.sent),
+        text: res.sent
+          ? `Connected! Direct test WhatsApp sent to +91 ${cleanDigits}${res.message_id ? ` (ID: ${res.message_id})` : ''}.`
+          : `${res.message}${res.error ? ` — ${res.error}` : ''}`,
+      });
+    } catch (err) {
+      setWaTestResult({ ok: false, text: getErrorMessage(err) });
+    } finally {
+      setWaTestBusy(false);
+    }
+  };
+
   // Staff User Add/Edit Modal & Revoke Confirmation Modal
   const [showUserModal, setShowUserModal] = useState<boolean>(false);
   const [editingUserId, setEditingUserId] = useState<number | null>(null);
@@ -1642,6 +1686,61 @@ export const SettingsPage: React.FC = () => {
                       : 'Paste Meta Cloud API Bearer token (optional)'
                   }
                 />
+              </div>
+            </div>
+
+            {/* 1-Click Test & Setup Steps for Direct Background PDF Delivery */}
+            <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3.5 space-y-2">
+                <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                  Test Direct WhatsApp Connection (Save Changes First)
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <label htmlFor="wa-test-phone-input" className="sr-only">
+                    Test WhatsApp mobile number
+                  </label>
+                  <input
+                    id="wa-test-phone-input"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={12}
+                    value={waTestPhone}
+                    onChange={(e) => setWaTestPhone(e.target.value)}
+                    placeholder="Enter your 10-digit WhatsApp mobile"
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                  <button
+                    type="button"
+                    disabled={waTestBusy}
+                    onClick={() => void handleTestWhatsApp()}
+                    className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold transition-colors shrink-0 cursor-pointer"
+                  >
+                    {waTestBusy ? 'Sending Test...' : 'Send Test Message'}
+                  </button>
+                </div>
+                {waTestResult && (
+                  <p
+                    className={`text-[11px] font-medium ${
+                      waTestResult.ok
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {waTestResult.text}
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 p-3.5 text-[11px] text-slate-700 dark:text-slate-300 space-y-1">
+                <p className="font-bold text-emerald-900 dark:text-emerald-300">
+                  Quick 2-Min Meta Cloud API Setup (Sends Real PDFs Without Opening WhatsApp Web):
+                </p>
+                <ol className="list-decimal list-inside space-y-0.5 leading-relaxed">
+                  <li>Open <strong>developers.facebook.com</strong> → Create App (Business) → Add <strong>WhatsApp</strong>.</li>
+                  <li>Open <strong>WhatsApp → API Setup</strong> and copy your <strong>Phone Number ID</strong>.</li>
+                  <li>In Meta Business Settings → <strong>System Users</strong>, generate a permanent token with <code>whatsapp_business_messaging</code>.</li>
+                  <li>Paste both above, click <strong>Save Changes</strong>, and run <strong>Send Test Message</strong>.</li>
+                </ol>
               </div>
             </div>
           </div>

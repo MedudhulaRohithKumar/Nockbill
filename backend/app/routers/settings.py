@@ -291,6 +291,41 @@ def download_thermal_test_slip_pdf(
     )
 
 
+from pydantic import BaseModel, Field
+
+
+class WhatsAppTestRequest(BaseModel):
+    phone: str = Field(..., min_length=10, max_length=20)
+
+
+@router.post("/whatsapp-test")
+def test_shop_whatsapp_connection(
+    payload: WhatsAppTestRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_owner),
+):
+    """Send a live test message via this shop's configured Meta WhatsApp Cloud API credentials."""
+    from app.services.whatsapp_service import send_text_message_via_whatsapp
+
+    shop = _get_or_create_settings(db, current_user)
+    if not (shop.whatsapp_phone_number_id or "").strip() or not (shop.whatsapp_access_token or "").strip():
+        return {
+            "sent": False,
+            "status": "NOT_CONFIGURED",
+            "message": "Save both Meta Phone Number ID and Permanent Access Token first, then run this test.",
+        }
+    shop_label = (shop.shop_name or "NockBill Store").strip()
+    return send_text_message_via_whatsapp(
+        db,
+        shop,
+        payload.phone,
+        f"NockBill Direct WhatsApp Test: Your store ({shop_label}) is connected! Billed Tax Invoice PDFs will now be delivered directly to customers.",
+        customer_name=shop.proprietor_name or shop_label,
+        updated_by=current_user.id,
+        force=True,
+    )
+
+
 @router.get("/upi-standee.pdf")
 def download_upi_standee_pdf(
     inline: bool = Query(default=False),

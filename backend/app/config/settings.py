@@ -151,6 +151,8 @@ class Settings(BaseSettings):
     whatsapp_phone_number_id: str = ""
     whatsapp_access_token: str = ""
     whatsapp_api_version: str = "v21.0"
+    whatsapp_invoice_template_name: str = ""
+    whatsapp_invoice_template_lang: str = "en"
 
     # File Upload
     max_image_size_mb: int = 10
