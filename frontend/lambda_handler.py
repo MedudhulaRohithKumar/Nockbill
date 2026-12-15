@@ -159,6 +159,53 @@ def error_response(status: int, event: Dict[str, Any], message: str, request_id:
 
 
 _CACHED_BRIDGE_SECRET: Optional[str] = None
+_CACHED_ORIGIN_VERIFY_SECRET: Optional[str] = None
+
+
+def _fetch_secret_from_sm(secret_arn: str) -> str:
+    """Fetch a secret string (or JSON `secret` key) from AWS Secrets Manager with short timeouts."""
+    import boto3
+    from botocore.config import Config
+
+    region = os.environ.get("AWS_REGION_NAME") or os.environ.get("AWS_REGION") or "ap-south-2"
+    client = boto3.client(
+        "secretsmanager",
+        region_name=region,
+        config=Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 2}),
+    )
+    val = (client.get_secret_value(SecretId=secret_arn).get("SecretString") or "").strip()
+    if val.startswith("{"):
+        try:
+            parsed = json.loads(val)
+            if isinstance(parsed, dict):
+                for key in ("secret", "value", "secret_key", "key"):
+                    candidate = parsed.get(key)
+                    if isinstance(candidate, str) and candidate.strip():
+                        return candidate.strip()
+        except ValueError:
+            pass
+    return val
+
+
+def _resolve_origin_verify_secret() -> str:
+    """Resolve shared Frontend->Backend origin verification secret from env or Secrets Manager ARN (H-3)."""
+    global _CACHED_ORIGIN_VERIFY_SECRET
+    direct = (os.environ.get("ORIGIN_VERIFY_SECRET") or "").strip()
+    if direct:
+        return direct
+    if _CACHED_ORIGIN_VERIFY_SECRET:
+        return _CACHED_ORIGIN_VERIFY_SECRET
+    secret_arn = (os.environ.get("ORIGIN_VERIFY_SECRET_ARN") or "").strip()
+    if not secret_arn:
+        return ""
+    try:
+        val = _fetch_secret_from_sm(secret_arn)
+        if val:
+            _CACHED_ORIGIN_VERIFY_SECRET = val
+        return val
+    except Exception as exc:
+        logger.error("Failed to fetch origin verify secret from Secrets Manager: %s", exc)
+        return ""
 
 
 def _resolve_bridge_secret() -> str:
@@ -173,27 +220,7 @@ def _resolve_bridge_secret() -> str:
     if not secret_arn:
         return ""
     try:
-        import boto3
-        from botocore.config import Config
-
-        region = os.environ.get("AWS_REGION_NAME") or os.environ.get("AWS_REGION") or "ap-south-1"
-        client = boto3.client(
-            "secretsmanager",
-            region_name=region,
-            config=Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 2}),
-        )
-        val = (client.get_secret_value(SecretId=secret_arn).get("SecretString") or "").strip()
-        if val.startswith("{"):
-            try:
-                parsed = json.loads(val)
-                if isinstance(parsed, dict):
-                    for key in ("secret", "value", "secret_key", "key"):
-                        candidate = parsed.get(key)
-                        if isinstance(candidate, str) and candidate.strip():
-                            val = candidate.strip()
-                            break
-            except ValueError:
-                pass
+        val = _fetch_secret_from_sm(secret_arn)
         if val:
             _CACHED_BRIDGE_SECRET = val
         return val
@@ -575,7 +602,15 @@ def _handle_http_event(event: Dict[str, Any]) -> Dict[str, Any]:
 
         req_headers = {
             k: v for k, v in (event.get("headers") or {}).items()
-            if k.lower() not in ("host", "content-length", "x-forwarded-for", "x-forwarded-proto", "accept-encoding")
+            if k.lower() not in (
+                "host",
+                "content-length",
+                "x-forwarded-for",
+                "x-forwarded-proto",
+                "accept-encoding",
+                "x-origin-verify",
+                "x-nockbill-client-ip",
+            )
         }
         # Avoid compressed upstream bodies when HOP_BY_HOP strips Content-Encoding
         req_headers["Accept-Encoding"] = "identity"
@@ -584,9 +619,13 @@ def _handle_http_event(event: Dict[str, Any]) -> Dict[str, Any]:
         has_cookie = any(k.lower() == "cookie" for k in req_headers.keys())
         if not has_cookie and event.get("cookies"):
             req_headers["Cookie"] = "; ".join(event.get("cookies", []))
-        origin_secret = (os.environ.get("ORIGIN_VERIFY_SECRET") or "").strip()
+        origin_secret = _resolve_origin_verify_secret()
         if origin_secret:
             req_headers["X-Origin-Verify"] = origin_secret
+        # Forward API Gateway's authoritative non-spoofable viewer IP to BackendFunction (M-1)
+        source_ip = (event.get("requestContext") or {}).get("http", {}).get("sourceIp") or ""
+        if source_ip:
+            req_headers["X-NockBill-Client-IP"] = str(source_ip).strip()[:64]
 
         try:
             req = urllib.request.Request(target_url, data=body_data, headers=req_headers, method=method)

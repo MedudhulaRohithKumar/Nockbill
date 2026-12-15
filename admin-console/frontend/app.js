@@ -31,7 +31,22 @@
     'broadcasts',
     'lifecycle',
     'audit',
+    'maintenance',
   ];
+
+  const TAB_TITLES = {
+    tickets: 'Support Inbox',
+    shops: 'Customer Shops & Plans',
+    revenue: 'Revenue, Dunning & Payment Drop-Offs',
+    onboarding: 'Onboarding & Shop Health',
+    products: 'Master Product DB',
+    team: 'Admin Team & RBAC',
+    webhooks: 'Webhooks & API Inspector',
+    broadcasts: 'In-App Announcements & Broadcasts',
+    lifecycle: 'Bulk Data & Tenant Lifecycle',
+    audit: 'Security Audit Log',
+    maintenance: 'Platform Maintenance Mode (MFA)',
+  };
 
   const state = {
     actor: null,
@@ -194,8 +209,14 @@
 
   function hasPermission(perm) {
     if (!state.actor) return false;
+    if (perm === 'maintenance') return true;
     if (state.actor.role === 'PLATFORM_OWNER') return true;
     return Array.isArray(state.actor.permissions) && state.actor.permissions.includes(perm);
+  }
+
+  function setMobileSidebarOpen(open) {
+    el('admin-sidebar').classList.toggle('mobile-open', open);
+    el('sidebar-mobile-backdrop').classList.toggle('hidden', !open);
   }
 
   function applyRbacNavigation() {
@@ -212,8 +233,11 @@
   function switchTab(target) {
     if (!ALL_TABS.includes(target) || (state.actor && !hasPermission(target))) return;
     state.activeTab = target;
+    setMobileSidebarOpen(false);
+    const titleEl = el('topbar-section-title');
+    if (titleEl) titleEl.textContent = TAB_TITLES[target] || 'Owner Console';
 
-    document.querySelectorAll('.nav-tab, .mobile-pill-tab, .bottom-nav-btn').forEach((btn) => {
+    document.querySelectorAll('.nav-tab, .bottom-nav-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-tab') === target);
     });
     for (const name of ALL_TABS) {
@@ -1090,6 +1114,7 @@
     buildKpiTile,
     buildMetaBox,
     syncPillGroup,
+    switchTab,
     hasPermission,
     refreshAll,
   });
@@ -1109,6 +1134,7 @@
       portalOps.loadWebhooks(),
       portalOps.loadBroadcasts(),
       portalOps.loadLifecycle(),
+      portalOps.loadMaintenance(),
     ]);
   }
 
@@ -1175,8 +1201,16 @@
       void loadTickets();
     });
 
-    // Multi-viewport Tab Switching (Desktop Segmented, Mobile Pill, Mobile Bottom Nav)
-    document.querySelectorAll('.nav-tab, .mobile-pill-tab, .bottom-nav-btn').forEach((btn) => {
+    // Collapsible Left Sidebar (Desktop icons-only collapse + Mobile slide-over drawer)
+    el('sidebar-collapse-btn').addEventListener('click', () => {
+      el('admin-sidebar').classList.toggle('sidebar-collapsed');
+    });
+    el('mobile-sidebar-btn').addEventListener('click', () => setMobileSidebarOpen(true));
+    el('sidebar-mobile-close-btn').addEventListener('click', () => setMobileSidebarOpen(false));
+    el('sidebar-mobile-backdrop').addEventListener('click', () => setMobileSidebarOpen(false));
+
+    // Multi-viewport Tab Switching (Left Sidebar + Mobile Bottom Nav)
+    document.querySelectorAll('.nav-tab, .bottom-nav-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const target = btn.getAttribute('data-tab');
         if (target) switchTab(target);

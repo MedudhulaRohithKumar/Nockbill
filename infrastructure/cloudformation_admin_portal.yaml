@@ -96,8 +96,23 @@ Parameters:
     Default: ""
     Description: Optional us-east-1 AWS WAFv2 WebACL ARN (used when EnableCloudFront=true)
 
+  DisableDefaultExecuteApiEndpoint:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Set 'true' once AdminCustomDomain is active on API Gateway to disable the raw execute-api URL
+
+  AdminReservedConcurrency:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    MaxValue: 100
+    Description: Optional Lambda reserved concurrency cap for the Admin Portal (0 = unreserved)
+
 Conditions:
   UseCloudFront: !Equals [!Ref EnableCloudFront, 'true']
+  DisableAdminExecuteApi: !Equals [!Ref DisableDefaultExecuteApiEndpoint, 'true']
+  HasAdminReservedConcurrency: !Not [!Equals [!Ref AdminReservedConcurrency, 0]]
   HasCustomDomain: !And
     - !Not [!Equals [!Ref AdminCustomDomain, ""]]
     - !Not [!Equals [!Ref AcmCertificateArn, ""]]
@@ -124,6 +139,17 @@ Resources:
         PasswordLength: 64
         ExcludePunctuation: false
         ExcludeCharacters: "\"'\\/@"
+
+  AdminTotpEncryptionSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub nockbill/admin-portal/${Environment}/totp-encryption-key
+      Description: Dedicated Fernet master key for application-layer encryption of delegated Admin/Staff TOTP seeds (H-2)
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: secret
+        PasswordLength: 64
+        ExcludePunctuation: true
 
   AdminEdgeAccessSecret:
     Type: AWS::SecretsManager::Secret
@@ -172,6 +198,7 @@ Resources:
                 Resource:
                   - !Ref PostgreSqlSecretArn
                   - !Ref AdminJwtSigningSecret
+                  - !Ref AdminTotpEncryptionSecret
                   - !If [UseCloudFront, !Ref AdminEdgeAccessSecret, !Ref AWS::NoValue]
                   - !Ref AdminOwnerCredentialsSecret
 
@@ -186,12 +213,21 @@ Resources:
     Properties:
       Name: !Sub nockbill-admin-http-api-${Environment}
       StageName: $default
+      DisableExecuteApiEndpoint: !If [DisableAdminExecuteApi, true, false]
       AccessLogSettings:
         DestinationArn: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AdminPortalHttpApiLogGroup}
-        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","method":"$context.httpMethod","path":"$context.path","status":"$context.status","latency":"$context.responseLatency"}'
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","method":"$context.httpMethod","path":"$context.path","routeKey":"$context.routeKey","status":"$context.status","latency":"$context.responseLatency","integrationError":"$context.integrationErrorMessage"}'
       DefaultRouteSettings:
-        ThrottlingBurstLimit: 100
-        ThrottlingRateLimit: 50
+        DetailedMetricsEnabled: true
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+      RouteSettings:
+        "POST /admin-api/auth/login":
+          ThrottlingBurstLimit: 5
+          ThrottlingRateLimit: 2
+        "POST /admin-api/system/maintenance":
+          ThrottlingBurstLimit: 3
+          ThrottlingRateLimit: 1
 
   AdminPortalFunction:
     Type: AWS::Serverless::Function
@@ -200,6 +236,7 @@ Resources:
       PackageType: Image
       MemorySize: 512
       Timeout: 30
+      ReservedConcurrentExecutions: !If [HasAdminReservedConcurrency, !Ref AdminReservedConcurrency, !Ref AWS::NoValue]
       Role: !GetAtt AdminPortalLambdaRole.Arn
       VpcConfig:
         SecurityGroupIds:
@@ -215,12 +252,25 @@ Resources:
           ADMIN_DB_PORT: !Ref RdsPort
           ADMIN_DB_NAME: !Ref DbName
           ADMIN_JWT_SECRET_ARN: !Ref AdminJwtSigningSecret
+          ADMIN_TOTP_ENCRYPTION_KEY_ARN: !Ref AdminTotpEncryptionSecret
           ADMIN_EDGE_ACCESS_SECRET_ARN: !If [UseCloudFront, !Ref AdminEdgeAccessSecret, ""]
           ADMIN_OWNER_SECRET_ARN: !Ref AdminOwnerCredentialsSecret
           ADMIN_ALLOWED_IPS: !Ref AdminAllowedIps
           ADMIN_SESSION_MINUTES: !Ref AdminSessionMinutes
           AWS_REGION_NAME: !Ref AWS::Region
       Events:
+        AdminLoginThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref AdminPortalHttpApi
+            Path: /admin-api/auth/login
+            Method: POST
+        AdminMaintenanceThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref AdminPortalHttpApi
+            Path: /admin-api/system/maintenance
+            Method: POST
         RootProxy:
           Type: HttpApi
           Properties:

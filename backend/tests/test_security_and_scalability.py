@@ -5128,7 +5128,11 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
             headers=edge_headers,
         )
         self.assertEqual(locked_login.status_code, 429)
-        reset_all_lockouts()
+        _reset_db = self.TestingSessionLocal()
+        try:
+            reset_all_lockouts(db=_reset_db)
+        finally:
+            _reset_db.close()
 
         # 3. Valid Owner login with bcrypt password + live RFC 6238 TOTP sets strict cookie
         ok_login = admin_client.post(
@@ -5567,6 +5571,114 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertEqual(pub_res.status_code, 200, pub_res.text)
         self.assertGreaterEqual(pub_res.json()["updated_records"], 1)
 
+        # 12. MFA-Gated Maintenance Mode (Owner/Admin with TOTP only -> Live 503 on user app -> Restore)
+        pub_m_off = self.client.get("/api/system/maintenance-status")
+        self.assertEqual(pub_m_off.status_code, 200)
+        self.assertFalse(pub_m_off.json()["maintenance_mode"])
+
+        # Create a non-MFA ADMIN and verify they cannot toggle maintenance without MFA enrolled
+        no_mfa_admin = admin_client.post(
+            "/admin-api/team/users",
+            json={
+                "email": "nomfa.admin@nockbill.com",
+                "full_name": "No MFA Admin",
+                "role": "ADMIN",
+                "password": "AdminStrongPass!2026",
+                "permissions": ["tickets", "shops"],
+                "enable_totp": False,
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(no_mfa_admin.status_code, 200)
+        no_mfa_client = TestClient(admin_app)
+        self.assertEqual(
+            no_mfa_client.post(
+                "/admin-api/auth/login",
+                json={"email": "nomfa.admin@nockbill.com", "password": "AdminStrongPass!2026"},
+                headers=edge_headers,
+            ).status_code,
+            200,
+        )
+        blocked_no_mfa = no_mfa_client.post(
+            "/admin-api/system/maintenance",
+            json={
+                "enabled": True,
+                "title": "Test Maintenance",
+                "message": "Should be blocked without MFA",
+                "reason": "Unauthorized test",
+                "totp_code": "123456",
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(blocked_no_mfa.status_code, 403)
+
+        # Owner with invalid TOTP code is blocked with 403
+        bad_mfa_maint = admin_client.post(
+            "/admin-api/system/maintenance",
+            json={
+                "enabled": True,
+                "title": "Scheduled Upgrade",
+                "message": "Upgrading PostgreSQL cluster safely.",
+                "reason": "DB upgrade window",
+                "totp_code": "000000",
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(bad_mfa_maint.status_code, 403)
+
+        # Owner with valid TOTP enables Maintenance Mode -> User app returns 503 + maintenance_mode=True
+        enable_maint = admin_client.post(
+            "/admin-api/system/maintenance",
+            json={
+                "enabled": True,
+                "title": "Scheduled Upgrade",
+                "message": "Upgrading NockBill safely. Back shortly.",
+                "expected_end_at": "Today 16:30 IST",
+                "reason": "Planned RDS upgrade",
+                "totp_code": generate_totp_code(totp_secret),
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(enable_maint.status_code, 200, enable_maint.text)
+        self.assertTrue(enable_maint.json()["enabled"])
+
+        pub_m_on = self.client.get("/api/system/maintenance-status")
+        self.assertEqual(pub_m_on.status_code, 200)
+        self.assertTrue(pub_m_on.json()["maintenance_mode"])
+        self.assertEqual(pub_m_on.json()["title"], "Scheduled Upgrade")
+
+        blocked_api = self.client.get("/api/products", headers=self.owner_a_headers)
+        self.assertEqual(blocked_api.status_code, 503)
+        self.assertTrue(blocked_api.json()["maintenance_mode"])
+        self.assertEqual(self.client.get("/api/health").status_code, 200)
+
+        # Owner with valid TOTP disables Maintenance Mode -> User app is operational again
+        disable_maint = admin_client.post(
+            "/admin-api/system/maintenance",
+            json={
+                "enabled": False,
+                "title": "Scheduled Upgrade",
+                "message": "Maintenance complete.",
+                "reason": "Upgrade completed cleanly",
+                "totp_code": generate_totp_code(totp_secret),
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(disable_maint.status_code, 200, disable_maint.text)
+        self.assertFalse(disable_maint.json()["enabled"])
+        self.assertFalse(self.client.get("/api/system/maintenance-status").json()["maintenance_mode"])
+        self.assertEqual(self.client.get("/api/products", headers=self.owner_a_headers).status_code, 200)
+
+        # Verify NockBill favicon parity & collapsible left sidebar in admin frontend
+        self.assertEqual(
+            (REPO_ROOT / "admin-console" / "frontend" / "favicon.svg").read_text(encoding="utf-8"),
+            (REPO_ROOT / "frontend" / "public" / "favicon.svg").read_text(encoding="utf-8"),
+        )
+        admin_html = (REPO_ROOT / "admin-console" / "frontend" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("/static/favicon.svg", admin_html)
+        self.assertIn("admin-sidebar", admin_html)
+        self.assertNotIn(">NB<", admin_html)
+
         audit_res = admin_client.get("/admin-api/audit-logs", headers=edge_headers)
         self.assertEqual(audit_res.status_code, 200)
         actions = [log["action"] for log in audit_res.json()["logs"]]
@@ -5586,6 +5698,8 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertIn("BROADCAST_PUBLISHED", actions)
         self.assertIn("TENANT_DATA_EXPORT", actions)
         self.assertIn("CATALOG_BULK_IMPORT", actions)
+        self.assertIn("MAINTENANCE_MODE_ENABLED", actions)
+        self.assertIn("MAINTENANCE_MODE_DISABLED", actions)
 
         reset_all_lockouts()
 
@@ -6537,6 +6651,300 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
                 self.assertIn(req_hdr, forbid_resp.headers, f"Missing {req_hdr} on 403 origin check")
         finally:
             settings.origin_verify_secret = prev_origin_secret
+
+    def test_audit_security_hardening_and_api_gateway_throttling(self):
+        """Verify H-1, H-2, H-3, H-4, M-1, M-4 and API Gateway per-route throttling remediations."""
+        import sys
+        from types import SimpleNamespace
+        from fastapi.testclient import TestClient
+
+        admin_backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../admin-console/backend"))
+        if admin_backend_dir not in sys.path:
+            sys.path.insert(0, admin_backend_dir)
+
+        from admin_config import AdminSettings
+        from admin_main import create_admin_app
+        from admin_security import (
+            _DEFAULT_DEV_LOCK,
+            decrypt_totp_secret,
+            extract_client_ip,
+            generate_totp_code,
+            generate_totp_secret,
+            hash_owner_password,
+            reset_all_lockouts,
+        )
+        from app.models.models import PlatformAdminUser, RateLimitEvent
+        from app.utils.rate_limit import get_client_ip
+
+        owner_email = "audit-owner@nockbill.com"
+        owner_pw = "AuditOwner#2026Strong!"
+        owner_totp = generate_totp_secret()
+        cfg = AdminSettings(
+            admin_environment="development",
+            admin_jwt_secret="audit-hardening-jwt-secret-key-at-least-48-chars-long!",
+            admin_totp_encryption_key="audit-hardening-totp-enc-key-at-least-48-chars-long!",
+            admin_owner_email=owner_email,
+            admin_owner_name="Audit Owner",
+            admin_owner_password_hash=hash_owner_password(owner_pw),
+            admin_totp_secret=owner_totp,
+            admin_session_minutes=30,
+        )
+        admin_app = create_admin_app(cfg=cfg, session_factory=self.TestingSessionLocal)
+        admin_client = TestClient(admin_app)
+
+        db = self.TestingSessionLocal()
+        try:
+            reset_all_lockouts(db=db)
+
+            # 1. H-1: DB-backed lockout survives across fresh Lambda containers (in-memory dict wiped)
+            for _ in range(3):
+                r_fail = admin_client.post(
+                    "/admin-api/auth/login",
+                    json={"email": owner_email, "password": "wrong-password", "totp_code": "000000"},
+                )
+                self.assertEqual(r_fail.status_code, 401)
+            # Simulate brand-new Lambda execution environment by clearing in-memory lock dict
+            _DEFAULT_DEV_LOCK.clear()
+            r_locked = admin_client.post(
+                "/admin-api/auth/login",
+                json={"email": owner_email, "password": owner_pw, "totp_code": generate_totp_code(owner_totp)},
+            )
+            self.assertEqual(r_locked.status_code, 429)
+            self.assertEqual(r_locked.headers.get("retry-after"), "900")
+            db_events = (
+                db.query(RateLimitEvent)
+                .filter(RateLimitEvent.bucket.like("admin_login:%"))
+                .count()
+            )
+            self.assertGreaterEqual(db_events, 3)
+
+            reset_all_lockouts(db=db)
+
+            # Sign in as root owner
+            r_ok = admin_client.post(
+                "/admin-api/auth/login",
+                json={"email": owner_email, "password": owner_pw, "totp_code": generate_totp_code(owner_totp)},
+            )
+            self.assertEqual(r_ok.status_code, 200, r_ok.text)
+
+            # 2. M-4: Cross-origin cookie-authenticated admin mutation blocked with 403 + security headers
+            r_csrf = admin_client.post(
+                "/admin-api/team/users",
+                json={
+                    "email": "csrf@nockbill.com",
+                    "full_name": "Blocked CSRF",
+                    "role": "STAFF",
+                    "password": "StrongPassword#123",
+                    "permissions": ["tickets"],
+                },
+                headers={"Origin": "https://evil.attacker.example", "Sec-Fetch-Site": "cross-site"},
+            )
+            self.assertEqual(r_csrf.status_code, 403)
+            self.assertEqual(r_csrf.headers.get("x-frame-options"), "DENY")
+
+            # 3. H-2: Delegated ADMIN TOTP secret is stored encrypted (`enc:v1:...`), never plaintext
+            r_create = admin_client.post(
+                "/admin-api/team/users",
+                json={
+                    "email": "delegated-admin@nockbill.com",
+                    "full_name": "Delegated Admin",
+                    "role": "ADMIN",
+                    "password": "DelegatedPass#2026!",
+                    "permissions": ["shops", "tickets"],
+                    "enable_totp": True,
+                },
+            )
+            self.assertEqual(r_create.status_code, 200, r_create.text)
+            plain_admin_totp = r_create.json()["totp_secret"]
+            db.expire_all()
+            admin_row = (
+                db.query(PlatformAdminUser)
+                .filter(PlatformAdminUser.email == "delegated-admin@nockbill.com")
+                .first()
+            )
+            self.assertIsNotNone(admin_row)
+            assert admin_row is not None
+            self.assertTrue((admin_row.totp_secret or "").startswith("enc:v1:"))
+            self.assertNotIn(plain_admin_totp, admin_row.totp_secret or "")
+            self.assertEqual(decrypt_totp_secret(admin_row.totp_secret, cfg), plain_admin_totp)
+
+            # 4. H-4: Delegated ADMIN logs in with encrypted TOTP & mutates shop subscription using OWN TOTP
+            delegated_client = TestClient(admin_app)
+            r_del_login = delegated_client.post(
+                "/admin-api/auth/login",
+                json={
+                    "email": "delegated-admin@nockbill.com",
+                    "password": "DelegatedPass#2026!",
+                    "totp_code": generate_totp_code(plain_admin_totp),
+                },
+            )
+            self.assertEqual(r_del_login.status_code, 200, r_del_login.text)
+
+            # Root owner's TOTP must NOT work for delegated admin's step-up mutation
+            r_wrong_totp = delegated_client.patch(
+                f"/admin-api/shops/{self.shop_a_id}/subscription",
+                json={
+                    "subscription_status": "ACTIVE",
+                    "reason": "Wrong actor TOTP check",
+                    "totp_code": generate_totp_code(owner_totp),
+                },
+            )
+            self.assertEqual(r_wrong_totp.status_code, 403)
+
+            # Delegated admin's OWN TOTP succeeds
+            r_own_totp = delegated_client.patch(
+                f"/admin-api/shops/{self.shop_a_id}/subscription",
+                json={
+                    "subscription_status": "ACTIVE",
+                    "reason": "Delegated admin verified renewal",
+                    "totp_code": generate_totp_code(plain_admin_totp),
+                },
+            )
+            self.assertEqual(r_own_totp.status_code, 200, r_own_totp.text)
+
+            # 5. M-1: Non-spoofable AWS sourceIp beats forged X-Forwarded-For; verified X-NockBill-Client-IP honored
+            fake_req_aws = SimpleNamespace(
+                headers={"x-forwarded-for": "1.2.3.4, 5.6.7.8"},
+                scope={"aws.event": {"requestContext": {"http": {"sourceIp": "203.0.113.42"}}}},
+                client=SimpleNamespace(host="127.0.0.1"),
+            )
+            self.assertEqual(extract_client_ip(fake_req_aws, cfg), "203.0.113.42")
+
+            prev_origin = settings.origin_verify_secret
+            try:
+                settings.origin_verify_secret = "shared-proxy-secret-xyz"
+                req_trusted_proxy = SimpleNamespace(
+                    headers={"x-origin-verify": "shared-proxy-secret-xyz", "x-nockbill-client-ip": "198.51.100.77"},
+                    scope={"aws.event": {"requestContext": {"http": {"sourceIp": "10.0.0.5"}}}},
+                    client=SimpleNamespace(host="10.0.0.5"),
+                )
+                self.assertEqual(get_client_ip(req_trusted_proxy), "198.51.100.77")
+
+                req_untrusted_spoof = SimpleNamespace(
+                    headers={"x-origin-verify": "wrong", "x-nockbill-client-ip": "198.51.100.77"},
+                    scope={"aws.event": {"requestContext": {"http": {"sourceIp": "203.0.113.99"}}}},
+                    client=SimpleNamespace(host="127.0.0.1"),
+                )
+                self.assertEqual(get_client_ip(req_untrusted_spoof), "203.0.113.99")
+            finally:
+                settings.origin_verify_secret = prev_origin
+
+            # 6. Scheduled Maintenance Time Windows (duration presets, future start, auto-resume, validation)
+            from datetime import datetime, timedelta, timezone
+            from app.main import invalidate_maintenance_cache
+
+            now_utc = datetime.now(timezone.utc)
+            # 6a. Reject end_time <= start_time
+            r_bad_window = admin_client.post(
+                "/admin-api/system/maintenance",
+                json={
+                    "enabled": True,
+                    "title": "Bad Window",
+                    "message": "End is before start.",
+                    "started_at_iso": (now_utc + timedelta(minutes=30)).isoformat(),
+                    "expected_end_iso": (now_utc + timedelta(minutes=10)).isoformat(),
+                    "reason": "Testing validation",
+                    "totp_code": generate_totp_code(owner_totp),
+                },
+            )
+            self.assertEqual(r_bad_window.status_code, 400)
+
+            # 6b. Enable with duration_minutes=45 -> auto-populates expected_end_iso & blocks user app with 503 + time fields
+            r_dur = admin_client.post(
+                "/admin-api/system/maintenance",
+                json={
+                    "enabled": True,
+                    "title": "Scheduled DB Upgrade",
+                    "message": "Upgrading PostgreSQL cluster safely.",
+                    "duration_minutes": 45,
+                    "auto_disable_at_end": True,
+                    "reason": "45-minute maintenance window",
+                    "totp_code": generate_totp_code(owner_totp),
+                },
+            )
+            self.assertEqual(r_dur.status_code, 200, r_dur.text)
+            dur_data = r_dur.json()
+            self.assertTrue(dur_data["active_now"])
+            self.assertEqual(dur_data["duration_minutes"], 45)
+            self.assertIsNotNone(dur_data["expected_end_iso"])
+            self.assertIsNotNone(dur_data["expected_end_at"])
+
+            invalidate_maintenance_cache()
+            r_pub = self.client.get("/api/system/maintenance-status")
+            self.assertEqual(r_pub.status_code, 200)
+            self.assertTrue(r_pub.json()["maintenance_mode"])
+            self.assertEqual(r_pub.json()["duration_minutes"], 45)
+            self.assertEqual(r_pub.json()["expected_end_iso"], dur_data["expected_end_iso"])
+
+            r_blocked = self.client.get("/api/products", headers=self.owner_a_headers)
+            self.assertEqual(r_blocked.status_code, 503)
+            self.assertEqual(r_blocked.json()["expected_end_iso"], dur_data["expected_end_iso"])
+
+            # 6c. Future scheduled start window keeps app live until start time arrives
+            r_future = admin_client.post(
+                "/admin-api/system/maintenance",
+                json={
+                    "enabled": True,
+                    "title": "Tonight Maintenance",
+                    "message": "Scheduled for tonight.",
+                    "started_at_iso": (now_utc + timedelta(hours=2)).isoformat(),
+                    "expected_end_iso": (now_utc + timedelta(hours=3)).isoformat(),
+                    "auto_disable_at_end": True,
+                    "reason": "Future scheduled window",
+                    "totp_code": generate_totp_code(owner_totp),
+                },
+            )
+            self.assertEqual(r_future.status_code, 200, r_future.text)
+            self.assertTrue(r_future.json()["scheduled_future"])
+            self.assertFalse(r_future.json()["active_now"])
+            invalidate_maintenance_cache()
+            self.assertFalse(self.client.get("/api/system/maintenance-status").json()["maintenance_mode"])
+
+            # 6d. Cleanly disable maintenance after test
+            r_off = admin_client.post(
+                "/admin-api/system/maintenance",
+                json={
+                    "enabled": False,
+                    "title": "Restored",
+                    "message": "Service restored.",
+                    "reason": "End test cleanup",
+                    "totp_code": generate_totp_code(owner_totp),
+                },
+            )
+            self.assertEqual(r_off.status_code, 200, r_off.text)
+            invalidate_maintenance_cache()
+
+            # 7. H-3 & API Gateway rate-limiting / secrets hardening in both CloudFormation templates
+            with open(
+                os.path.abspath(os.path.join(os.path.dirname(__file__), "../../infrastructure/cloudformation_serverless.yaml")),
+                encoding="utf-8",
+            ) as fh_main:
+                cfn_main = fh_main.read()
+            with open(
+                os.path.abspath(os.path.join(os.path.dirname(__file__), "../../infrastructure/cloudformation_admin_portal.yaml")),
+                encoding="utf-8",
+            ) as fh_admin:
+                cfn_admin = fh_admin.read()
+            for marker in (
+                "BackendOriginVerifySecret:",
+                "ORIGIN_VERIFY_SECRET_ARN: !Ref BackendOriginVerifySecret",
+                "DetailedMetricsEnabled: true",
+                '"POST /api/auth/login":',
+                '"POST /api/auth/register":',
+                '"POST /api/agri-doctor/public-ask":',
+            ):
+                self.assertIn(marker, cfn_main, f"Missing {marker} in cloudformation_serverless.yaml")
+            for marker in (
+                "AdminTotpEncryptionSecret:",
+                "ADMIN_TOTP_ENCRYPTION_KEY_ARN: !Ref AdminTotpEncryptionSecret",
+                "DetailedMetricsEnabled: true",
+                '"POST /admin-api/auth/login":',
+                '"POST /admin-api/system/maintenance":',
+            ):
+                self.assertIn(marker, cfn_admin, f"Missing {marker} in cloudformation_admin_portal.yaml")
+        finally:
+            reset_all_lockouts(db=db)
+            db.close()
 
 
 if __name__ == "__main__":

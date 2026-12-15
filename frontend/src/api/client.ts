@@ -35,6 +35,18 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
+    if (error.response?.status === 503 && error.response?.data?.maintenance_mode === true) {
+      window.dispatchEvent(
+        new CustomEvent('nockbill:maintenance', {
+          detail: {
+            maintenance_mode: true,
+            title: error.response.data.title || 'Scheduled Platform Maintenance',
+            message: error.response.data.message || error.response.data.detail || 'Platform is under maintenance.',
+            expected_end_at: error.response.data.expected_end_at || null,
+          },
+        })
+      );
+    }
     if (error.response?.status === 401) {
       const url = error.config?.url || '';
       const isAuthEndpoint =

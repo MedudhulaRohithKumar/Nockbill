@@ -41,6 +41,12 @@ def get_client_ip(request: Optional[Request]) -> str:
         and hmac.compare_digest((headers.get("x-origin-verify") or "").strip(), origin_secret)
     )
 
+    # Verified Frontend->Backend reverse-proxy authoritative API Gateway sourceIp (M-1 / H-3)
+    if origin_verified:
+        proxied_ip = (headers.get("x-nockbill-client-ip") or "").strip()
+        if proxied_ip:
+            return _strip_port(proxied_ip)[:64]
+
     cf_viewer = headers.get("cloudfront-viewer-address")
     if cf_viewer:
         peer_host = request.client.host if (request.client and request.client.host) else ""

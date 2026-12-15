@@ -185,12 +185,21 @@ Parameters:
     Default: ""
     NoEcho: true
     Description: >
-      Optional shared secret verified in X-Origin-Verify by SecurityHeadersMiddleware when CloudFront
-      forwards OriginCustomHeaders (INF-01).
+      Optional override for shared X-Origin-Verify secret. When empty, the stack automatically generates
+      BackendOriginVerifySecret in AWS Secrets Manager so direct BackendHttpApi access is always blocked.
+
+  DisableDefaultExecuteApiEndpoint:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: >
+      Set 'true' once custom domain (nockbill.com) is attached to FrontendHttpApi to disable the raw
+      *.execute-api endpoint on FrontendHttpApi.
 
 Conditions:
   EnableDeletionProtection: !Equals [!Ref DeletionProtectionEnabled, 'true']
   EnableMultiAz: !Equals [!Ref MultiAzEnabled, 'true']
+  DisableFrontendExecuteApi: !Equals [!Ref DisableDefaultExecuteApiEndpoint, 'true']
   UseDbSnapshot: !Not [!Equals [!Ref DbSnapshotIdentifier, '']]
   HasRuntimeDbName: !Not [!Equals [!Ref RuntimeDbName, '']]
   HasRuntimeDbUsername: !Not [!Equals [!Ref RuntimeDbUsername, '']]
@@ -638,6 +647,15 @@ Resources:
         PasswordLength: 64
         ExcludePunctuation: true
 
+  BackendOriginVerifySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub nockbill-origin-verify-secret-${Environment}
+      Description: Auto-generated shared X-Origin-Verify secret locking BackendHttpApi strictly to FrontendFunction
+      GenerateSecretString:
+        PasswordLength: 64
+        ExcludePunctuation: true
+
   PostgreSqlInstance:
     Type: AWS::RDS::DBInstance
     DeletionPolicy: Snapshot
@@ -838,6 +856,7 @@ Resources:
                   - !Ref JwtSigningSecret
                   - !Ref GoogleBridgeSigningSecret
                   - !Ref PaymentWebhookSecret
+                  - !Ref BackendOriginVerifySecret
               # DB credentials: read at runtime via DB_SECRET_ARN (this secret ARN only)
               - Effect: Allow
                 Action:
@@ -863,10 +882,30 @@ Resources:
       StageName: $default
       AccessLogSettings:
         DestinationArn: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BackendHttpApiLogGroup}
-        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","method":"$context.httpMethod","path":"$context.path","status":"$context.status","latency":"$context.responseLatency"}'
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","method":"$context.httpMethod","path":"$context.path","routeKey":"$context.routeKey","status":"$context.status","latency":"$context.responseLatency","integrationError":"$context.integrationErrorMessage"}'
       DefaultRouteSettings:
-        ThrottlingBurstLimit: 200
-        ThrottlingRateLimit: 100
+        DetailedMetricsEnabled: true
+        ThrottlingBurstLimit: 150
+        ThrottlingRateLimit: 75
+      RouteSettings:
+        "POST /api/auth/login":
+          ThrottlingBurstLimit: 20
+          ThrottlingRateLimit: 10
+        "POST /api/auth/register":
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
+        "POST /api/auth/forgot-password":
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
+        "POST /api/auth/google":
+          ThrottlingBurstLimit: 20
+          ThrottlingRateLimit: 10
+        "GET /api/auth/captcha":
+          ThrottlingBurstLimit: 40
+          ThrottlingRateLimit: 20
+        "POST /api/agri-doctor/public-ask":
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
 
   BackendFunction:
     Type: AWS::Serverless::Function
@@ -904,6 +943,7 @@ Resources:
           JWT_SECRET_ARN: !Ref JwtSigningSecret
           PAYMENT_WEBHOOK_SECRET_ARN: !Ref PaymentWebhookSecret
           GOOGLE_BRIDGE_SECRET_ARN: !Ref GoogleBridgeSigningSecret
+          ORIGIN_VERIFY_SECRET_ARN: !Ref BackendOriginVerifySecret
           ORIGIN_VERIFY_SECRET: !Ref OriginVerifySecret
           S3_ENABLED: "True"
           S3_INVOICES_BUCKET: !Ref SalesInvoicesBucket
@@ -921,6 +961,42 @@ Resources:
           WHATSAPP_PHONE_NUMBER_ID: !Ref WhatsAppPhoneNumberId
           WHATSAPP_ACCESS_TOKEN: !Ref WhatsAppAccessToken
       Events:
+        AuthLoginThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BackendHttpApi
+            Path: /api/auth/login
+            Method: POST
+        AuthRegisterThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BackendHttpApi
+            Path: /api/auth/register
+            Method: POST
+        AuthForgotThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BackendHttpApi
+            Path: /api/auth/forgot-password
+            Method: POST
+        AuthGoogleThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BackendHttpApi
+            Path: /api/auth/google
+            Method: POST
+        AuthCaptchaThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BackendHttpApi
+            Path: /api/auth/captcha
+            Method: GET
+        AgriDoctorPublicThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BackendHttpApi
+            Path: /api/agri-doctor/public-ask
+            Method: POST
         RootProxy:
           Type: HttpApi
           Properties:
@@ -959,7 +1035,9 @@ Resources:
               - Effect: Allow
                 Action:
                   - secretsmanager:GetSecretValue
-                Resource: !Ref GoogleBridgeSigningSecret
+                Resource:
+                  - !Ref GoogleBridgeSigningSecret
+                  - !Ref BackendOriginVerifySecret
 
   FrontendHttpApiLogGroup:
     Type: AWS::Logs::LogGroup
@@ -972,12 +1050,36 @@ Resources:
     Properties:
       Name: !Sub nockbill-frontend-http-api-${Environment}
       StageName: $default
+      DisableExecuteApiEndpoint: !If [DisableFrontendExecuteApi, true, false]
       AccessLogSettings:
         DestinationArn: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${FrontendHttpApiLogGroup}
-        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","method":"$context.httpMethod","path":"$context.path","status":"$context.status","latency":"$context.responseLatency"}'
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","method":"$context.httpMethod","path":"$context.path","routeKey":"$context.routeKey","status":"$context.status","latency":"$context.responseLatency","integrationError":"$context.integrationErrorMessage"}'
       DefaultRouteSettings:
-        ThrottlingBurstLimit: 500
-        ThrottlingRateLimit: 250
+        DetailedMetricsEnabled: true
+        ThrottlingBurstLimit: 240
+        ThrottlingRateLimit: 120
+      RouteSettings:
+        "POST /api/auth/login":
+          ThrottlingBurstLimit: 20
+          ThrottlingRateLimit: 10
+        "POST /api/auth/register":
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
+        "POST /api/auth/forgot-password":
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
+        "POST /api/auth/google":
+          ThrottlingBurstLimit: 20
+          ThrottlingRateLimit: 10
+        "GET /api/auth/captcha":
+          ThrottlingBurstLimit: 40
+          ThrottlingRateLimit: 20
+        "POST /api/agri-doctor/public-ask":
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
+        "POST /oauth/google-verify":
+          ThrottlingBurstLimit: 20
+          ThrottlingRateLimit: 10
 
   FrontendFunction:
     Type: AWS::Serverless::Function
@@ -997,8 +1099,51 @@ Resources:
           AWS_REGION_NAME: !Ref AWS::Region
           GOOGLE_CLIENT_ID: "995123724994-6ejbal37p88sp32fmedph6k296uf8n7k.apps.googleusercontent.com"
           GOOGLE_BRIDGE_SECRET_ARN: !Ref GoogleBridgeSigningSecret
+          ORIGIN_VERIFY_SECRET_ARN: !Ref BackendOriginVerifySecret
           ORIGIN_VERIFY_SECRET: !Ref OriginVerifySecret
       Events:
+        AuthLoginEdgeThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrontendHttpApi
+            Path: /api/auth/login
+            Method: POST
+        AuthRegisterEdgeThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrontendHttpApi
+            Path: /api/auth/register
+            Method: POST
+        AuthForgotEdgeThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrontendHttpApi
+            Path: /api/auth/forgot-password
+            Method: POST
+        AuthGoogleEdgeThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrontendHttpApi
+            Path: /api/auth/google
+            Method: POST
+        AuthCaptchaEdgeThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrontendHttpApi
+            Path: /api/auth/captcha
+            Method: GET
+        AgriDoctorPublicEdgeThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrontendHttpApi
+            Path: /api/agri-doctor/public-ask
+            Method: POST
+        OauthBridgeEdgeThrottle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrontendHttpApi
+            Path: /oauth/google-verify
+            Method: POST
         RootProxy:
           Type: HttpApi
           Properties:

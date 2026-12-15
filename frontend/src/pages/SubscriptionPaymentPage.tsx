@@ -37,15 +37,15 @@ export const SubscriptionPaymentPage: React.FC = () => {
   // Sandbox / Demo Mode Toggle
   const [isDemoMode, setIsDemoMode] = useState<boolean>(false);
 
-  // Form states
-  const [upiVpaInput, setUpiVpaInput] = useState<string>('dealer@okaxis');
+  // Form states (empty by default; formats shown in input placeholders)
+  const [upiVpaInput, setUpiVpaInput] = useState<string>('');
   const [vpaStatus, setVpaStatus] = useState<{ message: string; isError: boolean } | null>(null);
   const [copiedVpa, setCopiedVpa] = useState<boolean>(false);
 
-  const [cardNumber, setCardNumber] = useState<string>('4532 8910 2341 8921');
-  const [cardExpiry, setCardExpiry] = useState<string>('08/28');
-  const [cardCvv, setCardCvv] = useState<string>('781');
-  const [cardHolder, setCardHolder] = useState<string>(settings?.shop_name || "King's Agri Pvt Ltd / Proprietor");
+  const [cardNumber, setCardNumber] = useState<string>('');
+  const [cardExpiry, setCardExpiry] = useState<string>('');
+  const [cardCvv, setCardCvv] = useState<string>('');
+  const [cardHolder, setCardHolder] = useState<string>(settings?.shop_name || '');
 
   const [selectedBank, setSelectedBank] = useState<string>('HDFC Bank');
 

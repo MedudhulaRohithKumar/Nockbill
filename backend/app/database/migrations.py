@@ -249,6 +249,8 @@ def _backfill_data(conn: Connection, dialect: str) -> None:
             _exec_savepoint(conn, "ALTER TABLE product_batches ALTER COLUMN expiry_date DROP NOT NULL")
         if "shop_settings" in tables:
             _exec_savepoint(conn, "ALTER TABLE shop_settings ALTER COLUMN logo_path TYPE TEXT")
+        if "platform_admin_users" in tables:
+            _exec_savepoint(conn, "ALTER TABLE platform_admin_users ALTER COLUMN totp_secret TYPE VARCHAR(512)")
     if "products" in tables:
         conn.execute(text(
             "UPDATE products SET base_selling_price = selling_price WHERE base_selling_price IS NULL"

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ShopProvider } from './context/ShopContext';
@@ -6,6 +6,8 @@ import { ToastProvider } from './context/ToastContext';
 import { ModulePermissionKey } from './types';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { OrbitalLoader } from './components/common/OrbitalLoader';
+import { MaintenanceScreen, MaintenanceStatus } from './components/common/MaintenanceScreen';
+import api from './api/client';
 // Route-level code splitting: keep initial entry bundle lightweight across all routes
 const HomePage = lazy(() => import('./pages/HomePage').then(m => ({ default: m.HomePage })));
 const AppLayout = lazy(() => import('./components/layout/AppLayout').then(m => ({ default: m.AppLayout })));
@@ -188,6 +190,51 @@ const RouteMetaSync: React.FC = () => {
 };
 
 export const App: React.FC = () => {
+  const [maintenance, setMaintenance] = useState<MaintenanceStatus | null>(null);
+  const [checkingMaintenance, setCheckingMaintenance] = useState<boolean>(false);
+
+  const checkMaintenanceStatus = useCallback(async () => {
+    setCheckingMaintenance(true);
+    try {
+      const res = await api.get<MaintenanceStatus>('/system/maintenance-status');
+      if (res.data?.maintenance_mode) {
+        setMaintenance(res.data);
+      } else {
+        setMaintenance(null);
+      }
+    } catch {
+      // Keep app usable if maintenance endpoint is temporarily unreachable
+    } finally {
+      setCheckingMaintenance(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkMaintenanceStatus();
+    const onMaintenance = (ev: Event) => {
+      const customEv = ev as CustomEvent<MaintenanceStatus>;
+      if (customEv.detail?.maintenance_mode) {
+        setMaintenance(customEv.detail);
+      }
+    };
+    window.addEventListener('nockbill:maintenance', onMaintenance);
+    return () => {
+      window.removeEventListener('nockbill:maintenance', onMaintenance);
+    };
+  }, [checkMaintenanceStatus]);
+
+  if (maintenance?.maintenance_mode) {
+    return (
+      <ErrorBoundary>
+        <MaintenanceScreen
+          status={maintenance}
+          checking={checkingMaintenance}
+          onRetry={() => void checkMaintenanceStatus()}
+        />
+      </ErrorBoundary>
+    );
+  }
+
   return (
     <ErrorBoundary>
       <BrowserRouter>

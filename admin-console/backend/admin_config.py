@@ -35,6 +35,8 @@ class AdminSettings(BaseSettings):
 
     admin_jwt_secret: str = Field(default="")
     admin_jwt_secret_arn: Optional[str] = Field(default=None)
+    admin_totp_encryption_key: str = Field(default="")
+    admin_totp_encryption_key_arn: Optional[str] = Field(default=None)
     admin_algorithm: str = Field(default="HS256")
     admin_session_minutes: int = Field(default=30)
     admin_cookie_name: str = Field(default="nockbill_owner_session")
@@ -76,7 +78,13 @@ class AdminSettings(BaseSettings):
         effective_db_port = self.admin_db_port or self.db_port or 5432
         effective_db_name = (self.admin_db_name or self.db_name or "nockbill_db").strip()
 
-        if effective_db_secret or self.admin_jwt_secret_arn or self.admin_edge_access_secret_arn or self.admin_owner_secret_arn:
+        if (
+            effective_db_secret
+            or self.admin_jwt_secret_arn
+            or self.admin_totp_encryption_key_arn
+            or self.admin_edge_access_secret_arn
+            or self.admin_owner_secret_arn
+        ):
             from app.config.secrets import (
                 _fetch_secret_json,
                 build_database_url_from_secret,
@@ -93,6 +101,10 @@ class AdminSettings(BaseSettings):
                 )
             if self.admin_jwt_secret_arn and not (self.admin_jwt_secret or "").strip():
                 self.admin_jwt_secret = fetch_secret_string(self.admin_jwt_secret_arn, effective_region)
+            if self.admin_totp_encryption_key_arn and not (self.admin_totp_encryption_key or "").strip():
+                self.admin_totp_encryption_key = fetch_secret_string(
+                    self.admin_totp_encryption_key_arn, effective_region
+                )
             if self.admin_edge_access_secret_arn and not (self.admin_edge_access_secret or "").strip():
                 self.admin_edge_access_secret = fetch_secret_string(
                     self.admin_edge_access_secret_arn, effective_region

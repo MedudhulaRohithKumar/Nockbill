@@ -1858,3 +1858,210 @@ body {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+/* ==================== COLLAPSIBLE LEFT SIDEBAR & NOCKBILL LOGO ==================== */
+.brand-logo-img {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: block;
+  object-fit: contain;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.min-w-0 {
+  min-width: 0;
+}
+
+.portal-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: row;
+  padding-bottom: 74px;
+}
+
+.portal-shell-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 252px;
+  z-index: 55;
+  background: var(--surface-lowest);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  transform: translateX(-100%);
+  transition: transform 0.2s ease, width 0.2s ease;
+}
+
+.admin-sidebar.mobile-open {
+  transform: translateX(0);
+}
+
+.sidebar-brand-row {
+  padding: 13px 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sidebar-toggle-desktop {
+  display: none;
+}
+
+.sidebar-close-mobile {
+  display: inline-flex;
+}
+
+.sidebar-nav {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sidebar-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sidebar-group-title {
+  padding: 2px 10px 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--outline);
+}
+
+.sidebar-item {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 9px;
+  padding: 9px 11px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.sidebar-item:hover {
+  background: var(--surface-low);
+  color: var(--text);
+}
+
+.sidebar-item.active {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: var(--primary-bright);
+  font-weight: 700;
+}
+
+.sidebar-footer {
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+  background: rgba(17, 27, 24, 0.45);
+}
+
+.sidebar-operator-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.topbar-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.maint-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9999px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: var(--primary-bright);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.maint-status-pill.maintenance-on {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.maint-status-pill.maintenance-on .live-dot {
+  background: var(--danger-solid);
+}
+
+@media (min-width: 1024px) {
+  .portal-shell {
+    padding-bottom: 0;
+  }
+  .admin-sidebar {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    transform: none;
+    flex-shrink: 0;
+  }
+  .sidebar-toggle-desktop {
+    display: inline-flex;
+  }
+  .sidebar-close-mobile,
+  .mobile-menu-trigger {
+    display: none;
+  }
+  .admin-sidebar.sidebar-collapsed {
+    width: 72px;
+  }
+  .admin-sidebar.sidebar-collapsed .sidebar-label {
+    display: none;
+  }
+  .admin-sidebar.sidebar-collapsed .sidebar-brand-row {
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 8px;
+  }
+  .admin-sidebar.sidebar-collapsed .sidebar-item {
+    justify-content: center;
+    padding: 10px 0;
+  }
+  .admin-sidebar.sidebar-collapsed .sidebar-operator-box {
+    justify-content: center;
+  }
+}

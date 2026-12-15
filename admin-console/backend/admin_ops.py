@@ -28,7 +28,9 @@ from app.models.models import (
     BroadcastReadReceipt,
     KhataPayment,
     PlatformAdminSession,
+    PlatformAdminUser,
     PlatformBroadcast,
+    PlatformSystemConfig,
     PlatformWebhookEvent,
     Product,
     RateLimitEvent,
@@ -37,7 +39,7 @@ from app.models.models import (
     User,
     WhatsAppPhoneStatus,
 )
-from admin_security import extract_client_ip, record_platform_audit
+from admin_security import extract_client_ip, record_platform_audit, verify_actor_mfa
 
 _ADMIN_API_PREFIX = "/admin-api"
 _ALLOWED_DISPLAY_TYPES = {"TOP_BANNER", "BLOCKING_MODAL"}
@@ -79,6 +81,23 @@ class CatalogPublishRequest(BaseModel):
 
 class LifecycleActionRequest(BaseModel):
     reason: Optional[str] = Field(default=None, max_length=300)
+
+
+class MaintenanceToggleRequest(BaseModel):
+    enabled: bool
+    title: str = Field(default="Scheduled Platform Maintenance", min_length=3, max_length=160)
+    message: str = Field(
+        default="NockBill is currently undergoing scheduled maintenance. Your store data and invoices are completely safe.",
+        min_length=6,
+        max_length=1000,
+    )
+    started_at_iso: Optional[str] = Field(default=None, max_length=60)
+    expected_end_iso: Optional[str] = Field(default=None, max_length=60)
+    duration_minutes: Optional[int] = Field(default=None, ge=1, le=10080)
+    expected_end_at: Optional[str] = Field(default=None, max_length=80)
+    auto_disable_at_end: bool = False
+    reason: str = Field(..., min_length=4, max_length=300)
+    totp_code: str = Field(..., min_length=6, max_length=12)
 
 
 def _to_iso(dt: Optional[datetime]) -> Optional[str]:
@@ -182,6 +201,8 @@ def register_admin_ops_routes(
     *,
     get_admin_db: Callable,
     require_permission: Callable[[str], Callable],
+    require_owner: Callable,
+    active_cfg: Any,
 ) -> None:
     """Attach Active Sessions, Webhooks/API Inspector, Broadcasts, and Bulk Lifecycle routes."""
 
@@ -829,3 +850,189 @@ def register_admin_ops_routes(
             "matched_skus": matched_skus,
             "updated_records": updated_records,
         }
+
+    # ==================== 5. MFA-GATED PLATFORM MAINTENANCE MODE ====================
+    def _parse_iso_dt(raw: Optional[str]) -> Optional[datetime]:
+        text_val = (raw or "").strip()
+        if not text_val:
+            return None
+        try:
+            dt = datetime.fromisoformat(text_val.replace("Z", "+00:00"))
+            return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid ISO-8601 date/time format for maintenance schedule.")
+
+    def _serialize_maintenance(row: Optional[PlatformSystemConfig]) -> Dict[str, Any]:
+        default_data = {
+            "enabled": False,
+            "active_now": False,
+            "scheduled_future": False,
+            "title": "Scheduled Platform Maintenance",
+            "message": "NockBill is currently undergoing scheduled maintenance. Your store data and invoices are completely safe.",
+            "started_at_iso": None,
+            "expected_end_iso": None,
+            "expected_end_at": None,
+            "duration_minutes": None,
+            "auto_disable_at_end": False,
+            "updated_by": None,
+            "updated_at": None,
+        }
+        if row is None or not row.value_json:
+            return default_data
+        try:
+            parsed = json.loads(row.value_json)
+        except (ValueError, TypeError):
+            return default_data
+
+        now_utc = datetime.now(timezone.utc)
+        enabled = bool(parsed.get("enabled", False))
+        started_at_iso = parsed.get("started_at_iso")
+        expected_end_iso = parsed.get("expected_end_iso")
+        auto_disable = bool(parsed.get("auto_disable_at_end", False))
+
+        start_dt: Optional[datetime] = None
+        end_dt: Optional[datetime] = None
+        try:
+            if started_at_iso:
+                s_dt = datetime.fromisoformat(str(started_at_iso).replace("Z", "+00:00"))
+                start_dt = s_dt.replace(tzinfo=timezone.utc) if s_dt.tzinfo is None else s_dt.astimezone(timezone.utc)
+            if expected_end_iso:
+                e_dt = datetime.fromisoformat(str(expected_end_iso).replace("Z", "+00:00"))
+                end_dt = e_dt.replace(tzinfo=timezone.utc) if e_dt.tzinfo is None else e_dt.astimezone(timezone.utc)
+        except ValueError:
+            start_dt = None
+            end_dt = None
+
+        scheduled_future = bool(enabled and start_dt is not None and now_utc < start_dt)
+        expired_auto = bool(enabled and auto_disable and end_dt is not None and now_utc >= end_dt)
+        active_now = bool(enabled and not scheduled_future and not expired_auto)
+
+        return {
+            "enabled": enabled,
+            "active_now": active_now,
+            "scheduled_future": scheduled_future,
+            "title": str(parsed.get("title") or default_data["title"]),
+            "message": str(parsed.get("message") or default_data["message"]),
+            "started_at_iso": started_at_iso,
+            "expected_end_iso": expected_end_iso,
+            "expected_end_at": parsed.get("expected_end_at"),
+            "duration_minutes": parsed.get("duration_minutes"),
+            "auto_disable_at_end": auto_disable,
+            "updated_by": row.updated_by,
+            "updated_at": _to_iso(row.updated_at),
+        }
+
+    @app.get(f"{_ADMIN_API_PREFIX}/system/maintenance")
+    def get_admin_maintenance_status(
+        db: Session = Depends(get_admin_db),
+        actor: Dict[str, Any] = Depends(require_owner),
+    ):
+        row = db.query(PlatformSystemConfig).filter(PlatformSystemConfig.key == "maintenance_mode").first()
+        data = _serialize_maintenance(row)
+        data["can_toggle"] = actor["role"] in ("PLATFORM_OWNER", "ADMIN")
+        return data
+
+    @app.post(f"{_ADMIN_API_PREFIX}/system/maintenance")
+    def toggle_platform_maintenance_mode(
+        payload: MaintenanceToggleRequest,
+        request: Request,
+        db: Session = Depends(get_admin_db),
+        actor: Dict[str, Any] = Depends(require_owner),
+    ):
+        # Enforce mandatory fresh per-actor RFC 6238 TOTP MFA verification (Owner or MFA-enabled Admin only)
+        if not verify_actor_mfa(
+            actor,
+            payload.totp_code,
+            db,
+            active_cfg,
+            require_mfa_enabled=True,
+            allowed_roles=("PLATFORM_OWNER", "ADMIN"),
+        ):
+            record_platform_audit(
+                db,
+                admin_identity=actor["email"],
+                action="MAINTENANCE_TOGGLE_MFA_FAILED",
+                target_type="PlatformSystemConfig",
+                target_id="maintenance_mode",
+                ip_address=extract_client_ip(request, active_cfg),
+                reason=payload.reason.strip(),
+            )
+            db.commit()
+            raise HTTPException(status_code=403, detail="Invalid 6-digit MFA authenticator code.")
+
+        now = datetime.now(timezone.utc)
+        start_dt = _parse_iso_dt(payload.started_at_iso) if payload.enabled else None
+        end_dt = _parse_iso_dt(payload.expected_end_iso) if payload.enabled else None
+        duration_mins = payload.duration_minutes if payload.enabled else None
+
+        if payload.enabled:
+            effective_start = start_dt or now
+            if end_dt is None and duration_mins is not None:
+                end_dt = effective_start + timedelta(minutes=duration_mins)
+            if end_dt is not None and end_dt <= effective_start:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Maintenance end time must be later than the start time.",
+                )
+            if end_dt is not None and duration_mins is None:
+                duration_mins = max(1, int(round((end_dt - effective_start).total_seconds() / 60)))
+            if start_dt is None:
+                start_dt = now
+
+        eta_label = (payload.expected_end_at or "").strip() or None
+        if payload.enabled and not eta_label and end_dt is not None:
+            ist_dt = end_dt + timedelta(hours=5, minutes=30)
+            eta_label = ist_dt.strftime("%d %b %Y, %I:%M %p IST")
+
+        config_value = {
+            "enabled": bool(payload.enabled),
+            "title": payload.title.strip(),
+            "message": payload.message.strip(),
+            "started_at_iso": start_dt.isoformat() if start_dt else None,
+            "expected_end_iso": end_dt.isoformat() if end_dt else None,
+            "expected_end_at": eta_label if payload.enabled else None,
+            "duration_minutes": duration_mins if payload.enabled else None,
+            "auto_disable_at_end": bool(payload.auto_disable_at_end and payload.enabled and end_dt is not None),
+        }
+        row = db.query(PlatformSystemConfig).filter(PlatformSystemConfig.key == "maintenance_mode").first()
+        if row is None:
+            row = PlatformSystemConfig(
+                key="maintenance_mode",
+                value_json=json.dumps(config_value),
+                updated_by=actor["email"],
+                updated_at=now,
+            )
+            db.add(row)
+        else:
+            row.value_json = json.dumps(config_value)
+            row.updated_by = actor["email"]
+            row.updated_at = now
+
+        record_platform_audit(
+            db,
+            admin_identity=actor["email"],
+            action="MAINTENANCE_MODE_ENABLED" if payload.enabled else "MAINTENANCE_MODE_DISABLED",
+            target_type="PlatformSystemConfig",
+            target_id="maintenance_mode",
+            ip_address=extract_client_ip(request, active_cfg),
+            reason=payload.reason.strip(),
+            details=(
+                f"enabled={payload.enabled}, start={config_value['started_at_iso'] or '-'}, "
+                f"end={config_value['expected_end_iso'] or '-'}, mins={config_value['duration_minutes'] or '-'}, "
+                f"auto_disable={config_value['auto_disable_at_end']}"
+            ),
+        )
+        db.commit()
+        db.refresh(row)
+
+        # Invalidate in-process cache if main app is loaded in same process (e.g. local/tests)
+        try:
+            from app.main import invalidate_maintenance_cache
+
+            invalidate_maintenance_cache()
+        except Exception:
+            pass
+
+        result = _serialize_maintenance(row)
+        result["can_toggle"] = True
+        return result

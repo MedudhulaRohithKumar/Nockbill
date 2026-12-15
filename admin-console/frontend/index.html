@@ -6,6 +6,7 @@
     <meta name="robots" content="noindex, nofollow" />
     <meta name="theme-color" content="#0b1210" />
     <title>NockBill — Owner Control Plane</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
@@ -14,7 +15,7 @@
       <header class="login-header">
         <div class="login-header-inner">
           <div class="brand-group">
-            <div class="brand-monogram">NB</div>
+            <img src="/static/favicon.svg" alt="NockBill Logo" class="brand-logo-img" width="34" height="34" />
             <span class="brand-title">NockBill Owner</span>
           </div>
           <div class="enforced-pill">
@@ -160,80 +161,204 @@
     </div>
 
     <!-- ==================== OWNER CONSOLE WORKSPACE ==================== -->
-    <div id="portal-screen" class="portal-page hidden">
-      <!-- Sticky Top Navigation Bar -->
-      <header class="portal-header">
-        <div class="portal-header-inner">
-          <div class="header-left">
-            <div class="brand-group">
-              <div class="brand-monogram brand-monogram-lg">NB</div>
-              <div class="brand-stack">
-                <div class="brand-line">
-                  <span class="brand-name">NockBill</span>
-                  <span class="brand-slash">/</span>
-                  <span class="brand-sub">Owner Console</span>
-                </div>
-                <span id="owner-identity-pill" class="identity-sub">LIVE TELEMETRY</span>
-              </div>
-            </div>
-            <div class="live-ops-pill">
-              <span class="live-dot"></span>
-              <span>LIVE OPS</span>
+    <div id="portal-screen" class="portal-shell hidden">
+      <div id="sidebar-mobile-backdrop" class="drawer-backdrop hidden"></div>
+
+      <!-- Collapsible Left Sidebar (matching NockBill User Portal) -->
+      <aside id="admin-sidebar" class="admin-sidebar" aria-label="Owner Control Plane Navigation">
+        <div class="sidebar-brand-row">
+          <div class="brand-group min-w-0">
+            <img src="/static/favicon.svg" alt="NockBill Logo" class="brand-logo-img shrink-0" width="34" height="34" />
+            <div class="brand-stack sidebar-label">
+              <span class="brand-name">NockBill</span>
+              <span class="identity-sub">OWNER CONSOLE</span>
             </div>
           </div>
-
-          <!-- Desktop Segmented Pill Nav -->
-          <nav class="desktop-nav" aria-label="Primary Workspace">
-            <button type="button" class="nav-tab active" data-tab="tickets" data-perm="tickets">Inbox</button>
-            <button type="button" class="nav-tab" data-tab="shops" data-perm="shops">Shops</button>
-            <button type="button" class="nav-tab" data-tab="revenue" data-perm="revenue">Revenue</button>
-            <button type="button" class="nav-tab" data-tab="onboarding" data-perm="onboarding">Health</button>
-            <button type="button" class="nav-tab" data-tab="products" data-perm="products">Catalog</button>
-            <button type="button" class="nav-tab" data-tab="team" data-perm="team">Team</button>
-            <button type="button" class="nav-tab" data-tab="webhooks" data-perm="webhooks">Webhooks</button>
-            <button type="button" class="nav-tab" data-tab="broadcasts" data-perm="broadcasts">Broadcasts</button>
-            <button type="button" class="nav-tab" data-tab="lifecycle" data-perm="lifecycle">Data Ops</button>
-            <button type="button" class="nav-tab" data-tab="audit" data-perm="audit">Audit</button>
-          </nav>
-
-          <div class="header-right">
-            <button type="button" id="notifications-btn" class="icon-action-btn" aria-label="Unread Support Tickets">
-              <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-              </svg>
-              <span id="unread-bell-badge" class="bell-badge hidden">0</span>
-            </button>
-            <button type="button" id="refresh-all-btn" class="icon-action-btn" aria-label="Refresh Telemetry" title="Refresh Telemetry">
-              <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                <polyline points="21 3 21 9 15 9" />
-              </svg>
-            </button>
-            <button type="button" id="logout-btn" class="lock-btn">
-              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <rect x="3" y="11" width="18" height="11" rx="2" />
-                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-              </svg>
-              <span class="lock-btn-label">Lock &amp; Sign Out</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            id="sidebar-collapse-btn"
+            class="icon-action-btn sidebar-toggle-desktop"
+            aria-label="Toggle navigation sidebar"
+            title="Collapse / Expand Sidebar"
+          >
+            <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <line x1="9" y1="3" x2="9" y2="21" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            id="sidebar-mobile-close-btn"
+            class="icon-action-btn sidebar-close-mobile"
+            aria-label="Close navigation menu"
+          >
+            <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
         </div>
 
-        <!-- Mobile Horizontal Pill Switcher -->
-        <nav class="mobile-pill-nav" aria-label="Section Tabs">
-          <button type="button" class="mobile-pill-tab active" data-tab="tickets" data-perm="tickets">Support Inbox</button>
-          <button type="button" class="mobile-pill-tab" data-tab="shops" data-perm="shops">Shops &amp; Plans</button>
-          <button type="button" class="mobile-pill-tab" data-tab="revenue" data-perm="revenue">Revenue &amp; Dunning</button>
-          <button type="button" class="mobile-pill-tab" data-tab="onboarding" data-perm="onboarding">Onboarding &amp; Health</button>
-          <button type="button" class="mobile-pill-tab" data-tab="products" data-perm="products">Master DB</button>
-          <button type="button" class="mobile-pill-tab" data-tab="team" data-perm="team">Team &amp; RBAC</button>
-          <button type="button" class="mobile-pill-tab" data-tab="webhooks" data-perm="webhooks">Webhooks &amp; API</button>
-          <button type="button" class="mobile-pill-tab" data-tab="broadcasts" data-perm="broadcasts">Broadcasts</button>
-          <button type="button" class="mobile-pill-tab" data-tab="lifecycle" data-perm="lifecycle">Bulk Data &amp; Lifecycle</button>
-          <button type="button" class="mobile-pill-tab" data-tab="audit" data-perm="audit">Audit</button>
+        <nav class="sidebar-nav" aria-label="Primary Workspace">
+          <div class="sidebar-group">
+            <span class="sidebar-group-title sidebar-label">OPERATIONS</span>
+            <button type="button" class="nav-tab sidebar-item active" data-tab="tickets" data-perm="tickets" title="Support Inbox">
+              <svg class="icon-nav shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+                <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+              </svg>
+              <span class="sidebar-label">Support Inbox</span>
+            </button>
+            <button type="button" class="nav-tab sidebar-item" data-tab="shops" data-perm="shops" title="Shops &amp; Plans">
+              <svg class="icon-nav shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7" />
+                <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+                <path d="M2 7h20v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7z" />
+              </svg>
+              <span class="sidebar-label">Shops &amp; Plans</span>
+            </button>
+            <button type="button" class="nav-tab sidebar-item" data-tab="revenue" data-perm="revenue" title="Revenue &amp; Dunning">
+              <svg class="icon-nav shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <rect x="2" y="5" width="20" height="14" rx="2" />
+                <line x1="2" y1="10" x2="22" y2="10" />
+              </svg>
+              <span class="sidebar-label">Revenue &amp; Leads</span>
+            </button>
+            <button type="button" class="nav-tab sidebar-item" data-tab="onboarding" data-perm="onboarding" title="Onboarding &amp; Health">
+              <svg class="icon-nav shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+              </svg>
+              <span class="sidebar-label">Onboarding &amp; Health</span>
+            </button>
+          </div>
+
+          <div class="sidebar-group">
+            <span class="sidebar-group-title sidebar-label">CATALOG &amp; COMMS</span>
+            <button type="button" class="nav-tab sidebar-item" data-tab="products" data-perm="products" title="Master Product DB">
+              <svg class="icon-nav shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="m7.5 4.27 9 5.15" />
+                <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+                <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+                <line x1="12" y1="22.08" x2="12" y2="12" />
+              </svg>
+              <span class="sidebar-label">Master Product DB</span>
+            </button>
+            <button type="button" class="nav-tab sidebar-item" data-tab="broadcasts" data-perm="broadcasts" title="In-App Broadcasts">
+              <svg class="icon-nav shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="m3 11 18-5v12L3 14v-3z" />
+                <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" />
+              </svg>
+              <span class="sidebar-label">Broadcasts</span>
+            </button>
+            <button type="button" class="nav-tab sidebar-item" data-tab="lifecycle" data-perm="lifecycle" title="Bulk Data &amp; Lifecycle">
+              <svg class="icon-nav shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <ellipse cx="12" cy="5" rx="9" ry="3" />
+                <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+                <path d="M3 12a9 3 0 0 0 18 0" />
+              </svg>
+              <span class="sidebar-label">Data &amp; Lifecycle</span>
+            </button>
+          </div>
+
+          <div class="sidebar-group">
+            <span class="sidebar-group-title sidebar-label">SECURITY &amp; SYSTEM</span>
+            <button type="button" class="nav-tab sidebar-item" data-tab="team" data-perm="team" title="Team &amp; RBAC">
+              <svg class="icon-nav shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+              <span class="sidebar-label">Team &amp; RBAC</span>
+            </button>
+            <button type="button" class="nav-tab sidebar-item" data-tab="webhooks" data-perm="webhooks" title="Webhooks &amp; API">
+              <svg class="icon-nav shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <polyline points="16 18 22 12 16 6" />
+                <polyline points="8 6 2 12 8 18" />
+              </svg>
+              <span class="sidebar-label">Webhooks &amp; API</span>
+            </button>
+            <button type="button" class="nav-tab sidebar-item" data-tab="audit" data-perm="audit" title="Security Audit Log">
+              <svg class="icon-nav shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+              <span class="sidebar-label">Security Audit</span>
+            </button>
+            <button type="button" class="nav-tab sidebar-item" data-tab="maintenance" title="Maintenance Mode (MFA)">
+              <svg class="icon-nav shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+              </svg>
+              <span class="sidebar-label">Maintenance Mode</span>
+            </button>
+          </div>
         </nav>
-      </header>
+
+        <div class="sidebar-footer">
+          <div class="sidebar-operator-box">
+            <span class="live-dot shrink-0"></span>
+            <span id="owner-identity-pill" class="identity-sub sidebar-label">LIVE TELEMETRY</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Right Workspace Column -->
+      <div class="portal-shell-main">
+        <!-- Clean Uncluttered Top Bar -->
+        <header class="portal-header">
+          <div class="portal-header-inner">
+            <div class="header-left">
+              <button
+                type="button"
+                id="mobile-sidebar-btn"
+                class="icon-action-btn mobile-menu-trigger"
+                aria-label="Open navigation sidebar"
+              >
+                <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <line x1="3" y1="6" x2="21" y2="6" />
+                  <line x1="3" y1="12" x2="21" y2="12" />
+                  <line x1="3" y1="18" x2="21" y2="18" />
+                </svg>
+              </button>
+              <div class="brand-stack">
+                <span id="topbar-section-title" class="topbar-title">Support Inbox</span>
+                <span class="mono-code text-outline">NockBill Isolated Control Plane</span>
+              </div>
+            </div>
+
+            <div class="header-right">
+              <button
+                type="button"
+                id="topbar-maintenance-pill"
+                class="maint-status-pill"
+                title="Open Maintenance Mode Control (MFA)"
+              >
+                <span id="topbar-maint-dot" class="live-dot"></span>
+                <span id="topbar-maint-text">SYSTEM LIVE</span>
+              </button>
+              <button type="button" id="notifications-btn" class="icon-action-btn" aria-label="Unread Support Tickets">
+                <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                  <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                </svg>
+                <span id="unread-bell-badge" class="bell-badge hidden">0</span>
+              </button>
+              <button type="button" id="refresh-all-btn" class="icon-action-btn" aria-label="Refresh Telemetry" title="Refresh Telemetry">
+                <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                  <polyline points="21 3 21 9 15 9" />
+                </svg>
+              </button>
+              <button type="button" id="logout-btn" class="lock-btn">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <rect x="3" y="11" width="18" height="11" rx="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+                <span class="lock-btn-label">Lock &amp; Sign Out</span>
+              </button>
+            </div>
+          </div>
+        </header>
 
       <!-- Main Bento Canvas -->
       <main class="portal-main">
@@ -1094,6 +1219,110 @@
             </div>
           </div>
         </section>
+
+        <!-- ========== TAB 11: MFA-GATED PLATFORM MAINTENANCE MODE ========== -->
+        <section id="tab-maintenance" class="tab-panel hidden">
+          <div class="page-head-row">
+            <div>
+              <h1 class="page-title">Platform Maintenance Mode</h1>
+              <p class="text-muted text-sm">Displays a live maintenance page across the user-facing NockBill application and halts API writes with HTTP 503. Restricted to Owner/Admin with live TOTP MFA.</p>
+            </div>
+            <span id="maint-status-badge" class="badge badge-emerald">OPERATIONAL</span>
+          </div>
+
+          <div class="bento-subgrid-2">
+            <div class="bento-card pad-card">
+              <div class="space-between">
+                <span class="mono-eyebrow text-emerald">LIVE USER PORTAL STATE</span>
+                <span class="mono-code text-cyan">GLOBAL FLAG</span>
+              </div>
+              <h2 id="maint-live-headline" class="inspector-title mt-2">User Portal is Live &amp; Operational</h2>
+              <p id="maint-live-message" class="text-muted text-sm mt-1">All shop owners and counter staff can access POS billing, inventory, Khata, and GST reports normally.</p>
+              <div id="maint-meta-grid" class="meta-grid-2 mt-3"></div>
+            </div>
+
+            <div class="bento-card pad-card">
+              <div class="space-between">
+                <span class="mono-eyebrow text-cyan">MFA-PROTECTED MAINTENANCE SWITCH</span>
+                <span class="badge badge-amber">OWNER / ADMIN + 2FA ONLY</span>
+              </div>
+
+              <div id="maint-readonly-banner" class="error-banner mt-3 hidden">
+                Only Platform Owner or Admin operators with TOTP 2FA enabled can toggle Maintenance Mode.
+              </div>
+
+              <form id="maintenance-form" class="form-stack mt-3">
+                <div class="grid-2-gap">
+                  <div class="field-group">
+                    <label class="field-label" for="maint-enabled-select">DESIRED STATE</label>
+                    <select id="maint-enabled-select" class="select-input compact">
+                      <option value="true">ENABLE Maintenance Mode (Lock User App)</option>
+                      <option value="false">DISABLE Maintenance Mode (Restore User App)</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="maint-duration-input">DURATION (MINUTES)</label>
+                    <input id="maint-duration-input" type="number" min="1" max="10080" placeholder="e.g., 60" class="text-input compact" />
+                  </div>
+                </div>
+
+                <div class="field-group">
+                  <span class="field-label">QUICK MAINTENANCE DURATION</span>
+                  <div class="filter-pills" id="maint-duration-presets">
+                    <button type="button" class="filter-pill" data-maint-mins="15">+15 min</button>
+                    <button type="button" class="filter-pill" data-maint-mins="30">+30 min</button>
+                    <button type="button" class="filter-pill" data-maint-mins="60">+1 hr</button>
+                    <button type="button" class="filter-pill" data-maint-mins="120">+2 hrs</button>
+                    <button type="button" class="filter-pill" data-maint-mins="240">+4 hrs</button>
+                    <button type="button" class="filter-pill" data-maint-mins="0">Clear Time</button>
+                  </div>
+                </div>
+
+                <div class="grid-2-gap">
+                  <div class="field-group">
+                    <label class="field-label" for="maint-start-datetime">START DATE &amp; TIME (BLANK = NOW)</label>
+                    <input id="maint-start-datetime" type="datetime-local" class="text-input compact" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="maint-end-datetime">END DATE &amp; TIME (LIVE COUNTDOWN)</label>
+                    <input id="maint-end-datetime" type="datetime-local" class="text-input compact" />
+                  </div>
+                </div>
+
+                <div class="field-group">
+                  <label class="field-label" for="maint-eta-input">DISPLAY RETURN TIME LABEL (SHOWN TO USERS)</label>
+                  <input id="maint-eta-input" type="text" maxlength="80" placeholder="Auto-filled from End Time (e.g., 15 Dec 2026, 04:30 PM IST)" class="text-input compact" />
+                </div>
+
+                <label class="checkbox-row" for="maint-auto-disable">
+                  <input id="maint-auto-disable" type="checkbox" checked />
+                  <span>Automatically restore user portal when End Date &amp; Time is reached</span>
+                </label>
+
+                <div class="field-group">
+                  <label class="field-label" for="maint-title-input">MAINTENANCE PAGE HEADING</label>
+                  <input id="maint-title-input" type="text" required minlength="3" maxlength="160" value="Scheduled Platform Maintenance" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="maint-message-input">CUSTOMER-FACING MESSAGE</label>
+                  <textarea id="maint-message-input" rows="3" required minlength="6" maxlength="1000" class="reply-textarea">NockBill is currently undergoing scheduled maintenance. Your store data and invoices are completely safe.</textarea>
+                </div>
+                <div class="grid-2-gap">
+                  <div class="field-group">
+                    <label class="field-label" for="maint-reason-input">MANDATORY AUDIT REASON</label>
+                    <input id="maint-reason-input" type="text" required minlength="4" maxlength="300" placeholder="e.g., RDS migration window" class="text-input compact" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="maint-totp-input">FRESH 6-DIGIT MFA CODE (TOTP)</label>
+                    <input id="maint-totp-input" type="text" inputmode="numeric" required maxlength="6" placeholder="000000" class="text-input compact totp-input-sm" />
+                  </div>
+                </div>
+                <p id="maint-feedback" class="feedback-line"></p>
+                <button type="submit" id="maint-submit-btn" class="btn-emerald-cta compact-cta">Verify MFA &amp; Apply Maintenance State</button>
+              </form>
+            </div>
+          </div>
+        </section>
       </main>
 
       <!-- Desktop Footer -->
@@ -1107,6 +1336,7 @@
           </div>
         </div>
       </footer>
+      </div>
 
       <!-- Mobile Fixed Bottom Navigation Bar (5 slots matching Stitch Mobile) -->
       <nav class="mobile-bottom-nav mobile-bottom-nav-5" aria-label="Bottom Navigation">
@@ -1186,6 +1416,10 @@
           <span>Security Audit Log</span>
           <span class="mono-code text-muted">IMMUTABLE</span>
         </button>
+        <button type="button" class="shop-dir-card more-nav-item" data-tab="maintenance">
+          <span>Maintenance Mode</span>
+          <span class="mono-code text-danger">MFA LOCK</span>
+        </button>
       </div>
     </aside>
 
@@ -1232,10 +1466,10 @@
         </div>
         <div class="policy-card">
           <div class="space-between">
-            <strong>API Gateway Burst Throttle</strong>
-            <span class="badge badge-emerald">50 req/s</span>
+            <strong>API Gateway Per-Route Throttle</strong>
+            <span class="badge badge-emerald">25 req/s • Login 2/s</span>
           </div>
-          <p class="text-muted text-sm mt-1">Regional HTTP API enforces 50 req/s steady rate and 100 burst ceiling with CloudWatch access logs.</p>
+          <p class="text-muted text-sm mt-1">Regional HTTP API enforces 25 req/s stage limit, 2 req/s login throttle, 1 req/s maintenance throttle, and detailed CloudWatch access logs.</p>
         </div>
         <div class="policy-card">
           <div class="space-between">

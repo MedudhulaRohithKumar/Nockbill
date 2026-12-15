@@ -35,6 +35,7 @@ from app.models.models import (
 )
 from admin_security import (
     build_otpauth_uri,
+    encrypt_totp_secret,
     extract_client_ip,
     generate_totp_secret,
     hash_owner_password,
@@ -298,7 +299,7 @@ def register_admin_extension_routes(
             phone=(payload.phone or "").strip() or None,
             role=role,
             password_hash=hash_owner_password(payload.password),
-            totp_secret=totp_sec,
+            totp_secret=encrypt_totp_secret(totp_sec, active_cfg),
             permissions=json.dumps(perms),
             is_active=True,
             created_by=actor["email"],
@@ -386,7 +387,7 @@ def register_admin_extension_routes(
         new_totp: Optional[str] = None
         if totp_action == "REGENERATE":
             new_totp = generate_totp_secret()
-            user.totp_secret = new_totp
+            user.totp_secret = encrypt_totp_secret(new_totp, active_cfg)
         elif totp_action == "DISABLE":
             user.totp_secret = None
 
@@ -956,7 +957,17 @@ def register_admin_extension_routes(
             .group_by(Product.shop_id)
             .all()
         )
-        sales_all = db.query(Sale.shop_id, Sale.sale_date).all()
+        sales_summary_rows = (
+            db.query(Sale.shop_id, func.count(Sale.id), func.max(Sale.sale_date))
+            .filter(Sale.shop_id.isnot(None))
+            .group_by(Sale.shop_id)
+            .all()
+        )
+        recent_sales_30d = (
+            db.query(Sale.shop_id, Sale.sale_date)
+            .filter(Sale.shop_id.isnot(None), Sale.sale_date >= cutoff_30d.replace(tzinfo=None))
+            .all()
+        )
         urgent_tickets_by_shop = dict(
             db.query(SupportTicket.shop_id, func.count(SupportTicket.id))
             .filter(SupportTicket.status.notin_(["RESOLVED", "CLOSED"]), SupportTicket.priority.in_(["URGENT", "HIGH"]))
@@ -970,7 +981,7 @@ def register_admin_extension_routes(
             or 0
         )
 
-        # Build per-shop real sale counts + 14-day daily histogram
+        # Build per-shop real sale counts (SQL GROUP BY) + bounded 30d/14d daily histogram
         day_keys = [(now - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(13, -1, -1)]
         shop_sales_total: Dict[int, int] = {}
         shop_sales_7d: Dict[int, int] = {}
@@ -978,15 +989,20 @@ def register_admin_extension_routes(
         shop_last_sale: Dict[int, datetime] = {}
         shop_daily_14d: Dict[int, Dict[str, int]] = {}
 
-        for sid, sdate in sales_all:
+        for sid, cnt, last_dt in sales_summary_rows:
             if sid is None:
                 continue
-            shop_sales_total[sid] = shop_sales_total.get(sid, 0) + 1
+            shop_sales_total[sid] = int(cnt or 0)
+            dt_last = _to_utc(last_dt)
+            if dt_last is not None:
+                shop_last_sale[sid] = dt_last
+
+        for sid, sdate in recent_sales_30d:
+            if sid is None:
+                continue
             dt = _to_utc(sdate)
             if dt is None:
                 continue
-            if sid not in shop_last_sale or dt > shop_last_sale[sid]:
-                shop_last_sale[sid] = dt
             if dt >= cutoff_7d:
                 shop_sales_7d[sid] = shop_sales_7d.get(sid, 0) + 1
             if dt >= cutoff_30d:

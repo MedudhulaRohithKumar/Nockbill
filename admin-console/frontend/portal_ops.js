@@ -396,7 +396,188 @@
       el('lifecycle-import-feedback').textContent = `Staged ${res.filename || 'CSV'}: ${res.valid_count} valid rows ready for Master DB sync.`;
     }
 
+    /* ==================== 5. MFA-GATED PLATFORM MAINTENANCE MODE ==================== */
+    function toLocalDatetimeInputValue(isoStr) {
+      if (!isoStr) return '';
+      const d = new Date(isoStr);
+      if (Number.isNaN(d.getTime())) return '';
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function formatDisplayEta(dateObj) {
+      if (!dateObj || Number.isNaN(dateObj.getTime())) return '';
+      return dateObj.toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      });
+    }
+
+    function syncMaintenanceEndFromDuration(minutesVal) {
+      const mins = Number.parseInt(String(minutesVal || ''), 10);
+      if (Number.isNaN(mins) || mins <= 0) {
+        el('maint-end-datetime').value = '';
+        el('maint-duration-input').value = '';
+        el('maint-eta-input').value = '';
+        return;
+      }
+      const startRaw = el('maint-start-datetime').value;
+      const baseDate = startRaw ? new Date(startRaw) : new Date();
+      if (Number.isNaN(baseDate.getTime())) return;
+      const endDate = new Date(baseDate.getTime() + mins * 60 * 1000);
+      el('maint-duration-input').value = String(mins);
+      el('maint-end-datetime').value = toLocalDatetimeInputValue(endDate.toISOString());
+      el('maint-eta-input').value = formatDisplayEta(endDate);
+    }
+
+    function syncMaintenanceDurationFromRange() {
+      const endRaw = el('maint-end-datetime').value;
+      if (!endRaw) {
+        el('maint-duration-input').value = '';
+        return;
+      }
+      const endDate = new Date(endRaw);
+      const startRaw = el('maint-start-datetime').value;
+      const startDate = startRaw ? new Date(startRaw) : new Date();
+      if (Number.isNaN(endDate.getTime()) || Number.isNaN(startDate.getTime())) return;
+      const diffMins = Math.max(1, Math.round((endDate.getTime() - startDate.getTime()) / 60000));
+      el('maint-duration-input').value = String(diffMins);
+      el('maint-eta-input').value = formatDisplayEta(endDate);
+    }
+
+    async function loadMaintenance() {
+      const data = await apiRequest('/system/maintenance');
+      renderMaintenanceState(data);
+    }
+
+    function renderMaintenanceState(data) {
+      const enabled = Boolean(data.enabled);
+      const activeNow = data.active_now !== undefined ? Boolean(data.active_now) : enabled;
+      const scheduledFuture = Boolean(data.scheduled_future);
+
+      const pill = el('topbar-maintenance-pill');
+      const pillText = el('topbar-maint-text');
+      pill.classList.toggle('maintenance-on', activeNow || scheduledFuture);
+      if (activeNow) {
+        pillText.textContent = 'MAINTENANCE ON';
+      } else if (scheduledFuture) {
+        pillText.textContent = 'MAINT SCHEDULED';
+      } else {
+        pillText.textContent = 'SYSTEM LIVE';
+      }
+
+      const badge = el('maint-status-badge');
+      badge.className = badgeClass(activeNow ? 'URGENT' : scheduledFuture ? 'PENDING' : 'ACTIVE');
+      badge.textContent = activeNow ? 'MAINTENANCE ACTIVE' : scheduledFuture ? 'SCHEDULED WINDOW' : 'OPERATIONAL';
+
+      el('maint-live-headline').textContent = activeNow
+        ? (data.title || 'Maintenance Mode Active')
+        : scheduledFuture
+          ? `Scheduled: ${data.title || 'Platform Maintenance'}`
+          : 'User Portal is Live & Operational';
+      el('maint-live-message').textContent = (activeNow || scheduledFuture)
+        ? (data.message || 'Customer traffic is paused with HTTP 503 during this window.')
+        : 'All shop owners and counter staff can access POS billing, inventory, Khata, and GST reports normally.';
+
+      const durationText = data.duration_minutes ? `${data.duration_minutes} min` : 'Not set';
+      const metaGrid = el('maint-meta-grid');
+      clearChildren(metaGrid);
+      metaGrid.appendChild(buildMetaBox('WINDOW START', data.started_at_iso ? formatDate(data.started_at_iso) : 'Immediate', scheduledFuture ? 'text-cyan' : ''));
+      metaGrid.appendChild(buildMetaBox('ESTIMATED RETURN', data.expected_end_at || (data.expected_end_iso ? formatDate(data.expected_end_iso) : 'Not set'), activeNow ? 'text-danger' : 'text-muted'));
+      metaGrid.appendChild(buildMetaBox('DURATION & AUTO-RESUME', `${durationText} • ${data.auto_disable_at_end ? 'Auto-ON' : 'Manual'}`, 'text-cyan'));
+      metaGrid.appendChild(buildMetaBox('API GUARD', activeNow ? 'HTTP 503 LOCKED' : '200 OPEN', activeNow ? 'text-danger' : 'text-emerald'));
+      metaGrid.appendChild(buildMetaBox('LAST UPDATED BY', data.updated_by || 'System default', 'text-cyan'));
+      metaGrid.appendChild(buildMetaBox('LAST UPDATED AT', formatDate(data.updated_at), ''));
+
+      el('maint-enabled-select').value = enabled ? 'false' : 'true';
+      if (data.title) el('maint-title-input').value = data.title;
+      if (data.message) el('maint-message-input').value = data.message;
+      el('maint-eta-input').value = data.expected_end_at || '';
+      el('maint-start-datetime').value = toLocalDatetimeInputValue(data.started_at_iso);
+      el('maint-end-datetime').value = toLocalDatetimeInputValue(data.expected_end_iso);
+      el('maint-duration-input').value = data.duration_minutes ? String(data.duration_minutes) : '';
+      el('maint-auto-disable').checked = data.auto_disable_at_end !== undefined ? Boolean(data.auto_disable_at_end) : true;
+
+      const canToggle = Boolean(data.can_toggle);
+      el('maint-readonly-banner').classList.toggle('hidden', canToggle);
+      el('maintenance-form').classList.toggle('hidden', !canToggle);
+    }
+
     function wireOpsEvents() {
+      // Maintenance Mode MFA Form + Time Presets + Topbar shortcut
+      el('topbar-maintenance-pill').addEventListener('click', () => {
+        ctx.switchTab('maintenance');
+      });
+      el('maint-duration-presets').querySelectorAll('[data-maint-mins]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mins = Number.parseInt(btn.getAttribute('data-maint-mins') || '0', 10);
+          syncMaintenanceEndFromDuration(mins);
+        });
+      });
+      el('maint-duration-input').addEventListener('input', () => {
+        syncMaintenanceEndFromDuration(el('maint-duration-input').value);
+      });
+      el('maint-start-datetime').addEventListener('change', () => {
+        const currentMins = Number.parseInt(el('maint-duration-input').value || '0', 10);
+        if (!Number.isNaN(currentMins) && currentMins > 0) {
+          syncMaintenanceEndFromDuration(currentMins);
+        } else {
+          syncMaintenanceDurationFromRange();
+        }
+      });
+      el('maint-end-datetime').addEventListener('change', () => {
+        syncMaintenanceDurationFromRange();
+      });
+      el('maint-totp-input').addEventListener('input', () => {
+        el('maint-totp-input').value = el('maint-totp-input').value.replace(/\D/g, '').slice(0, 6);
+      });
+      el('maintenance-form').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fb = el('maint-feedback');
+        const btn = el('maint-submit-btn');
+        btn.disabled = true;
+        fb.textContent = 'Verifying MFA TOTP and updating maintenance state...';
+        try {
+          const startRaw = el('maint-start-datetime').value;
+          const endRaw = el('maint-end-datetime').value;
+          const durParsed = Number.parseInt(el('maint-duration-input').value || '', 10);
+          const startIso = startRaw && !Number.isNaN(new Date(startRaw).getTime()) ? new Date(startRaw).toISOString() : null;
+          const endIso = endRaw && !Number.isNaN(new Date(endRaw).getTime()) ? new Date(endRaw).toISOString() : null;
+
+          const res = await apiRequest('/system/maintenance', {
+            method: 'POST',
+            body: JSON.stringify({
+              enabled: el('maint-enabled-select').value === 'true',
+              title: el('maint-title-input').value.trim(),
+              message: el('maint-message-input').value.trim(),
+              started_at_iso: startIso,
+              expected_end_iso: endIso,
+              duration_minutes: !Number.isNaN(durParsed) && durParsed > 0 ? durParsed : null,
+              expected_end_at: el('maint-eta-input').value.trim() || null,
+              auto_disable_at_end: Boolean(el('maint-auto-disable').checked),
+              reason: el('maint-reason-input').value.trim(),
+              totp_code: el('maint-totp-input').value.trim(),
+            }),
+          });
+          el('maint-totp-input').value = '';
+          el('maint-reason-input').value = '';
+          renderMaintenanceState(res);
+          fb.textContent = res.active_now
+            ? 'Maintenance Mode ENABLED — User portal now displays the Maintenance page & countdown.'
+            : res.scheduled_future
+              ? 'Maintenance Window SCHEDULED — User portal will automatically lock at the scheduled start time.'
+              : 'Maintenance Mode DISABLED — User portal is live again.';
+          await refreshAll();
+        } catch (err) {
+          fb.textContent = err.message || 'Maintenance toggle failed.';
+        } finally {
+          btn.disabled = false;
+        }
+      });
       // Webhooks provider filter + Test Endpoint Ping
       el('webhook-provider-pills').querySelectorAll('.filter-pill').forEach((pill) => {
         pill.addEventListener('click', () => {
@@ -539,6 +720,7 @@
       loadWebhooks,
       loadBroadcasts,
       loadLifecycle,
+      loadMaintenance,
       wireOpsEvents,
     };
   }

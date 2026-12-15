@@ -735,7 +735,7 @@ class PlatformAdminUser(Base):
     phone = Column(String(30), nullable=True)
     role = Column(String(30), nullable=False, default="STAFF")  # ADMIN | STAFF
     password_hash = Column(String(255), nullable=False)
-    totp_secret = Column(String(64), nullable=True)
+    totp_secret = Column(String(512), nullable=True)  # Encrypted Fernet ciphertext (enc:v1:...)
     permissions = Column(Text, nullable=False, default="[]")  # JSON list of module keys
     is_active = Column(Boolean, nullable=False, default=True)
     created_by = Column(String(150), nullable=True)
@@ -874,6 +874,17 @@ class BroadcastReadReceipt(Base):
     __table_args__ = (
         Index("uq_broadcast_shop_receipt", "broadcast_id", "shop_id", unique=True),
     )
+
+
+class PlatformSystemConfig(Base):
+    """Global platform control-plane configuration flags (e.g. MFA-gated Maintenance Mode)."""
+    __tablename__ = "platform_system_configs"
+
+    key = Column(String(80), primary_key=True)
+    value_json = Column(Text, nullable=False, default="{}")
+    updated_by = Column(String(150), nullable=True)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now, nullable=False)
+
 
 
 
