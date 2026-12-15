@@ -655,17 +655,18 @@ body {
 .portal-header-inner {
   max-width: 1320px;
   margin: 0 auto;
-  padding: 12px 18px;
+  padding: 10px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 8px;
 }
 
 .header-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  flex: 1 1 0;
   min-width: 0;
 }
 
@@ -673,6 +674,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .brand-line {
@@ -1993,19 +1997,33 @@ body {
 }
 
 .topbar-title {
+  display: block;
   font-family: var(--font-display);
-  font-size: 17px;
+  font-size: 15px;
+  line-height: 1.25;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-subtitle {
+  display: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .maint-status-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
   height: 34px;
-  padding: 0 11px;
+  min-width: 34px;
+  padding: 0 9px;
   border-radius: 9999px;
   background: rgba(16, 185, 129, 0.14);
   border: 1px solid rgba(16, 185, 129, 0.35);
@@ -2014,8 +2032,14 @@ body {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+#topbar-maint-text {
+  display: none;
 }
 
 .maint-status-pill.maintenance-on {
@@ -2026,6 +2050,25 @@ body {
 
 .maint-status-pill.maintenance-on .live-dot {
   background: var(--danger-solid);
+}
+
+@media (min-width: 640px) {
+  .portal-header-inner {
+    padding: 12px 18px;
+    gap: 14px;
+  }
+  .topbar-title {
+    font-size: 17px;
+  }
+  .topbar-subtitle {
+    display: block;
+  }
+  .maint-status-pill {
+    padding: 0 11px;
+  }
+  #topbar-maint-text {
+    display: inline;
+  }
 }
 
 @media (min-width: 1024px) {

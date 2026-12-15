@@ -308,11 +308,13 @@ def test_shop_whatsapp_connection(
     from app.services.whatsapp_service import send_text_message_via_whatsapp
 
     shop = _get_or_create_settings(db, current_user)
-    if not (shop.whatsapp_phone_number_id or "").strip() or not (shop.whatsapp_access_token or "").strip():
+    effective_phone_id = (shop.whatsapp_phone_number_id or settings.whatsapp_phone_number_id or "").strip()
+    effective_token = (shop.whatsapp_access_token or settings.whatsapp_access_token or "").strip()
+    if not effective_phone_id or not effective_token:
         return {
             "sent": False,
             "status": "NOT_CONFIGURED",
-            "message": "Save both Meta Phone Number ID and Permanent Access Token first, then run this test.",
+            "message": "WhatsApp Cloud API is not configured yet (platform or shop credentials missing).",
         }
     shop_label = (shop.shop_name or "NockBill Store").strip()
     return send_text_message_via_whatsapp(

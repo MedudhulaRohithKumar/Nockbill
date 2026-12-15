@@ -152,6 +152,16 @@ Parameters:
     NoEcho: true
     Description: Optional default Meta WhatsApp Cloud API System User access token for direct PDF delivery
 
+  WhatsAppInvoiceTemplateName:
+    Type: String
+    Default: ""
+    Description: Optional approved Meta Utility Template name with PDF document header (e.g. nockbill_tax_invoice)
+
+  WhatsAppInvoiceTemplateLang:
+    Type: String
+    Default: "en"
+    Description: Language code for the Meta Utility Template (default en)
+
   EnableNatGateway:
     Type: String
     Default: 'true'
@@ -960,6 +970,8 @@ Resources:
           GROQ_API_KEY: !Ref GroqApiKey
           WHATSAPP_PHONE_NUMBER_ID: !Ref WhatsAppPhoneNumberId
           WHATSAPP_ACCESS_TOKEN: !Ref WhatsAppAccessToken
+          WHATSAPP_INVOICE_TEMPLATE_NAME: !Ref WhatsAppInvoiceTemplateName
+          WHATSAPP_INVOICE_TEMPLATE_LANG: !Ref WhatsAppInvoiceTemplateLang
       Events:
         AuthLoginThrottle:
           Type: HttpApi

@@ -416,61 +416,77 @@ def send_invoice_pdf_via_whatsapp(
                     "message": "WhatsApp Cloud API did not return a media id.",
                 }
 
-            msg_resp = client.post(
-                msg_url,
-                headers={**headers, "Content-Type": "application/json"},
-                json={
-                    "messaging_product": "whatsapp",
-                    "to": f"91{clean_phone}",
-                    "type": "document",
-                    "document": {
-                        "id": media_id,
-                        _KEY_FILENAME: filename,
-                        "caption": caption,
-                    },
-                },
-            )
             template_name = (getattr(settings, "whatsapp_invoice_template_name", "") or "").strip()
             template_lang = (getattr(settings, "whatsapp_invoice_template_lang", "") or "en").strip() or "en"
-            if msg_resp.status_code >= 400 and template_name:
-                err_code, _ = _extract_meta_error(msg_resp)
-                # Meta 131047 = outside 24h customer window -> automatically resend PDF via Utility Template
-                if err_code == "131047":
-                    msg_resp = client.post(
-                        msg_url,
-                        headers={**headers, "Content-Type": "application/json"},
-                        json={
-                            "messaging_product": "whatsapp",
-                            "to": f"91{clean_phone}",
-                            "type": "template",
-                            "template": {
-                                "name": template_name,
-                                "language": {"code": template_lang},
-                                "components": [
-                                    {
-                                        "type": "header",
-                                        "parameters": [
-                                            {
-                                                "type": "document",
-                                                "document": {
-                                                    "id": media_id,
-                                                    _KEY_FILENAME: filename,
-                                                },
-                                            }
-                                        ],
+            shop_label = (getattr(shop, "shop_name", None) or "NockBill Store").strip()
+            customer_label = (getattr(sale, "customer_name", None) or "Valued Customer").strip()
+
+            template_payload = {
+                "messaging_product": "whatsapp",
+                "to": f"91{clean_phone}",
+                "type": "template",
+                "template": {
+                    "name": template_name,
+                    "language": {"code": template_lang},
+                    "components": [
+                        {
+                            "type": "header",
+                            "parameters": [
+                                {
+                                    "type": "document",
+                                    "document": {
+                                        "id": media_id,
+                                        _KEY_FILENAME: filename,
                                     },
-                                    {
-                                        "type": "body",
-                                        "parameters": [
-                                            {"type": "text", "text": str(getattr(sale, "customer_name", None) or "Customer")},
-                                            {"type": "text", "text": str(sale.invoice_number or sale.id)},
-                                            {"type": "text", "text": f"Rs.{total_str}"},
-                                        ],
-                                    },
-                                ],
-                            },
+                                }
+                            ],
                         },
-                    )
+                        {
+                            "type": "body",
+                            "parameters": [
+                                {"type": "text", "text": customer_label[:80]},
+                                {"type": "text", "text": shop_label[:80]},
+                                {"type": "text", "text": str(sale.invoice_number or sale.id)[:40]},
+                                {"type": "text", "text": f"Rs.{total_str}"},
+                                {"type": "text", "text": payment_summary[:100]},
+                            ],
+                        },
+                    ],
+                },
+            }
+            document_payload = {
+                "messaging_product": "whatsapp",
+                "to": f"91{clean_phone}",
+                "type": "document",
+                "document": {
+                    "id": media_id,
+                    _KEY_FILENAME: filename,
+                    "caption": caption,
+                },
+            }
+
+            # Centralized NockBill sender with an approved Utility Template delivers to ANY customer
+            # (including first-time buyers outside Meta's 24h window) on the very first call.
+            if template_name:
+                msg_resp = client.post(
+                    msg_url,
+                    headers={**headers, "Content-Type": "application/json"},
+                    json=template_payload,
+                )
+                if msg_resp.status_code >= 400:
+                    err_code, err_reason = _extract_meta_error(msg_resp)
+                    if not is_meta_non_whatsapp_error(err_code, err_reason):
+                        msg_resp = client.post(
+                            msg_url,
+                            headers={**headers, "Content-Type": "application/json"},
+                            json=document_payload,
+                        )
+            else:
+                msg_resp = client.post(
+                    msg_url,
+                    headers={**headers, "Content-Type": "application/json"},
+                    json=document_payload,
+                )
             if msg_resp.status_code >= 400:
                 code, reason = _extract_meta_error(msg_resp)
                 if is_meta_non_whatsapp_error(code, reason):

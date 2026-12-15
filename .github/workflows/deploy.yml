@@ -264,6 +264,8 @@ jobs:
           ORIGIN_VERIFY_SECRET: ${{ secrets.ORIGIN_VERIFY_SECRET }}
           WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
           WHATSAPP_ACCESS_TOKEN: ${{ secrets.WHATSAPP_ACCESS_TOKEN }}
+          WHATSAPP_INVOICE_TEMPLATE_NAME: ${{ vars.WHATSAPP_INVOICE_TEMPLATE_NAME || secrets.WHATSAPP_INVOICE_TEMPLATE_NAME || '' }}
+          WHATSAPP_INVOICE_TEMPLATE_LANG: ${{ vars.WHATSAPP_INVOICE_TEMPLATE_LANG || 'en' }}
         run: |
           if [ -z "${DB_PASSWORD}" ]; then
             echo "ERROR: DB_PASSWORD secret must be configured in GitHub repository secrets." >&2
@@ -322,6 +324,12 @@ jobs:
           fi
           if [ -n "${WHATSAPP_ACCESS_TOKEN:-}" ]; then
             PARAM_OVERRIDES+=("WhatsAppAccessToken=${WHATSAPP_ACCESS_TOKEN}")
+          fi
+          if [ -n "${WHATSAPP_INVOICE_TEMPLATE_NAME:-}" ]; then
+            PARAM_OVERRIDES+=("WhatsAppInvoiceTemplateName=${WHATSAPP_INVOICE_TEMPLATE_NAME}")
+          fi
+          if [ -n "${WHATSAPP_INVOICE_TEMPLATE_LANG:-}" ]; then
+            PARAM_OVERRIDES+=("WhatsAppInvoiceTemplateLang=${WHATSAPP_INVOICE_TEMPLATE_LANG}")
           fi
 
           sam deploy \
