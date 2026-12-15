@@ -78,7 +78,7 @@ export const SubscriptionPaymentPage: React.FC = () => {
     return `${mins}:${secs}`;
   };
 
-  // Plan data definition
+  // Plan data definition (Core SaaS excl. 18% GST + 300 Free Direct WhatsApp PDFs/mo)
   const plansData: Record<'trial' | 'monthly' | 'semi' | 'annual', PlanData> = {
     trial: {
       id: 'plan_trial_1m',
@@ -88,7 +88,7 @@ export const SubscriptionPaymentPage: React.FC = () => {
       monthlyDisplay: '₹0',
       billingDisplay: '₹0.00 billed today (30 Days Full Access)',
       base: 0.0,
-      discount: 999.0,
+      discount: 699.0,
       gstRate: 0.18,
       gst: 0.0,
       total: 0.0,
@@ -100,49 +100,49 @@ export const SubscriptionPaymentPage: React.FC = () => {
     monthly: {
       id: 'plan_starter_monthly',
       key: 'monthly',
-      title: 'Monthly Starter (1 Month)',
-      tag: '₹999 × 1 mo',
-      monthlyDisplay: '₹999',
-      billingDisplay: '₹999.00 billed monthly',
-      base: 999.0,
+      title: 'Monthly Flex (1 Month)',
+      tag: '₹699 × 1 mo',
+      monthlyDisplay: '₹699',
+      billingDisplay: '₹699.00 billed monthly (+GST)',
+      base: 699.0,
       discount: 0.0,
       gstRate: 0.18,
-      gst: 179.82,
-      total: 1178.82,
+      gst: 125.82,
+      total: 824.82,
       duration: '1 Month',
-      badgeHighlight: 'Standard Billing',
+      badgeHighlight: 'Flexible Monthly',
     },
     semi: {
       id: 'plan_semi_annual_6m',
       key: 'semi',
-      title: 'Semi-Annual Agro Plan (6 Months)',
-      tag: '₹849 × 6 mos',
-      monthlyDisplay: '₹849',
-      billingDisplay: '₹5,094 billed semi-annually',
-      base: 5094.0,
-      discount: 899.0,
+      title: '6-Month Crop Season Plan',
+      tag: '₹583 × 6 mos',
+      monthlyDisplay: '₹583',
+      billingDisplay: '₹3,499 billed every 6 months (+GST)',
+      base: 3499.0,
+      discount: 695.0,
       gstRate: 0.18,
-      gst: 916.92,
-      total: 6010.92,
+      gst: 629.82,
+      total: 4128.82,
       duration: '6 Months',
-      badge: 'Save 15%',
+      badge: 'Save 17%',
       badgeColor: 'bg-emerald-500 text-slate-950',
-      badgeHighlight: '⚡ Most Popular',
+      badgeHighlight: '⚡ 1 Full Season',
     },
     annual: {
       id: 'plan_annual_pro_1y',
       key: 'annual',
-      title: 'Annual Agro Cloud License (12 Months)',
-      tag: '₹699 × 12 mos',
-      monthlyDisplay: '₹699',
-      billingDisplay: '₹8,388 billed annually',
-      base: 8388.0,
-      discount: 3600.0,
+      title: 'Annual Growth License (12 Months)',
+      tag: '₹499 × 12 mos',
+      monthlyDisplay: '₹499',
+      billingDisplay: '₹5,999 billed annually (+GST)',
+      base: 5999.0,
+      discount: 2389.0,
       gstRate: 0.18,
-      gst: 1509.84,
-      total: 9897.84,
+      gst: 1079.82,
+      total: 7078.82,
       duration: '1 Year',
-      badge: 'Save 30%',
+      badge: 'Save 28%',
       badgeColor: 'bg-amber-400 text-slate-950',
       badgeHighlight: '★ Best Agro Value',
     },
@@ -525,16 +525,16 @@ export const SubscriptionPaymentPage: React.FC = () => {
                       </span>
                     </div>
                     <div className="text-xl font-bold text-white tracking-tight">
-                      ₹999<span className="text-xs font-normal text-slate-400">/mo</span>
+                      ₹699<span className="text-xs font-normal text-slate-400">/mo</span>
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-1">₹999.00 billed monthly</p>
+                    <p className="text-[11px] text-slate-400 mt-1">₹699.00 billed monthly (+GST)</p>
                   </div>
                   <div className="mt-3 pt-2 border-t border-slate-800/60 text-[11px] text-slate-400 font-medium">
-                    Standard Billing
+                    Flexible Monthly
                   </div>
                 </button>
 
-                {/* Plan 2: 6 Months Semi-Annual */}
+                {/* Plan 2: 6 Months Crop Season */}
                 <button
                   type="button"
                   onClick={() => setActivePlanKey('semi')}
@@ -545,7 +545,7 @@ export const SubscriptionPaymentPage: React.FC = () => {
                   }`}
                 >
                   <div className="absolute -top-2.5 right-3 px-2 py-0.5 rounded-full bg-emerald-500 text-[10px] font-bold text-emerald-950 uppercase tracking-wider shadow">
-                    Save 15%
+                    Save 17%
                   </div>
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
@@ -555,16 +555,16 @@ export const SubscriptionPaymentPage: React.FC = () => {
                       </span>
                     </div>
                     <div className="text-xl font-bold text-white tracking-tight">
-                      ₹849<span className="text-xs font-normal text-slate-400">/mo</span>
+                      ₹583<span className="text-xs font-normal text-slate-400">/mo</span>
                     </div>
-                    <p className="text-[11px] text-emerald-400/90 mt-1">₹5,094 billed semi-annually</p>
+                    <p className="text-[11px] text-emerald-400/90 mt-1">₹3,499 billed every 6 mos (+GST)</p>
                   </div>
                   <div className="mt-3 pt-2 border-t border-slate-800/60 text-[11px] text-emerald-400 font-medium">
-                    ⚡ Most Popular
+                    ⚡ 1 Full Season
                   </div>
                 </button>
 
-                {/* Plan 3: 1 Year Annual Pro */}
+                {/* Plan 3: 1 Year Annual Growth */}
                 <button
                   type="button"
                   onClick={() => setActivePlanKey('annual')}
@@ -575,19 +575,19 @@ export const SubscriptionPaymentPage: React.FC = () => {
                   }`}
                 >
                   <div className="absolute -top-2.5 right-3 px-2 py-0.5 rounded-full bg-amber-400 text-[10px] font-bold text-slate-950 uppercase tracking-wider shadow">
-                    Save 30%
+                    Save 28%
                   </div>
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
-                      <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300 font-bold">1 Year Pro</span>
+                      <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300 font-bold">1 Year Growth</span>
                       <span className={`h-4 w-4 rounded-full bg-emerald-500 text-slate-950 flex items-center justify-center text-[10px] font-bold ${activePlanKey === 'annual' ? '' : 'hidden'}`}>
                         ✓
                       </span>
                     </div>
                     <div className="text-xl font-bold text-white tracking-tight">
-                      ₹699<span className="text-xs font-normal text-slate-400">/mo</span>
+                      ₹499<span className="text-xs font-normal text-slate-400">/mo</span>
                     </div>
-                    <p className="text-[11px] text-emerald-300/90 mt-1">₹8,388 billed annually</p>
+                    <p className="text-[11px] text-emerald-300/90 mt-1">₹5,999 billed annually (+GST)</p>
                   </div>
                   <div className="mt-3 pt-2 border-t border-emerald-800/60 text-[11px] text-amber-300 font-semibold flex items-center gap-1">
                     ★ Best Agro Value
@@ -703,7 +703,27 @@ export const SubscriptionPaymentPage: React.FC = () => {
                     <span>
                       <strong>1-Click GSTR Auto Filing</strong>
                       <br />
-                      <span className="text-[11px] text-slate-400">GSTR-1, 3B & ITC 2B auto-reconciliation</span>
+                      <span className="text-[11px] text-slate-400">GSTR-1, 3B &amp; Tally/Busy XML/Excel exports</span>
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2 bg-[#091410] p-2.5 rounded-lg border border-emerald-950/80">
+                    <svg className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" />
+                    </svg>
+                    <span>
+                      <strong>300 Free Direct WhatsApp PDFs / mo</strong>
+                      <br />
+                      <span className="text-[11px] text-slate-400">Top-up packs: ₹199/1K • ₹899/5K • ₹1,699/10K</span>
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2 bg-[#091410] p-2.5 rounded-lg border border-emerald-950/80">
+                    <svg className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" />
+                    </svg>
+                    <span>
+                      <strong>365-Day Safe Cloud Data Vault</strong>
+                      <br />
+                      <span className="text-[11px] text-slate-400">Expired store records safely archived for 12 mos with ZIP export</span>
                     </span>
                   </li>
                 </ul>
