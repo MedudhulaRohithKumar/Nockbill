@@ -20,6 +20,10 @@ from app.config.settings import settings
 from app.models.models import Sale, ShopSettings, WhatsAppPhoneStatus
 from app.reports.invoice_pdf import generate_invoice_pdf
 from app.utils.helpers import build_pdf_filename, sanitize_text
+from app.utils.platform_whatsapp import (
+    is_shop_permitted_platform_whatsapp,
+    read_platform_whatsapp_config,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -247,6 +251,80 @@ def _build_sms_fallback_url(
     return f"sms:+91{clean_phone}?body={quote(body)}"
 
 
+def resolve_whatsapp_credentials(
+    db: Session,
+    shop: Optional[ShopSettings],
+) -> Dict[str, Any]:
+    """
+    Resolve effective Meta WhatsApp Cloud API credentials in priority order:
+      1. Shop's own configured credentials (optional per-shop override)
+      2. Admin Portal centralized NockBill gateway (enforcing per-shop/plan entitlement)
+      3. Environment variables (fallback)
+    """
+    shop_pid = (getattr(shop, "whatsapp_phone_number_id", None) if shop else None) or ""
+    shop_tok = (getattr(shop, "whatsapp_access_token", None) if shop else None) or ""
+    shop_ver = (getattr(shop, "whatsapp_api_version", None) if shop else None) or ""
+    if shop_pid.strip() and shop_tok.strip():
+        return {
+            "phone_number_id": shop_pid.strip(),
+            "access_token": shop_tok.strip(),
+            "api_version": shop_ver.strip() or _DEFAULT_WA_VERSION,
+            "template_name": (getattr(settings, "whatsapp_invoice_template_name", "") or "").strip(),
+            "template_lang": (getattr(settings, "whatsapp_invoice_template_lang", "") or "en").strip() or "en",
+            "source": "SHOP_OVERRIDE",
+            "restricted": False,
+        }
+
+    platform_cfg = read_platform_whatsapp_config(db)
+    has_platform_creds = bool(
+        (platform_cfg.get("phone_number_id") or "").strip()
+        and (platform_cfg.get("access_token") or "").strip()
+    )
+    if platform_cfg.get("enabled") and has_platform_creds:
+        if is_shop_permitted_platform_whatsapp(platform_cfg, shop):
+            return {
+                "phone_number_id": platform_cfg["phone_number_id"],
+                "access_token": platform_cfg["access_token"],
+                "api_version": platform_cfg.get("api_version") or _DEFAULT_WA_VERSION,
+                "template_name": platform_cfg.get("template_name") or "",
+                "template_lang": platform_cfg.get("template_lang") or "en",
+                "source": "PLATFORM_ADMIN_PORTAL",
+                "restricted": False,
+            }
+        return {
+            "phone_number_id": "",
+            "access_token": "",
+            "api_version": _DEFAULT_WA_VERSION,
+            "template_name": "",
+            "template_lang": "en",
+            "source": "RESTRICTED_BY_ADMIN",
+            "restricted": True,
+        }
+
+    env_pid = (settings.whatsapp_phone_number_id or "").strip()
+    env_tok = (settings.whatsapp_access_token or "").strip()
+    if env_pid and env_tok:
+        return {
+            "phone_number_id": env_pid,
+            "access_token": env_tok,
+            "api_version": (settings.whatsapp_api_version or _DEFAULT_WA_VERSION).strip() or _DEFAULT_WA_VERSION,
+            "template_name": (getattr(settings, "whatsapp_invoice_template_name", "") or "").strip(),
+            "template_lang": (getattr(settings, "whatsapp_invoice_template_lang", "") or "en").strip() or "en",
+            "source": "PLATFORM_ENV",
+            "restricted": False,
+        }
+
+    return {
+        "phone_number_id": "",
+        "access_token": "",
+        "api_version": _DEFAULT_WA_VERSION,
+        "template_name": "",
+        "template_lang": "en",
+        "source": "NONE",
+        "restricted": False,
+    }
+
+
 def send_invoice_pdf_via_whatsapp(
     db: Session,
     sale: Sale,
@@ -302,15 +380,12 @@ def send_invoice_pdf_via_whatsapp(
             "message": "Automatic WhatsApp invoice PDF dispatch is disabled in settings.",
         }
 
-    phone_number_id = (
-        getattr(shop, "whatsapp_phone_number_id", None) or settings.whatsapp_phone_number_id or ""
-    ).strip()
-    access_token = (
-        getattr(shop, "whatsapp_access_token", None) or settings.whatsapp_access_token or ""
-    ).strip()
-    api_version = (
-        getattr(shop, "whatsapp_api_version", None) or settings.whatsapp_api_version or _DEFAULT_WA_VERSION
-    ).strip() or _DEFAULT_WA_VERSION
+    creds = resolve_whatsapp_credentials(db, shop)
+    phone_number_id = creds["phone_number_id"]
+    access_token = creds["access_token"]
+    api_version = creds["api_version"]
+    template_name = creds["template_name"]
+    template_lang = creds["template_lang"]
 
     pdf_bytes, pdf_url = _ensure_invoice_pdf_and_presigned_url(sale, shop, filename)
     sms_url = _build_sms_fallback_url(clean_phone, sale, shop, payment_summary, pdf_url)
@@ -327,11 +402,21 @@ def send_invoice_pdf_via_whatsapp(
         if pdf_url:
             wa_lines.append(f"Download Invoice PDF: {pdf_url}")
         wa_text = "\n".join(wa_lines)
+        restricted_msg = (
+            "Direct NockBill WhatsApp PDF delivery is restricted for this store by the platform admin. "
+            "Contact NockBill Support to enable access or configure your own credentials in Settings."
+            if creds.get("restricted")
+            else (
+                "Configure Meta WhatsApp Cloud API in the Admin Portal or Shop Settings for direct background PDF delivery, "
+                f"or share Invoice PDF / SMS to +91 {clean_phone} below."
+            )
+        )
         return {
-            "status": "READY_CLIENT_SHARE",
+            "status": "RESTRICTED" if creds.get("restricted") else "READY_CLIENT_SHARE",
             "sent": False,
             _KEY_WA_UNSUPPORTED: False,
             "cloud_api_configured": False,
+            "restricted_by_admin": bool(creds.get("restricted")),
             "provider": "CLIENT_FALLBACK",
             "phone": clean_phone,
             _KEY_FILENAME: filename,
@@ -339,10 +424,7 @@ def send_invoice_pdf_via_whatsapp(
             "pdf_download_url": pdf_url,
             "sms_url": sms_url,
             "wa_me_url": f"https://wa.me/91{clean_phone}?text={quote(wa_text)}",
-            "message": (
-                "Configure Meta WhatsApp Cloud API in Settings for direct background PDF delivery, "
-                f"or share Invoice PDF / SMS to +91 {clean_phone} below."
-            ),
+            "message": restricted_msg,
         }
 
     try:
@@ -416,8 +498,6 @@ def send_invoice_pdf_via_whatsapp(
                     "message": "WhatsApp Cloud API did not return a media id.",
                 }
 
-            template_name = (getattr(settings, "whatsapp_invoice_template_name", "") or "").strip()
-            template_lang = (getattr(settings, "whatsapp_invoice_template_lang", "") or "en").strip() or "en"
             shop_label = (getattr(shop, "shop_name", None) or "NockBill Store").strip()
             customer_label = (getattr(sale, "customer_name", None) or "Valued Customer").strip()
 
@@ -617,31 +697,25 @@ def send_text_message_via_whatsapp(
 
     wa_me_url = f"https://wa.me/91{clean_phone}?text={quote(clean_body)}"
 
-    phone_number_id = (
-        (getattr(shop, "whatsapp_phone_number_id", None) if shop else None)
-        or settings.whatsapp_phone_number_id
-        or ""
-    ).strip()
-    access_token = (
-        (getattr(shop, "whatsapp_access_token", None) if shop else None)
-        or settings.whatsapp_access_token
-        or ""
-    ).strip()
-    api_version = (
-        (getattr(shop, "whatsapp_api_version", None) if shop else None)
-        or settings.whatsapp_api_version
-        or _DEFAULT_WA_VERSION
-    ).strip() or _DEFAULT_WA_VERSION
+    creds = resolve_whatsapp_credentials(db, shop)
+    phone_number_id = creds["phone_number_id"]
+    access_token = creds["access_token"]
+    api_version = creds["api_version"]
 
     if not phone_number_id or not access_token:
         return {
-            "status": "READY_CLIENT_SHARE",
+            "status": "RESTRICTED" if creds.get("restricted") else "READY_CLIENT_SHARE",
             "sent": False,
             _KEY_WA_UNSUPPORTED: False,
+            "restricted_by_admin": bool(creds.get("restricted")),
             "provider": "CLIENT_FALLBACK",
             "phone": clean_phone,
             "wa_me_url": wa_me_url,
-            "message": f"WhatsApp message prepared for +91 {clean_phone}. Click Open WhatsApp Web to send.",
+            "message": (
+                "Direct NockBill WhatsApp messaging is restricted for this store by the platform admin."
+                if creds.get("restricted")
+                else f"WhatsApp message prepared for +91 {clean_phone}. Click Open WhatsApp Web to send."
+            ),
         }
 
     try:

@@ -100,6 +100,24 @@ class MaintenanceToggleRequest(BaseModel):
     totp_code: str = Field(..., min_length=6, max_length=12)
 
 
+class PlatformWhatsAppUpdateRequest(BaseModel):
+    enabled: bool = True
+    phone_number_id: str = Field(default="", max_length=80)
+    access_token: Optional[str] = Field(default=None, max_length=600)
+    clear_access_token: bool = False
+    api_version: str = Field(default="v21.0", max_length=20)
+    template_name: str = Field(default="", max_length=120)
+    template_lang: str = Field(default="en", max_length=20)
+    access_mode: str = Field(default="ALL_ACTIVE", max_length=20)
+    allowed_shop_ids: List[int] = Field(default_factory=list)
+    reason: str = Field(..., min_length=4, max_length=300)
+    totp_code: str = Field(..., min_length=6, max_length=12)
+
+
+class PlatformWhatsAppTestRequest(BaseModel):
+    phone: str = Field(..., min_length=10, max_length=20)
+
+
 def _to_iso(dt: Optional[datetime]) -> Optional[str]:
     if dt is None:
         return None
@@ -1036,3 +1054,257 @@ def register_admin_ops_routes(
         result = _serialize_maintenance(row)
         result["can_toggle"] = True
         return result
+
+    # ==================== 6. CENTRALIZED WHATSAPP CLOUD API GATEWAY (RBAC + MFA) ====================
+    def _serialize_platform_whatsapp(db: Session, actor: Dict[str, Any]) -> Dict[str, Any]:
+        from app.utils.platform_whatsapp import (
+            is_shop_permitted_platform_whatsapp,
+            mask_secret,
+            read_platform_whatsapp_config,
+        )
+
+        cfg_data = read_platform_whatsapp_config(db, use_cache=False)
+        shops = db.query(ShopSettings).order_by(ShopSettings.id.asc()).all()
+        shop_rows = []
+        eligible_count = 0
+        for s in shops:
+            permitted = is_shop_permitted_platform_whatsapp(cfg_data, s)
+            if permitted:
+                eligible_count += 1
+            shop_rows.append({
+                "shop_id": s.id,
+                "shop_name": s.shop_name,
+                "city": s.city or "",
+                "subscription_status": (s.subscription_status or "PENDING").upper(),
+                "has_own_whatsapp": bool(
+                    (getattr(s, "whatsapp_phone_number_id", None) or "").strip()
+                    and (getattr(s, "whatsapp_access_token", None) or "").strip()
+                ),
+                "in_allowlist": s.id in (cfg_data.get("allowed_shop_ids") or []),
+                "permitted_central": permitted,
+            })
+
+        raw_token = cfg_data.get("access_token") or ""
+        return {
+            "enabled": bool(cfg_data.get("enabled", False)),
+            "phone_number_id": cfg_data.get("phone_number_id") or "",
+            "token_configured": bool(raw_token),
+            "token_masked": mask_secret(raw_token),
+            "api_version": cfg_data.get("api_version") or "v21.0",
+            "template_name": cfg_data.get("template_name") or "",
+            "template_lang": cfg_data.get("template_lang") or "en",
+            "access_mode": cfg_data.get("access_mode") or "ALL_ACTIVE",
+            "allowed_shop_ids": cfg_data.get("allowed_shop_ids") or [],
+            "eligible_shops_count": eligible_count,
+            "total_shops_count": len(shop_rows),
+            "updated_by": cfg_data.get("updated_by"),
+            "updated_at": cfg_data.get("updated_at"),
+            "can_edit": actor.get("role") in ("PLATFORM_OWNER", "ADMIN"),
+            "shops": shop_rows,
+        }
+
+    @app.get(f"{_ADMIN_API_PREFIX}/system/whatsapp")
+    def get_admin_whatsapp_gateway(
+        db: Session = Depends(get_admin_db),
+        actor: Dict[str, Any] = Depends(require_permission("whatsapp")),
+    ):
+        return _serialize_platform_whatsapp(db, actor)
+
+    @app.post(f"{_ADMIN_API_PREFIX}/system/whatsapp")
+    def update_admin_whatsapp_gateway(
+        payload: PlatformWhatsAppUpdateRequest,
+        request: Request,
+        db: Session = Depends(get_admin_db),
+        actor: Dict[str, Any] = Depends(require_permission("whatsapp")),
+    ):
+        from app.utils.platform_whatsapp import (
+            PLATFORM_WHATSAPP_CONFIG_KEY,
+            encrypt_platform_secret,
+            invalidate_platform_whatsapp_cache,
+            normalize_allowed_shop_ids,
+        )
+
+        # Strict Owner/Admin + per-actor TOTP MFA verification
+        if not verify_actor_mfa(
+            actor,
+            payload.totp_code,
+            db,
+            active_cfg,
+            require_mfa_enabled=True,
+            allowed_roles=("PLATFORM_OWNER", "ADMIN"),
+        ):
+            record_platform_audit(
+                db,
+                admin_identity=actor["email"],
+                action="PLATFORM_WHATSAPP_MFA_FAILED",
+                target_type="PlatformSystemConfig",
+                target_id=PLATFORM_WHATSAPP_CONFIG_KEY,
+                ip_address=extract_client_ip(request, active_cfg),
+                reason=payload.reason.strip(),
+            )
+            db.commit()
+            raise HTTPException(status_code=403, detail="Invalid 6-digit MFA authenticator code.")
+
+        access_mode = (payload.access_mode or "ALL_ACTIVE").strip().upper()
+        if access_mode not in ("ALL_ACTIVE", "PAID_ONLY", "ALLOWLIST"):
+            raise HTTPException(status_code=400, detail="access_mode must be ALL_ACTIVE, PAID_ONLY, or ALLOWLIST.")
+
+        row = (
+            db.query(PlatformSystemConfig)
+            .filter(PlatformSystemConfig.key == PLATFORM_WHATSAPP_CONFIG_KEY)
+            .first()
+        )
+        existing_parsed: Dict[str, Any] = {}
+        if row and row.value_json:
+            try:
+                existing_parsed = json.loads(row.value_json)
+            except (ValueError, TypeError):
+                existing_parsed = {}
+
+        bind = db.get_bind()
+        db_url_str = bind.url.render_as_string(hide_password=False) if bind is not None and hasattr(bind, "url") else None
+
+        existing_token_enc = existing_parsed.get("access_token_enc")
+        submitted_token = (payload.access_token or "").strip()
+        if payload.clear_access_token:
+            next_token_enc = None
+        elif submitted_token:
+            next_token_enc = encrypt_platform_secret(submitted_token, db_url_str)
+        else:
+            next_token_enc = existing_token_enc
+
+        clean_phone_id = "".join(ch for ch in (payload.phone_number_id or "") if ch.isalnum() or ch in ("_", "-"))[:80]
+        clean_version = (payload.api_version or "v21.0").strip()[:20] or "v21.0"
+        clean_template = (payload.template_name or "").strip()[:120]
+        clean_lang = (payload.template_lang or "en").strip()[:20] or "en"
+        clean_shop_ids = normalize_allowed_shop_ids(payload.allowed_shop_ids)
+
+        if payload.enabled and (not clean_phone_id or not next_token_enc):
+            raise HTTPException(
+                status_code=400,
+                detail="Both Meta Phone Number ID and Permanent Access Token are required to enable the WhatsApp gateway.",
+            )
+
+        now = datetime.now(timezone.utc)
+        config_value = {
+            "enabled": bool(payload.enabled),
+            "phone_number_id": clean_phone_id,
+            "access_token_enc": next_token_enc,
+            "api_version": clean_version,
+            "template_name": clean_template,
+            "template_lang": clean_lang,
+            "access_mode": access_mode,
+            "allowed_shop_ids": clean_shop_ids,
+        }
+        if row is None:
+            row = PlatformSystemConfig(
+                key=PLATFORM_WHATSAPP_CONFIG_KEY,
+                value_json=json.dumps(config_value),
+                updated_by=actor["email"],
+                updated_at=now,
+            )
+            db.add(row)
+        else:
+            row.value_json = json.dumps(config_value)
+            row.updated_by = actor["email"]
+            row.updated_at = now
+
+        record_platform_audit(
+            db,
+            admin_identity=actor["email"],
+            action="PLATFORM_WHATSAPP_CONFIG_UPDATED",
+            target_type="PlatformSystemConfig",
+            target_id=PLATFORM_WHATSAPP_CONFIG_KEY,
+            ip_address=extract_client_ip(request, active_cfg),
+            reason=payload.reason.strip(),
+            details=(
+                f"enabled={config_value['enabled']}, phone_id={clean_phone_id}, "
+                f"template={clean_template or '-'}, mode={access_mode}, "
+                f"allowlist_count={len(clean_shop_ids)}, token_rotated={bool(submitted_token)}"
+            ),
+        )
+        db.commit()
+        invalidate_platform_whatsapp_cache()
+        return _serialize_platform_whatsapp(db, actor)
+
+    @app.post(f"{_ADMIN_API_PREFIX}/system/whatsapp/test")
+    def test_admin_whatsapp_gateway(
+        payload: PlatformWhatsAppTestRequest,
+        request: Request,
+        db: Session = Depends(get_admin_db),
+        actor: Dict[str, Any] = Depends(require_permission("whatsapp")),
+    ):
+        import urllib.error
+        import urllib.request
+        from app.utils.platform_whatsapp import read_platform_whatsapp_config
+
+        digits = "".join(ch for ch in (payload.phone or "") if ch.isdigit())
+        if len(digits) < 10:
+            raise HTTPException(status_code=400, detail="Enter a valid 10-digit Indian mobile number.")
+        clean_phone = digits[-10:]
+
+        cfg_data = read_platform_whatsapp_config(db, use_cache=False)
+        pid = (cfg_data.get("phone_number_id") or "").strip()
+        tok = (cfg_data.get("access_token") or "").strip()
+        ver = (cfg_data.get("api_version") or "v21.0").strip()
+        if not pid or not tok:
+            raise HTTPException(status_code=400, detail="Save Phone Number ID and Permanent Access Token first.")
+
+        msg_url = f"https://graph.facebook.com/{ver}/{pid}/messages"
+        req_body = json.dumps({
+            "messaging_product": "whatsapp",
+            "to": f"91{clean_phone}",
+            "type": "text",
+            "text": {
+                "preview_url": False,
+                "body": "NockBill Owner Portal Test: Centralized Meta WhatsApp Cloud API is connected and ready for automatic invoice PDF delivery.",
+            },
+        }).encode("utf-8")
+        req_obj = urllib.request.Request(
+            msg_url,
+            data=req_body,
+            headers={
+                "Authorization": f"Bearer {tok}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        sent = False
+        msg_id = None
+        err_msg = None
+        try:
+            with urllib.request.urlopen(req_obj, timeout=10) as resp:
+                resp_data = json.loads(resp.read().decode("utf-8"))
+                messages = resp_data.get("messages") if isinstance(resp_data, dict) else None
+                msg_id = messages[0].get("id") if isinstance(messages, list) and messages else None
+                sent = True
+        except urllib.error.HTTPError as http_err:
+            raw_err = http_err.read().decode("utf-8", errors="ignore")
+            try:
+                parsed_err = json.loads(raw_err).get("error", {})
+                err_msg = str(parsed_err.get("message") or raw_err)[:260]
+            except Exception:
+                err_msg = raw_err[:260] or f"HTTP {http_err.code}"
+        except Exception as exc:
+            err_msg = str(exc)[:260]
+
+        record_platform_audit(
+            db,
+            admin_identity=actor["email"],
+            action="PLATFORM_WHATSAPP_TEST_SENT" if sent else "PLATFORM_WHATSAPP_TEST_FAILED",
+            target_type="PlatformSystemConfig",
+            target_id="platform_whatsapp_gateway",
+            ip_address=extract_client_ip(request, active_cfg),
+            details=f"phone=+91{clean_phone}, sent={sent}, msg_id={msg_id or '-'}, err={err_msg or '-'}",
+        )
+        db.commit()
+        return {
+            "sent": sent,
+            "phone": clean_phone,
+            "message_id": msg_id,
+            "message": (
+                f"Test WhatsApp sent directly to +91 {clean_phone} (ID: {msg_id})."
+                if sent
+                else f"Meta Cloud API rejected test dispatch: {err_msg}"
+            ),
+        }

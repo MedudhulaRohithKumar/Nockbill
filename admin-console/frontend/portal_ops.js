@@ -713,6 +713,146 @@
           btn.disabled = false;
         }
       });
+
+      // Centralized WhatsApp Cloud API Gateway (RBAC + MFA + Per-Shop Allowlist)
+      el('wa-gw-totp').addEventListener('input', () => {
+        el('wa-gw-totp').value = el('wa-gw-totp').value.replace(/\D/g, '').slice(0, 6);
+      });
+      el('wa-gw-access-mode').addEventListener('change', () => {
+        const isAllowlist = el('wa-gw-access-mode').value === 'ALLOWLIST';
+        el('wa-gw-allowlist-wrap').classList.toggle('hidden', !isAllowlist);
+      });
+      el('wa-gw-form').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fb = el('wa-gw-feedback');
+        const btn = el('wa-gw-submit-btn');
+        btn.disabled = true;
+        fb.textContent = 'Verifying MFA TOTP and encrypting credentials...';
+        try {
+          const allowedShopIds = [];
+          el('wa-gw-shops-grid').querySelectorAll('input[type="checkbox"]:checked').forEach((chk) => {
+            const sid = Number.parseInt(chk.value, 10);
+            if (!Number.isNaN(sid) && sid > 0) allowedShopIds.push(sid);
+          });
+          const res = await apiRequest('/system/whatsapp', {
+            method: 'POST',
+            body: JSON.stringify({
+              enabled: el('wa-gw-enabled').value === 'true',
+              phone_number_id: el('wa-gw-phone-id').value.trim(),
+              access_token: el('wa-gw-token').value.trim() || null,
+              api_version: el('wa-gw-version').value.trim() || 'v21.0',
+              template_name: el('wa-gw-template').value.trim(),
+              template_lang: el('wa-gw-lang').value.trim() || 'en',
+              access_mode: el('wa-gw-access-mode').value,
+              allowed_shop_ids: allowedShopIds,
+              reason: el('wa-gw-reason').value.trim(),
+              totp_code: el('wa-gw-totp').value.trim(),
+            }),
+          });
+          el('wa-gw-token').value = '';
+          el('wa-gw-totp').value = '';
+          el('wa-gw-reason').value = '';
+          renderWhatsAppGateway(res);
+          fb.textContent = res.enabled
+            ? `Saved & Encrypted! Centralized WhatsApp PDF delivery is ACTIVE for ${res.eligible_shops_count}/${res.total_shops_count} shop(s).`
+            : 'Saved! Centralized WhatsApp gateway is currently DISABLED.';
+          await refreshAll();
+        } catch (err) {
+          fb.textContent = err.message || 'Failed to update WhatsApp gateway settings.';
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      el('wa-gw-test-form').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fb = el('wa-gw-test-feedback');
+        const btn = el('wa-gw-test-btn');
+        btn.disabled = true;
+        fb.textContent = 'Sending live test message via Meta Graph API...';
+        try {
+          const res = await apiRequest('/system/whatsapp/test', {
+            method: 'POST',
+            body: JSON.stringify({ phone: el('wa-gw-test-phone').value.trim() }),
+          });
+          fb.textContent = res.message || (res.sent ? 'Test WhatsApp sent!' : 'Test dispatch failed.');
+        } catch (err) {
+          fb.textContent = err.message || 'Test dispatch failed.';
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    }
+
+    /* ==================== 6. CENTRALIZED WHATSAPP CLOUD GATEWAY ==================== */
+    async function loadWhatsAppGateway() {
+      if (!hasPermission('whatsapp')) return;
+      const data = await apiRequest('/system/whatsapp');
+      renderWhatsAppGateway(data);
+    }
+
+    function renderWhatsAppGateway(data) {
+      const configured = Boolean(data.phone_number_id && data.token_configured);
+      const enabled = Boolean(data.enabled && configured);
+
+      const badge = el('wa-gw-status-badge');
+      badge.className = badgeClass(enabled ? 'ACTIVE' : configured ? 'PENDING' : 'CLOSED');
+      badge.textContent = enabled ? 'GATEWAY ACTIVE' : configured ? 'PAUSED' : 'NOT CONFIGURED';
+
+      el('wa-gw-live-headline').textContent = enabled
+        ? `Centralized WhatsApp Active (${data.eligible_shops_count}/${data.total_shops_count} Shops)`
+        : configured
+          ? 'Centralized Credentials Saved (Gateway Paused)'
+          : 'Centralized WhatsApp Gateway Inactive';
+      el('wa-gw-live-sub').textContent = enabled
+        ? `Policy: ${data.access_mode} • Template: ${data.template_name || 'Direct Document (24h window)'} • Token encrypted at rest.`
+        : 'Enter your Meta Phone Number ID, Permanent Access Token, and Utility Template on the right to activate zero-setup PDF delivery.';
+
+      const metaGrid = el('wa-gw-meta-grid');
+      clearChildren(metaGrid);
+      metaGrid.appendChild(buildMetaBox('PHONE NUMBER ID', data.phone_number_id || 'Not set', data.phone_number_id ? 'text-cyan' : 'text-muted'));
+      metaGrid.appendChild(buildMetaBox('ACCESS TOKEN', data.token_configured ? (data.token_masked || 'ENCRYPTED') : 'Not stored', data.token_configured ? 'text-emerald' : 'text-danger'));
+      metaGrid.appendChild(buildMetaBox('UTILITY TEMPLATE', data.template_name ? `${data.template_name} (${data.template_lang})` : 'None (Direct PDF)', 'text-cyan'));
+      metaGrid.appendChild(buildMetaBox('SHOP ACCESS POLICY', `${data.access_mode} (${data.eligible_shops_count}/${data.total_shops_count})`, enabled ? 'text-emerald' : 'text-muted'));
+      metaGrid.appendChild(buildMetaBox('LAST UPDATED BY', data.updated_by || 'Never configured', 'text-cyan'));
+      metaGrid.appendChild(buildMetaBox('LAST UPDATED AT', formatDate(data.updated_at), ''));
+
+      el('wa-gw-enabled').value = data.enabled ? 'true' : 'false';
+      el('wa-gw-phone-id').value = data.phone_number_id || '';
+      el('wa-gw-version').value = data.api_version || 'v21.0';
+      el('wa-gw-template').value = data.template_name || '';
+      el('wa-gw-lang').value = data.template_lang || 'en';
+      el('wa-gw-access-mode').value = data.access_mode || 'ALL_ACTIVE';
+      el('wa-gw-token').placeholder = data.token_configured
+        ? `Stored encrypted (${data.token_masked || '••••'}) — leave blank to keep`
+        : 'Paste Meta EAAG... Permanent Access Token';
+
+      const isAllowlist = (data.access_mode || 'ALL_ACTIVE') === 'ALLOWLIST';
+      el('wa-gw-allowlist-wrap').classList.toggle('hidden', !isAllowlist);
+
+      const shopsGrid = el('wa-gw-shops-grid');
+      clearChildren(shopsGrid);
+      const shops = data.shops || [];
+      if (shops.length === 0) {
+        shopsGrid.appendChild(makeEl('span', 'text-muted text-sm', 'No shops onboarded yet.'));
+      } else {
+        for (const s of shops) {
+          const wrap = makeEl('label', 'checkbox-row');
+          const chk = makeEl('input');
+          chk.type = 'checkbox';
+          chk.value = String(s.shop_id);
+          chk.id = `wa-allow-shop-${s.shop_id}`;
+          chk.checked = Boolean(s.in_allowlist);
+          wrap.htmlFor = chk.id;
+          wrap.appendChild(chk);
+          wrap.appendChild(makeEl('span', '', `#${s.shop_id} ${s.shop_name} (${s.subscription_status})`));
+          shopsGrid.appendChild(wrap);
+        }
+      }
+
+      const canEdit = Boolean(data.can_edit);
+      el('wa-gw-readonly-banner').classList.toggle('hidden', canEdit);
+      el('wa-gw-form').classList.toggle('hidden', !canEdit);
     }
 
     return {
@@ -721,6 +861,7 @@
       loadBroadcasts,
       loadLifecycle,
       loadMaintenance,
+      loadWhatsAppGateway,
       wireOpsEvents,
     };
   }

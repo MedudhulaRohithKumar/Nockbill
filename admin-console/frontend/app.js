@@ -31,6 +31,7 @@
     'broadcasts',
     'lifecycle',
     'audit',
+    'whatsapp',
     'maintenance',
   ];
 
@@ -45,6 +46,7 @@
     broadcasts: 'In-App Announcements & Broadcasts',
     lifecycle: 'Bulk Data & Tenant Lifecycle',
     audit: 'Security Audit Log',
+    whatsapp: 'WhatsApp Cloud Gateway',
     maintenance: 'Platform Maintenance Mode (MFA)',
   };
 
@@ -1134,6 +1136,7 @@
       portalOps.loadWebhooks(),
       portalOps.loadBroadcasts(),
       portalOps.loadLifecycle(),
+      portalOps.loadWhatsAppGateway(),
       portalOps.loadMaintenance(),
     ]);
   }

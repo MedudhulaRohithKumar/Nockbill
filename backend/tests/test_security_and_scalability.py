@@ -6952,6 +6952,134 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
             self.assertEqual(r_off.status_code, 200, r_off.text)
             invalidate_maintenance_cache()
 
+            # 6e. Centralized WhatsApp Gateway: RBAC restriction + MFA lock + Fernet encryption + per-shop allowlist
+            from app.models.models import PlatformSystemConfig, ShopSettings
+            from app.services.whatsapp_service import resolve_whatsapp_credentials
+            from app.utils.platform_whatsapp import (
+                PLATFORM_WHATSAPP_CONFIG_KEY,
+                invalidate_platform_whatsapp_cache,
+            )
+
+            # Delegated admin created earlier only has ["shops", "tickets"] -> denied 403 on whatsapp gateway
+            self.assertEqual(delegated_client.get("/admin-api/system/whatsapp").status_code, 403)
+
+            # Staff granted "whatsapp" can view masked status (can_edit=False) but CANNOT mutate credentials (403)
+            r_wa_staff = admin_client.post(
+                "/admin-api/team/users",
+                json={
+                    "email": "wa-viewer-staff@nockbill.com",
+                    "full_name": "WA Viewer Staff",
+                    "role": "STAFF",
+                    "password": "WaViewer#2026Strong!",
+                    "permissions": ["whatsapp"],
+                    "enable_totp": False,
+                },
+            )
+            self.assertEqual(r_wa_staff.status_code, 200, r_wa_staff.text)
+            wa_staff_client = TestClient(admin_app)
+            self.assertEqual(
+                wa_staff_client.post(
+                    "/admin-api/auth/login",
+                    json={"email": "wa-viewer-staff@nockbill.com", "password": "WaViewer#2026Strong!"},
+                ).status_code,
+                200,
+            )
+            r_staff_view = wa_staff_client.get("/admin-api/system/whatsapp")
+            self.assertEqual(r_staff_view.status_code, 200, r_staff_view.text)
+            self.assertFalse(r_staff_view.json()["can_edit"])
+            r_staff_mutate = wa_staff_client.post(
+                "/admin-api/system/whatsapp",
+                json={
+                    "enabled": True,
+                    "phone_number_id": "104298765432100",
+                    "access_token": "EAAG_SHOULD_NOT_SAVE",
+                    "reason": "Unauthorized staff attempt",
+                    "totp_code": "123456",
+                },
+            )
+            self.assertEqual(r_staff_mutate.status_code, 403)
+
+            # Root owner with wrong TOTP -> 403
+            r_wa_bad_mfa = admin_client.post(
+                "/admin-api/system/whatsapp",
+                json={
+                    "enabled": True,
+                    "phone_number_id": "104298765432100",
+                    "access_token": "EAAG_LIVE_SECRET_TOKEN_XYZ_9999",
+                    "template_name": "nockbill_tax_invoice",
+                    "access_mode": "ALLOWLIST",
+                    "allowed_shop_ids": [self.shop_a_id],
+                    "reason": "Configure central WA",
+                    "totp_code": "000000",
+                },
+            )
+            self.assertEqual(r_wa_bad_mfa.status_code, 403)
+
+            # Root owner with valid TOTP -> encrypts token at rest & enforces per-shop allowlist
+            raw_meta_token = "EAAG_LIVE_SECRET_TOKEN_XYZ_9999"
+            r_wa_save = admin_client.post(
+                "/admin-api/system/whatsapp",
+                json={
+                    "enabled": True,
+                    "phone_number_id": "104298765432100",
+                    "access_token": raw_meta_token,
+                    "api_version": "v21.0",
+                    "template_name": "nockbill_tax_invoice",
+                    "template_lang": "en",
+                    "access_mode": "ALLOWLIST",
+                    "allowed_shop_ids": [self.shop_a_id],
+                    "reason": "Enable centralized NockBill WA gateway for Shop A",
+                    "totp_code": generate_totp_code(owner_totp),
+                },
+            )
+            self.assertEqual(r_wa_save.status_code, 200, r_wa_save.text)
+            saved_json = r_wa_save.json()
+            self.assertTrue(saved_json["enabled"])
+            self.assertTrue(saved_json["token_configured"])
+            self.assertEqual(saved_json["token_masked"], "EAAG••••••••9999")
+            self.assertNotIn(raw_meta_token, str(saved_json))
+            self.assertEqual(saved_json["eligible_shops_count"], 1)
+
+            # Verify ciphertext stored in DB is Fernet-encrypted, never plaintext
+            db.expire_all()
+            cfg_row = (
+                db.query(PlatformSystemConfig)
+                .filter(PlatformSystemConfig.key == PLATFORM_WHATSAPP_CONFIG_KEY)
+                .first()
+            )
+            self.assertIsNotNone(cfg_row)
+            assert cfg_row is not None
+            self.assertIn("enc:v1:", cfg_row.value_json)
+            self.assertNotIn(raw_meta_token, cfg_row.value_json)
+
+            # Verify backend resolves decrypted token for Shop A (allowed) and restricts Shop B (not in allowlist)
+            invalidate_platform_whatsapp_cache()
+            shop_a_row = db.query(ShopSettings).filter(ShopSettings.id == self.shop_a_id).first()
+            shop_b_row = db.query(ShopSettings).filter(ShopSettings.id == self.shop_b_id).first()
+            creds_a = resolve_whatsapp_credentials(db, shop_a_row)
+            self.assertEqual(creds_a["source"], "PLATFORM_ADMIN_PORTAL")
+            self.assertEqual(creds_a["access_token"], raw_meta_token)
+            self.assertEqual(creds_a["template_name"], "nockbill_tax_invoice")
+            self.assertFalse(creds_a["restricted"])
+
+            creds_b = resolve_whatsapp_credentials(db, shop_b_row)
+            self.assertEqual(creds_b["source"], "RESTRICTED_BY_ADMIN")
+            self.assertTrue(creds_b["restricted"])
+            self.assertEqual(creds_b["access_token"], "")
+
+            r_shop_b_test = self.client.post(
+                "/api/settings/whatsapp-test",
+                json={"phone": "9876543210"},
+                headers=self.owner_b_headers,
+            )
+            self.assertEqual(r_shop_b_test.status_code, 200)
+            self.assertEqual(r_shop_b_test.json()["status"], "RESTRICTED")
+
+            # Cleanly reset centralized gateway row so other tests aren't affected
+            db.delete(cfg_row)
+            db.commit()
+            invalidate_platform_whatsapp_cache()
+
             # 7. H-3 & API Gateway rate-limiting / secrets hardening in both CloudFormation templates
             with open(
                 os.path.abspath(os.path.join(os.path.dirname(__file__), "../../infrastructure/cloudformation_serverless.yaml")),

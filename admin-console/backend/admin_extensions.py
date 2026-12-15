@@ -53,6 +53,7 @@ ALL_ADMIN_PERMISSIONS: List[str] = [
     "broadcasts",
     "lifecycle",
     "audit",
+    "whatsapp",
 ]
 _ADMIN_API_PREFIX = "/admin-api"
 _ALLOWED_TEAM_ROLES = {"ADMIN", "STAFF"}

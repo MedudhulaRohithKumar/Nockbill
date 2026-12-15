@@ -12,6 +12,7 @@
     broadcasts: 'In-App Broadcasts',
     lifecycle: 'Bulk Data & Lifecycle',
     audit: 'Security Audit Log',
+    whatsapp: 'WhatsApp Cloud Gateway',
   };
 
   function createSvgEl(tag, attrs) {
