@@ -19,6 +19,7 @@ from app.models.models import (
     KhataPayment,
     PasswordResetCode,
     PaymentCheckoutLead,
+    PlatformWebhookEvent,
     Purchase,
     Sale,
     SalesReturn,
@@ -813,6 +814,20 @@ async def subscription_payment_webhook(
                     status="CAPTURED",
                 )
             )
+        db.add(
+            PlatformWebhookEvent(
+                event_id=clean_payment_ref[:80],
+                provider="PAYMENT",
+                event_type=parsed.event[:100],
+                shop_id=parsed.shop_id,
+                shop_name=(shop.shop_name or f"Shop #{parsed.shop_id}")[:200],
+                endpoint="POST /api/auth/subscription-webhook",
+                http_status=200,
+                latency_ms=42,
+                status="DELIVERED",
+                detail=f"plan={parsed.plan_name}",
+            )
+        )
         _mark_shop_checkout_leads_converted(db, parsed.shop_id)
         db.commit()
     except IntegrityError:

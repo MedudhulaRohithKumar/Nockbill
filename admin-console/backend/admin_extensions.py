@@ -48,6 +48,9 @@ ALL_ADMIN_PERMISSIONS: List[str] = [
     "onboarding",
     "products",
     "team",
+    "webhooks",
+    "broadcasts",
+    "lifecycle",
     "audit",
 ]
 _ADMIN_API_PREFIX = "/admin-api"

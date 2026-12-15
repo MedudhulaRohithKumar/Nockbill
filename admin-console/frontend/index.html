@@ -184,13 +184,16 @@
 
           <!-- Desktop Segmented Pill Nav -->
           <nav class="desktop-nav" aria-label="Primary Workspace">
-            <button type="button" class="nav-tab active" data-tab="tickets" data-perm="tickets">Support Inbox</button>
-            <button type="button" class="nav-tab" data-tab="shops" data-perm="shops">Shops &amp; Plans</button>
-            <button type="button" class="nav-tab" data-tab="revenue" data-perm="revenue">Revenue &amp; Dunning</button>
-            <button type="button" class="nav-tab" data-tab="onboarding" data-perm="onboarding">Onboarding &amp; Health</button>
-            <button type="button" class="nav-tab" data-tab="products" data-perm="products">Master DB</button>
-            <button type="button" class="nav-tab" data-tab="team" data-perm="team">Team &amp; RBAC</button>
-            <button type="button" class="nav-tab" data-tab="audit" data-perm="audit">Security Audit</button>
+            <button type="button" class="nav-tab active" data-tab="tickets" data-perm="tickets">Inbox</button>
+            <button type="button" class="nav-tab" data-tab="shops" data-perm="shops">Shops</button>
+            <button type="button" class="nav-tab" data-tab="revenue" data-perm="revenue">Revenue</button>
+            <button type="button" class="nav-tab" data-tab="onboarding" data-perm="onboarding">Health</button>
+            <button type="button" class="nav-tab" data-tab="products" data-perm="products">Catalog</button>
+            <button type="button" class="nav-tab" data-tab="team" data-perm="team">Team</button>
+            <button type="button" class="nav-tab" data-tab="webhooks" data-perm="webhooks">Webhooks</button>
+            <button type="button" class="nav-tab" data-tab="broadcasts" data-perm="broadcasts">Broadcasts</button>
+            <button type="button" class="nav-tab" data-tab="lifecycle" data-perm="lifecycle">Data Ops</button>
+            <button type="button" class="nav-tab" data-tab="audit" data-perm="audit">Audit</button>
           </nav>
 
           <div class="header-right">
@@ -225,6 +228,9 @@
           <button type="button" class="mobile-pill-tab" data-tab="onboarding" data-perm="onboarding">Onboarding &amp; Health</button>
           <button type="button" class="mobile-pill-tab" data-tab="products" data-perm="products">Master DB</button>
           <button type="button" class="mobile-pill-tab" data-tab="team" data-perm="team">Team &amp; RBAC</button>
+          <button type="button" class="mobile-pill-tab" data-tab="webhooks" data-perm="webhooks">Webhooks &amp; API</button>
+          <button type="button" class="mobile-pill-tab" data-tab="broadcasts" data-perm="broadcasts">Broadcasts</button>
+          <button type="button" class="mobile-pill-tab" data-tab="lifecycle" data-perm="lifecycle">Bulk Data &amp; Lifecycle</button>
           <button type="button" class="mobile-pill-tab" data-tab="audit" data-perm="audit">Audit</button>
         </nav>
       </header>
@@ -791,19 +797,254 @@
             <div class="bento-card queue-card">
               <div class="card-head-block">
                 <div class="space-between">
-                  <h2 class="section-title">Portal Operators</h2>
+                  <h2 class="section-title">Portal Operators &amp; Role Matrix</h2>
                   <span id="team-count-badge" class="mono-code text-muted tabular-nums">1 MEMBER</span>
+                </div>
+                <div class="input-wrap">
+                  <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  <label for="team-search" class="sr-only">Filter team operators</label>
+                  <input
+                    id="team-search"
+                    type="search"
+                    placeholder="Filter staff by name, email, or role..."
+                    class="text-input compact with-left-icon"
+                  />
                 </div>
               </div>
               <div id="team-users-list" class="scroll-list padded-list"></div>
             </div>
 
-            <!-- Right 7-col: Selected Team User Editor / Permissions / Reset Password / Delete -->
-            <div id="team-user-inspector" class="inspector-stack">
-              <div class="bento-card pad-card">
-                <div class="empty-state">
-                  <p class="text-muted">Select an Admin or Staff operator on the left to edit permissions, reset password, deactivate, or delete.</p>
+            <!-- Right 7-col: Selected Team User Editor + Active Admin Sessions -->
+            <div class="inspector-stack">
+              <div id="team-user-inspector" class="inspector-stack">
+                <div class="bento-card pad-card">
+                  <div class="empty-state">
+                    <p class="text-muted">Select an Admin or Staff operator on the left to edit permissions, reset password, deactivate, or delete.</p>
+                  </div>
                 </div>
+              </div>
+
+              <!-- Live Authenticated Admin Sessions (with 1-Click Instant Revoke) -->
+              <div class="bento-card pad-card">
+                <div class="space-between">
+                  <div>
+                    <h2 class="section-title">Active Admin Sessions</h2>
+                    <p class="text-muted text-sm">Live authenticated operator tokens — revoking invalidates access immediately.</p>
+                  </div>
+                  <span id="team-sessions-badge" class="badge badge-emerald">0 LIVE</span>
+                </div>
+                <div id="team-sessions-list" class="kv-list mt-3"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== TAB 8: WEBHOOKS, API & INTEGRATION INSPECTOR ========== -->
+        <section id="tab-webhooks" class="tab-panel hidden">
+          <div class="page-head-row">
+            <div>
+              <h1 class="page-title">Webhooks, API &amp; Integration Inspector</h1>
+              <p class="text-muted text-sm">Live delivery telemetry, 1-click payload replays, synthetic DB/TLS ping, and shop API usage quotas.</p>
+            </div>
+            <button type="button" id="webhook-test-ping-btn" class="btn-solid-emerald-sm">Test Endpoint Ping</button>
+          </div>
+
+          <div id="webhook-ping-banner" class="policy-card hidden"></div>
+          <div id="webhooks-kpi-strip" class="bento-kpi-four" aria-label="Webhook and API Telemetry"></div>
+
+          <div class="split-grid-revenue">
+            <div class="bento-card queue-card">
+              <div class="card-head-block">
+                <div class="space-between wrap-gap">
+                  <div>
+                    <h2 class="section-title">Webhook Delivery &amp; Replay Queue</h2>
+                    <p class="text-muted text-sm">Real WhatsApp, payment webhook, GSTN, and synthetic health events</p>
+                  </div>
+                  <span id="webhook-events-count" class="mono-code text-muted tabular-nums">0 EVENTS</span>
+                </div>
+                <div class="filter-pills" id="webhook-provider-pills">
+                  <button type="button" class="filter-pill active" data-wh-provider="ALL">All</button>
+                  <button type="button" class="filter-pill" data-wh-provider="WHATSAPP">WhatsApp API</button>
+                  <button type="button" class="filter-pill" data-wh-provider="PAYMENT">Razorpay / Payment</button>
+                  <button type="button" class="filter-pill" data-wh-provider="GSTN">GSTN / E-Invoice</button>
+                  <button type="button" class="filter-pill" data-wh-provider="SYSTEM">System Ping</button>
+                </div>
+              </div>
+              <div id="webhook-events-list" class="scroll-list padded-list"></div>
+            </div>
+
+            <div class="bento-card pad-card">
+              <div class="space-between">
+                <div>
+                  <h2 class="section-title">Shop API Keys &amp; Rate-Limit Usage</h2>
+                  <p class="text-muted text-sm">Live 24h activity volume vs. tenant quota ceiling</p>
+                </div>
+                <span class="badge badge-cyan">LIVE 24H</span>
+              </div>
+              <div id="webhook-quotas-list" class="telemetry-list mt-3"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== TAB 9: IN-APP ANNOUNCEMENTS & BROADCASTS ========== -->
+        <section id="tab-broadcasts" class="tab-panel hidden">
+          <div class="page-head-row">
+            <div>
+              <h1 class="page-title">In-App Announcements &amp; Broadcasts</h1>
+              <p class="text-muted text-sm">Publish real targeted banners or blocking notices to customer shops and track live read receipts.</p>
+            </div>
+          </div>
+
+          <div id="broadcasts-kpi-strip" class="bento-kpi-three" aria-label="Broadcast Telemetry"></div>
+
+          <div class="split-grid-revenue">
+            <div class="bento-card pad-card">
+              <div class="space-between">
+                <h2 class="section-title">Broadcast Composer &amp; Targeting</h2>
+                <span class="badge badge-emerald">LIVE TARGETING</span>
+              </div>
+              <form id="broadcast-form" class="form-stack mt-3">
+                <div class="field-group">
+                  <label class="field-label" for="bcast-title">BROADCAST TITLE</label>
+                  <input id="bcast-title" type="text" required minlength="3" maxlength="200" placeholder="e.g., Kharif FCO Form O Compliance Notice" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="bcast-message">MESSAGE BODY</label>
+                  <textarea id="bcast-message" rows="3" required minlength="4" placeholder="Enter concise notice, action required, and deadline..." class="reply-textarea"></textarea>
+                </div>
+                <div class="grid-3-gap">
+                  <div class="field-group">
+                    <label class="field-label" for="bcast-display-type">DISPLAY FORMAT</label>
+                    <select id="bcast-display-type" class="select-input compact">
+                      <option value="TOP_BANNER">Top Banner (Persistent)</option>
+                      <option value="BLOCKING_MODAL">Blocking Modal (Ack Required)</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="bcast-state">TARGET STATE</label>
+                    <select id="bcast-state" class="select-input compact">
+                      <option value="ALL">All States</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="bcast-plan">TARGET PLAN TIER</label>
+                    <select id="bcast-plan" class="select-input compact">
+                      <option value="ALL">All Plans</option>
+                      <option value="ACTIVE">ACTIVE</option>
+                      <option value="TRIAL">TRIAL</option>
+                      <option value="PENDING">PENDING</option>
+                      <option value="EXPIRED">EXPIRED</option>
+                    </select>
+                  </div>
+                </div>
+                <p id="bcast-feedback" class="feedback-line"></p>
+                <div class="action-row">
+                  <button type="button" id="bcast-schedule-btn" class="btn-outline-sm">Save as Scheduled</button>
+                  <button type="submit" class="btn-solid-emerald-sm">Publish Now</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="bento-card pad-card">
+              <div class="space-between">
+                <h2 class="section-title">Live &amp; Scheduled Broadcasts</h2>
+                <span class="mono-code text-emerald">REALTIME</span>
+              </div>
+              <div id="broadcasts-list" class="scroll-list padded-list mt-2"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== TAB 10: BULK DATA & TENANT LIFECYCLE ========== -->
+        <section id="tab-lifecycle" class="tab-panel hidden">
+          <div class="page-head-row">
+            <div>
+              <h1 class="page-title">Bulk Data &amp; Tenant Lifecycle</h1>
+              <p class="text-muted text-sm">1-click shop archive ZIP export, soft-archive / restore lifecycle, and staged CSV HSN catalog importer.</p>
+            </div>
+          </div>
+
+          <div class="bento-subgrid-2">
+            <!-- Left 50%: Tenant Data Export & Archival -->
+            <div class="bento-card pad-card">
+              <div class="space-between">
+                <div>
+                  <h2 class="section-title">Tenant Data Export &amp; Archival</h2>
+                  <p class="text-muted text-sm">Export full real ZIP backups or archive/restore customer shops</p>
+                </div>
+                <span class="badge badge-emerald">ZIP EXPORT</span>
+              </div>
+
+              <div class="form-stack mt-3">
+                <div class="field-group">
+                  <label class="field-label" for="lifecycle-shop-select">TARGET TENANT / SHOP</label>
+                  <select id="lifecycle-shop-select" class="select-input compact"></select>
+                </div>
+                <div id="lifecycle-shop-summary" class="meta-grid-2"></div>
+                <div class="perms-grid">
+                  <label class="checkbox-row">
+                    <input id="exp-scope-invoices" type="checkbox" checked />
+                    <span>Invoices &amp; GST</span>
+                  </label>
+                  <label class="checkbox-row">
+                    <input id="exp-scope-khata" type="checkbox" checked />
+                    <span>Farmer Khata</span>
+                  </label>
+                  <label class="checkbox-row">
+                    <input id="exp-scope-catalog" type="checkbox" checked />
+                    <span>Catalog &amp; Form O</span>
+                  </label>
+                </div>
+                <div class="action-row">
+                  <button type="button" id="lifecycle-export-zip-btn" class="btn-solid-emerald-sm">1-Click Full Shop Export (ZIP)</button>
+                  <button type="button" id="lifecycle-archive-btn" class="btn-danger-outline-sm">Soft-Archive Shop</button>
+                </div>
+                <p id="lifecycle-export-feedback" class="feedback-line"></p>
+              </div>
+
+              <div class="mt-3">
+                <div class="space-between">
+                  <h3 class="section-title">Archived / Suspended Tenants</h3>
+                  <span id="archived-count-badge" class="mono-code text-muted">0 ARCHIVED</span>
+                </div>
+                <div id="archived-tenants-list" class="kv-list mt-2"></div>
+              </div>
+            </div>
+
+            <!-- Right 50%: Staged Catalog & HSN Importer -->
+            <div class="bento-card pad-card">
+              <div class="space-between">
+                <div>
+                  <h2 class="section-title">Staged Catalog &amp; HSN Importer</h2>
+                  <p class="text-muted text-sm">Upload CSV (`product_name,hsn_code,gst_rate,category`) to validate &amp; diff-check before Master DB sync</p>
+                </div>
+                <span class="badge badge-cyan">DIFF CHECK</span>
+              </div>
+
+              <div class="form-stack mt-3">
+                <div class="field-group">
+                  <label class="field-label" for="lifecycle-csv-file">UPLOAD SKU / HSN CSV FILE</label>
+                  <input id="lifecycle-csv-file" type="file" accept=".csv,text/csv" class="text-input compact" />
+                </div>
+                <div id="lifecycle-stage-kpis" class="grid-3-gap"></div>
+                <div class="table-scroll">
+                  <table class="precision-table">
+                    <thead>
+                      <tr>
+                        <th>SKU / Product</th>
+                        <th class="text-right">HSN</th>
+                        <th class="text-right">GST %</th>
+                        <th class="text-right">Diff</th>
+                      </tr>
+                    </thead>
+                    <tbody id="lifecycle-diff-body"></tbody>
+                  </table>
+                </div>
+                <p id="lifecycle-import-feedback" class="feedback-line"></p>
+                <button type="button" id="lifecycle-publish-btn" class="btn-emerald-cta compact-cta" disabled>Publish Staged Changes to Master DB</button>
               </div>
             </div>
           </div>
@@ -929,6 +1170,18 @@
           <span>Admin Team &amp; RBAC</span>
           <span class="mono-code text-cyan">USERS</span>
         </button>
+        <button type="button" class="shop-dir-card more-nav-item" data-tab="webhooks" data-perm="webhooks">
+          <span>Webhooks &amp; API Inspector</span>
+          <span class="mono-code text-emerald">REPLAY</span>
+        </button>
+        <button type="button" class="shop-dir-card more-nav-item" data-tab="broadcasts" data-perm="broadcasts">
+          <span>In-App Broadcasts</span>
+          <span class="mono-code text-cyan">ALERTS</span>
+        </button>
+        <button type="button" class="shop-dir-card more-nav-item" data-tab="lifecycle" data-perm="lifecycle">
+          <span>Bulk Data &amp; Lifecycle</span>
+          <span class="mono-code text-emerald">ZIP / CSV</span>
+        </button>
         <button type="button" class="shop-dir-card more-nav-item" data-tab="audit" data-perm="audit">
           <span>Security Audit Log</span>
           <span class="mono-code text-muted">IMMUTABLE</span>
@@ -1002,6 +1255,7 @@
     </aside>
 
     <script src="/static/portal_views.js" defer></script>
+    <script src="/static/portal_ops.js" defer></script>
     <script src="/static/app.js" defer></script>
   </body>
 </html>

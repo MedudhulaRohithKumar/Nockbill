@@ -15,7 +15,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, selectinload
 
 from app.database.base import get_db
-from app.models.models import ShopSettings, SupportTicket, SupportTicketMessage, User
+from app.models.models import (
+    BroadcastReadReceipt,
+    PlatformBroadcast,
+    ShopSettings,
+    SupportTicket,
+    SupportTicketMessage,
+    User,
+)
 from app.services.support_ai import (
     answer_support_question,
     get_docs_catalog,
@@ -297,6 +304,75 @@ def ask_support_assistant(
     )
 
 
+@router.get("/broadcasts/active")
+def get_active_broadcasts_for_shop(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return active platform announcements targeted to the authenticated shop."""
+    shop_id = get_user_shop_id(current_user)
+    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
+    shop_state = (getattr(shop, "state", None) or "").strip().lower()
+    shop_plan = (getattr(shop, "subscription_status", None) or "ACTIVE").strip().upper()
+
+    broadcasts = (
+        db.query(PlatformBroadcast)
+        .filter(PlatformBroadcast.status == "ACTIVE")
+        .order_by(PlatformBroadcast.created_at.desc())
+        .all()
+    )
+    acked_ids = {
+        r.broadcast_id
+        for r in db.query(BroadcastReadReceipt.broadcast_id)
+        .filter(BroadcastReadReceipt.shop_id == shop_id)
+        .all()
+    }
+    matched = []
+    for b in broadcasts:
+        t_state = (b.target_state or "ALL").strip().lower()
+        t_plan = (b.target_plan or "ALL").strip().upper()
+        if t_state != "all" and shop_state != t_state:
+            continue
+        if t_plan != "ALL" and shop_plan != t_plan:
+            continue
+        matched.append(
+            {
+                "id": b.id,
+                "title": b.title,
+                "message": b.message,
+                "display_type": b.display_type,
+                "acknowledged": b.id in acked_ids,
+                "created_at": _to_iso(b.created_at),
+            }
+        )
+    return {"broadcasts": matched}
+
+
+@router.post("/broadcasts/{broadcast_id}/ack")
+def acknowledge_broadcast(
+    broadcast_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Record a real shop read/acknowledgment receipt for a platform broadcast."""
+    shop_id = get_user_shop_id(current_user)
+    broadcast = db.query(PlatformBroadcast).filter(PlatformBroadcast.id == broadcast_id).first()
+    if broadcast is None:
+        raise HTTPException(status_code=404, detail="Broadcast not found.")
+    existing = (
+        db.query(BroadcastReadReceipt)
+        .filter(
+            BroadcastReadReceipt.broadcast_id == broadcast_id,
+            BroadcastReadReceipt.shop_id == shop_id,
+        )
+        .first()
+    )
+    if existing is None:
+        db.add(BroadcastReadReceipt(broadcast_id=broadcast_id, shop_id=shop_id))
+        db.commit()
+    return {"acknowledged": True, "broadcast_id": broadcast_id}
+
+
 def _get_tenant_ticket_or_404(db: Session, ticket_id: int, shop_id: int) -> SupportTicket:
     ticket = (
         db.query(SupportTicket)
@@ -429,3 +505,72 @@ def ask_support_assistant(
         history=history_dicts,
         shop_tickets=ticket_snapshots,
     )
+
+
+@router.get("/broadcasts/active")
+def get_active_broadcasts_for_shop(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return active platform announcements targeted to the authenticated shop."""
+    shop_id = get_user_shop_id(current_user)
+    shop = db.query(ShopSettings).filter(ShopSettings.id == shop_id).first()
+    shop_state = (getattr(shop, "state", None) or "").strip().lower()
+    shop_plan = (getattr(shop, "subscription_status", None) or "ACTIVE").strip().upper()
+
+    broadcasts = (
+        db.query(PlatformBroadcast)
+        .filter(PlatformBroadcast.status == "ACTIVE")
+        .order_by(PlatformBroadcast.created_at.desc())
+        .all()
+    )
+    acked_ids = {
+        r.broadcast_id
+        for r in db.query(BroadcastReadReceipt.broadcast_id)
+        .filter(BroadcastReadReceipt.shop_id == shop_id)
+        .all()
+    }
+    matched = []
+    for b in broadcasts:
+        t_state = (b.target_state or "ALL").strip().lower()
+        t_plan = (b.target_plan or "ALL").strip().upper()
+        if t_state != "all" and shop_state != t_state:
+            continue
+        if t_plan != "ALL" and shop_plan != t_plan:
+            continue
+        matched.append(
+            {
+                "id": b.id,
+                "title": b.title,
+                "message": b.message,
+                "display_type": b.display_type,
+                "acknowledged": b.id in acked_ids,
+                "created_at": _to_iso(b.created_at),
+            }
+        )
+    return {"broadcasts": matched}
+
+
+@router.post("/broadcasts/{broadcast_id}/ack")
+def acknowledge_broadcast(
+    broadcast_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Record a real shop read/acknowledgment receipt for a platform broadcast."""
+    shop_id = get_user_shop_id(current_user)
+    broadcast = db.query(PlatformBroadcast).filter(PlatformBroadcast.id == broadcast_id).first()
+    if broadcast is None:
+        raise HTTPException(status_code=404, detail="Broadcast not found.")
+    existing = (
+        db.query(BroadcastReadReceipt)
+        .filter(
+            BroadcastReadReceipt.broadcast_id == broadcast_id,
+            BroadcastReadReceipt.shop_id == shop_id,
+        )
+        .first()
+    )
+    if existing is None:
+        db.add(BroadcastReadReceipt(broadcast_id=broadcast_id, shop_id=shop_id))
+        db.commit()
+    return {"acknowledged": True, "broadcast_id": broadcast_id}

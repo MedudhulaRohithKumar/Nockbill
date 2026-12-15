@@ -9,10 +9,11 @@ Connects to the shared NockBill database over a private VPC / TLS channel to man
 
 Zero self-registration endpoints, zero shared JWT secrets, strict CSP & TOTP step-up enforcement.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hmac
 from pathlib import Path
+import secrets
 import sys
 from typing import Any, Callable, Dict, Generator, List, Optional
 from urllib.parse import quote
@@ -35,6 +36,7 @@ if _MAIN_BACKEND_DIR.exists() and str(_MAIN_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_MAIN_BACKEND_DIR))
 
 from app.models.models import (  # noqa: E402
+    PlatformAdminSession,
     PlatformAdminUser,
     PlatformAuditLog,
     Product,
@@ -50,6 +52,7 @@ from admin_extensions import (  # noqa: E402
     parse_permissions,
     register_admin_extension_routes,
 )
+from admin_ops import register_admin_ops_routes  # noqa: E402
 from admin_security import (  # noqa: E402
     AdminSecurityHeadersMiddleware,
     check_login_lockout,
@@ -236,12 +239,22 @@ def create_admin_app(
         if not token:
             raise HTTPException(status_code=401, detail="Owner authentication required.")
         decoded = decode_admin_token(token, active_cfg)
+        token_jti = str(decoded.get("jti") or "")
+        if token_jti:
+            sess = (
+                db.query(PlatformAdminSession)
+                .filter(PlatformAdminSession.jti == token_jti)
+                .first()
+            )
+            if sess is not None and sess.revoked_at is not None:
+                raise HTTPException(status_code=401, detail="Admin session has been revoked.")
         if decoded["role"] == "PLATFORM_OWNER":
             return {
                 "email": str(decoded["email"]),
                 "name": active_cfg.admin_owner_name,
                 "role": "PLATFORM_OWNER",
                 "user_id": None,
+                "jti": token_jti,
                 "permissions": list(ALL_ADMIN_PERMISSIONS),
             }
         staff = (
@@ -256,6 +269,7 @@ def create_admin_app(
             "name": staff.full_name,
             "role": staff.role,
             "user_id": staff.id,
+            "jti": token_jti,
             "permissions": parse_permissions(staff.permissions),
         }
 
@@ -332,15 +346,29 @@ def create_admin_app(
                 raise HTTPException(status_code=401, detail="Invalid owner credentials or authenticator code.")
 
             clear_failed_logins(bucket)
-            token = create_admin_token(active_cfg, expected_email, role="PLATFORM_OWNER")
+            session_jti = secrets.token_hex(16)
+            session_mins = max(5, int(active_cfg.admin_session_minutes or 30))
+            token = create_admin_token(active_cfg, expected_email, role="PLATFORM_OWNER", jti=session_jti)
             response.set_cookie(
                 key=active_cfg.admin_cookie_name,
                 value=token,
                 httponly=True,
                 secure=active_cfg.is_production,
                 samesite="strict",
-                max_age=max(300, int(active_cfg.admin_session_minutes or 30) * 60),
+                max_age=max(300, session_mins * 60),
                 path="/",
+            )
+            now_dt = datetime.now(timezone.utc)
+            db.add(
+                PlatformAdminSession(
+                    jti=session_jti,
+                    admin_email=expected_email,
+                    admin_name=active_cfg.admin_owner_name,
+                    role="PLATFORM_OWNER",
+                    ip_address=client_ip,
+                    user_agent=(request.headers.get("user-agent") or "Browser")[:255],
+                    expires_at=now_dt + timedelta(minutes=session_mins),
+                )
             )
             record_platform_audit(
                 db,
@@ -384,16 +412,32 @@ def create_admin_app(
             raise HTTPException(status_code=401, detail="Invalid credentials or authenticator code.")
 
         clear_failed_logins(bucket)
-        staff_user.last_login_at = datetime.now(timezone.utc)
-        token = create_admin_token(active_cfg, staff_user.email, role=staff_user.role, user_id=staff_user.id)
+        now_dt = datetime.now(timezone.utc)
+        staff_user.last_login_at = now_dt
+        session_jti = secrets.token_hex(16)
+        session_mins = max(5, int(active_cfg.admin_session_minutes or 30))
+        token = create_admin_token(
+            active_cfg, staff_user.email, role=staff_user.role, user_id=staff_user.id, jti=session_jti
+        )
         response.set_cookie(
             key=active_cfg.admin_cookie_name,
             value=token,
             httponly=True,
             secure=active_cfg.is_production,
             samesite="strict",
-            max_age=max(300, int(active_cfg.admin_session_minutes or 30) * 60),
+            max_age=max(300, session_mins * 60),
             path="/",
+        )
+        db.add(
+            PlatformAdminSession(
+                jti=session_jti,
+                admin_email=staff_user.email,
+                admin_name=staff_user.full_name,
+                role=staff_user.role,
+                ip_address=client_ip,
+                user_agent=(request.headers.get("user-agent") or "Browser")[:255],
+                expires_at=now_dt + timedelta(minutes=session_mins),
+            )
         )
         record_platform_audit(
             db,
@@ -425,7 +469,13 @@ def create_admin_app(
         actor = active_cfg.admin_owner_email
         if token:
             try:
-                actor = decode_admin_token(token, active_cfg)["email"]
+                decoded_logout = decode_admin_token(token, active_cfg)
+                actor = str(decoded_logout["email"])
+                jti_logout = str(decoded_logout.get("jti") or "")
+                if jti_logout:
+                    db.query(PlatformAdminSession).filter(PlatformAdminSession.jti == jti_logout).update(
+                        {"revoked_at": datetime.now(timezone.utc)}, synchronize_session=False
+                    )
             except HTTPException:
                 pass
         response.delete_cookie(key=active_cfg.admin_cookie_name, path="/")
@@ -996,6 +1046,11 @@ def create_admin_app(
         get_admin_db=get_admin_db,
         require_permission=require_permission,
         active_cfg=active_cfg,
+    )
+    register_admin_ops_routes(
+        app,
+        get_admin_db=get_admin_db,
+        require_permission=require_permission,
     )
 
     if _ADMIN_FRONTEND_DIR.exists():

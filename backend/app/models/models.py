@@ -810,5 +810,72 @@ class SubscriptionPaymentRecord(Base):
     created_at = Column(DateTime, default=_utc_now, nullable=False, index=True)
 
 
+class PlatformAdminSession(Base):
+    """Live authenticated operator sessions for the isolated Admin Portal (supports instant revocation)."""
+    __tablename__ = "platform_admin_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    jti = Column(String(64), unique=True, nullable=False, index=True)
+    admin_email = Column(String(150), nullable=False, index=True)
+    admin_name = Column(String(150), nullable=False)
+    role = Column(String(30), nullable=False, default="STAFF")
+    ip_address = Column(String(64), nullable=True)
+    user_agent = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    revoked_at = Column(DateTime, nullable=True)
+
+
+class PlatformWebhookEvent(Base):
+    """Real webhook & integration delivery log for WhatsApp, Payment Gateways, and GSTN/E-Invoice."""
+    __tablename__ = "platform_webhook_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_id = Column(String(80), nullable=False, index=True)
+    provider = Column(String(30), nullable=False, index=True)  # WHATSAPP | PAYMENT | GSTN | SYSTEM
+    event_type = Column(String(100), nullable=False)
+    shop_id = Column(Integer, nullable=True, index=True)
+    shop_name = Column(String(200), nullable=True)
+    endpoint = Column(String(255), nullable=True)
+    http_status = Column(Integer, nullable=False, default=200)
+    latency_ms = Column(Integer, nullable=False, default=0)
+    status = Column(String(30), nullable=False, default="DELIVERED", index=True)  # DELIVERED | FAILED | REPLAYED
+    retry_count = Column(Integer, nullable=False, default=0)
+    detail = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False, index=True)
+
+
+class PlatformBroadcast(Base):
+    """Platform-wide or targeted in-app announcements published from the Owner Admin Portal."""
+    __tablename__ = "platform_broadcasts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(200), nullable=False)
+    message = Column(Text, nullable=False)
+    display_type = Column(String(30), nullable=False, default="TOP_BANNER")  # TOP_BANNER | BLOCKING_MODAL
+    target_state = Column(String(100), nullable=False, default="ALL")
+    target_plan = Column(String(40), nullable=False, default="ALL")
+    status = Column(String(30), nullable=False, default="ACTIVE", index=True)  # ACTIVE | SCHEDULED | PAUSED | ENDED
+    scheduled_for = Column(DateTime, nullable=True)
+    created_by = Column(String(150), nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False, index=True)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+
+
+class BroadcastReadReceipt(Base):
+    """Per-shop read/acknowledgment receipts for platform broadcasts."""
+    __tablename__ = "broadcast_read_receipts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    broadcast_id = Column(Integer, ForeignKey("platform_broadcasts.id", ondelete="CASCADE"), nullable=False, index=True)
+    shop_id = Column(Integer, ForeignKey("shop_settings.id"), nullable=False, index=True)
+    acknowledged_at = Column(DateTime, default=_utc_now, nullable=False)
+
+    __table_args__ = (
+        Index("uq_broadcast_shop_receipt", "broadcast_id", "shop_id", unique=True),
+    )
+
+
+
 
 

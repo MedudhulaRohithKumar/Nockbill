@@ -5461,9 +5461,111 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         )
         self.assertEqual(staff_relogin.status_code, 200)
 
+        # 11. Active Admin Sessions Revocation, Webhooks Inspector, Broadcasts & Bulk Lifecycle ZIP/CSV
+        sess_res = admin_client.get("/admin-api/team/sessions", headers=edge_headers)
+        self.assertEqual(sess_res.status_code, 200, sess_res.text)
+        staff_sessions = [s for s in sess_res.json()["sessions"] if s["admin_email"] == "sales.staff@nockbill.com"]
+        self.assertTrue(len(staff_sessions) >= 1)
+        rev_sess = admin_client.post(
+            f"/admin-api/team/sessions/{staff_sessions[0]['id']}/revoke",
+            headers=edge_headers,
+        )
+        self.assertEqual(rev_sess.status_code, 200)
+        self.assertEqual(staff_client.get("/admin-api/revenue/summary", headers=edge_headers).status_code, 401)
+
         del_staff = admin_client.delete(f"/admin-api/team/users/{staff_id}", headers=edge_headers)
         self.assertEqual(del_staff.status_code, 200)
         self.assertEqual(staff_client.get("/admin-api/revenue/summary", headers=edge_headers).status_code, 401)
+
+        # Webhooks synthetic ping, overview, replay, and tenant key rotation
+        ping_res = admin_client.post("/admin-api/webhooks/test-ping", headers=edge_headers)
+        self.assertEqual(ping_res.status_code, 200, ping_res.text)
+        wh_overview = admin_client.get("/admin-api/webhooks/overview?provider=SYSTEM", headers=edge_headers)
+        self.assertEqual(wh_overview.status_code, 200, wh_overview.text)
+        wh_events = wh_overview.json()["events"]
+        self.assertTrue(len(wh_events) >= 1)
+        replay_res = admin_client.post(f"/admin-api/webhooks/{wh_events[0]['id']}/replay", headers=edge_headers)
+        self.assertEqual(replay_res.status_code, 200)
+        self.assertEqual(replay_res.json()["status"], "REPLAYED")
+        rot_res = admin_client.post(f"/admin-api/webhooks/tenants/{shop_a_id}/rotate-key", headers=edge_headers)
+        self.assertEqual(rot_res.status_code, 200)
+
+        # In-App Broadcasts (Admin publish -> Customer shop receive + ack -> Real read receipt)
+        bcast_create = admin_client.post(
+            "/admin-api/broadcasts",
+            json={
+                "title": "Kharif Form O Compliance Notice",
+                "message": "Please verify all fertilizer HSN codes before filing monthly GST.",
+                "display_type": "TOP_BANNER",
+                "target_state": "ALL",
+                "target_plan": "ALL",
+                "status": "ACTIVE",
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(bcast_create.status_code, 200, bcast_create.text)
+        bcast_id = bcast_create.json()["id"]
+
+        shop_bcasts = self.client.get("/api/support/broadcasts/active", headers=self.owner_a_headers)
+        self.assertEqual(shop_bcasts.status_code, 200, shop_bcasts.text)
+        self.assertTrue(any(b["id"] == bcast_id for b in shop_bcasts.json()["broadcasts"]))
+        ack_res = self.client.post(f"/api/support/broadcasts/{bcast_id}/ack", headers=self.owner_a_headers)
+        self.assertEqual(ack_res.status_code, 200)
+
+        bcast_list = admin_client.get("/admin-api/broadcasts", headers=edge_headers)
+        self.assertEqual(bcast_list.status_code, 200)
+        bcast_row = next(b for b in bcast_list.json()["broadcasts"] if b["id"] == bcast_id)
+        self.assertGreaterEqual(bcast_row["read_count"], 1)
+        self.assertEqual(
+            admin_client.patch(f"/admin-api/broadcasts/{bcast_id}", json={"status": "PAUSED"}, headers=edge_headers).status_code,
+            200,
+        )
+
+        # Bulk Data ZIP Export, Archive/Restore & Staged CSV Catalog Importer
+        import io as _io
+        import zipfile as _zipfile
+
+        lc_over = admin_client.get("/admin-api/lifecycle/overview", headers=edge_headers)
+        self.assertEqual(lc_over.status_code, 200)
+        zip_res = admin_client.get(f"/admin-api/lifecycle/shops/{shop_a_id}/export-zip", headers=edge_headers)
+        self.assertEqual(zip_res.status_code, 200)
+        with _zipfile.ZipFile(_io.BytesIO(zip_res.content)) as zf:
+            names = set(zf.namelist())
+            self.assertIn("shop_profile.json", names)
+            self.assertIn("invoices_gst.csv", names)
+            self.assertIn("farmer_khata.csv", names)
+            self.assertIn("catalog_form_o.csv", names)
+
+        self.assertEqual(
+            admin_client.post(f"/admin-api/lifecycle/shops/{shop_a_id}/archive", json={"reason": "Test archive"}, headers=edge_headers).status_code,
+            200,
+        )
+        self.assertEqual(
+            admin_client.post(f"/admin-api/lifecycle/shops/{shop_a_id}/restore", json={"reason": "Test restore"}, headers=edge_headers).status_code,
+            200,
+        )
+
+        stage_res = admin_client.post(
+            "/admin-api/lifecycle/catalog/stage-csv",
+            json={
+                "filename": "kharif_skus.csv",
+                "csv_text": "product_name,hsn_code,gst_rate,category\nMaster Urea 45kg,31021000,5,Fertilizer\nBadHsnSeed,12,0,Seeds\n,31021000,5,Fertilizer\n",
+            },
+            headers=edge_headers,
+        )
+        self.assertEqual(stage_res.status_code, 200, stage_res.text)
+        stage_data = stage_res.json()
+        self.assertEqual(stage_data["valid_count"], 2)
+        self.assertEqual(stage_data["hsn_warnings"], 1)
+        self.assertEqual(stage_data["error_count"], 1)
+
+        pub_res = admin_client.post(
+            "/admin-api/lifecycle/catalog/publish",
+            json={"rows": [{"product_name": "Master Urea 45kg", "hsn_code": "31021000", "gst_rate": 5, "category": "Fertilizer"}]},
+            headers=edge_headers,
+        )
+        self.assertEqual(pub_res.status_code, 200, pub_res.text)
+        self.assertGreaterEqual(pub_res.json()["updated_records"], 1)
 
         audit_res = admin_client.get("/admin-api/audit-logs", headers=edge_headers)
         self.assertEqual(audit_res.status_code, 200)
@@ -5479,6 +5581,11 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
         self.assertIn("ADMIN_USER_CREATED", actions)
         self.assertIn("ADMIN_USER_PASSWORD_RESET", actions)
         self.assertIn("ADMIN_USER_DELETED", actions)
+        self.assertIn("ADMIN_SESSION_REVOKED", actions)
+        self.assertIn("WEBHOOK_REPLAYED", actions)
+        self.assertIn("BROADCAST_PUBLISHED", actions)
+        self.assertIn("TENANT_DATA_EXPORT", actions)
+        self.assertIn("CATALOG_BULK_IMPORT", actions)
 
         reset_all_lockouts()
 

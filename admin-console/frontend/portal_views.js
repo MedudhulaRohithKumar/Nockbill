@@ -8,6 +8,9 @@
     onboarding: 'Onboarding & Health',
     products: 'Master Product DB',
     team: 'Team & RBAC',
+    webhooks: 'Webhooks & API Inspector',
+    broadcasts: 'In-App Broadcasts',
+    lifecycle: 'Bulk Data & Lifecycle',
     audit: 'Security Audit Log',
   };
 
@@ -631,14 +634,32 @@
         list.appendChild(rootCard);
       }
 
-      if (users.length === 0) {
+      const teamQuery = (el('team-search')?.value || '').trim().toLowerCase();
+      const visibleUsers = teamQuery
+        ? users.filter((u) =>
+            [u.full_name, u.email, u.role, ...(u.permissions || [])]
+              .join(' ')
+              .toLowerCase()
+              .includes(teamQuery)
+          )
+        : users;
+
+      if (visibleUsers.length === 0) {
         const empty = makeEl('div', 'empty-state');
-        empty.appendChild(makeEl('p', 'text-muted', 'No delegated Admin or Staff users created yet. Click "+ Create Admin / Staff User" above.'));
+        empty.appendChild(
+          makeEl(
+            'p',
+            'text-muted',
+            users.length === 0
+              ? 'No delegated Admin or Staff users created yet. Click "+ Create Admin / Staff User" above.'
+              : 'No team operators match your search filter.'
+          )
+        );
         list.appendChild(empty);
         return;
       }
 
-      for (const u of users) {
+      for (const u of visibleUsers) {
         const btn = makeEl('button', `shop-dir-card${u.id === viewState.selectedTeamUserId ? ' selected' : ''}`);
         btn.type = 'button';
         btn.addEventListener('click', () => selectTeamUser(u.id));
@@ -951,8 +972,13 @@
       el('close-impersonate-btn').addEventListener('click', closeImp);
       el('impersonate-backdrop').addEventListener('click', closeImp);
 
-      // Team User Creation
+      // Team User Creation & Search Filter
       renderPermCheckboxes(el('team-new-perms-grid'), 'new-perm', ['tickets', 'revenue', 'onboarding']);
+      el('team-search').addEventListener('input', () => {
+        if (viewState.teamData) {
+          renderTeamList(viewState.teamData.root_owner, viewState.teamData.users || []);
+        }
+      });
       el('toggle-create-user-btn').addEventListener('click', () => {
         el('create-team-user-card').classList.toggle('hidden');
       });

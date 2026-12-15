@@ -194,13 +194,16 @@ def create_admin_token(
     *,
     role: str = "PLATFORM_OWNER",
     user_id: Optional[int] = None,
+    jti: Optional[str] = None,
 ) -> str:
     now = datetime.now(timezone.utc)
     clean_role = role if role in _ALLOWED_ADMIN_ROLES else "STAFF"
+    token_jti = jti or secrets.token_hex(16)
     payload = {
         "sub": owner_email,
         "role": clean_role,
         "uid": user_id,
+        "jti": token_jti,
         "aud": _TOKEN_AUDIENCE,
         "iat": now,
         "exp": now + timedelta(minutes=max(5, int(cfg.admin_session_minutes or 30))),
@@ -223,6 +226,7 @@ def decode_admin_token(token: str, cfg: AdminSettings) -> Dict[str, object]:
             "email": str(decoded["sub"]),
             "role": role,
             "user_id": decoded.get("uid"),
+            "jti": str(decoded.get("jti") or ""),
         }
     except (PyJWTError, InvalidTokenError):
         raise HTTPException(status_code=401, detail="Owner session expired or invalid.")

@@ -20,7 +20,18 @@
     },
   ];
 
-  const ALL_TABS = ['tickets', 'shops', 'revenue', 'onboarding', 'products', 'team', 'audit'];
+  const ALL_TABS = [
+    'tickets',
+    'shops',
+    'revenue',
+    'onboarding',
+    'products',
+    'team',
+    'webhooks',
+    'broadcasts',
+    'lifecycle',
+    'audit',
+  ];
 
   const state = {
     actor: null,
@@ -1069,6 +1080,20 @@
     refreshAll,
   });
 
+  const portalOps = window.NockBillPortalOps.createPortalOps({
+    el,
+    apiRequest,
+    clearChildren,
+    makeEl,
+    badgeClass,
+    formatDate,
+    buildKpiTile,
+    buildMetaBox,
+    syncPillGroup,
+    hasPermission,
+    refreshAll,
+  });
+
   /* ==================== GLOBAL REFRESH & EVENT WIRING ==================== */
   async function refreshAll() {
     await Promise.all([
@@ -1080,6 +1105,10 @@
       portalViews.loadRevenue(),
       portalViews.loadOnboarding(),
       portalViews.loadTeam(),
+      portalOps.loadTeamSessions(),
+      portalOps.loadWebhooks(),
+      portalOps.loadBroadcasts(),
+      portalOps.loadLifecycle(),
     ]);
   }
 
@@ -1258,6 +1287,7 @@
     el('close-rules-drawer-btn').addEventListener('click', () => setDrawerOpen(false));
     el('rules-drawer-backdrop').addEventListener('click', () => setDrawerOpen(false));
     portalViews.wireExtendedEvents();
+    portalOps.wireOpsEvents();
     document.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') {
         setDrawerOpen(false);

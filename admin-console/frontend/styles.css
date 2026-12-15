@@ -889,6 +889,18 @@ body {
   gap: 10px;
 }
 
+.bento-kpi-three {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+@media (min-width: 640px) {
+  .bento-kpi-three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .bento-kpi-sla {
   grid-column: 1 / -1;
   border-radius: 12px;
