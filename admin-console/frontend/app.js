@@ -1085,6 +1085,38 @@
     container.appendChild(payloadSec);
   }
 
+  /* ==================== IN-APP CONFIRMATION MODAL ==================== */
+  let pendingConfirmResolver = null;
+
+  function closeConfirmModal(accepted) {
+    el('confirm-modal-backdrop').classList.add('hidden');
+    if (typeof pendingConfirmResolver === 'function') {
+      const resolve = pendingConfirmResolver;
+      pendingConfirmResolver = null;
+      resolve(Boolean(accepted));
+    }
+  }
+
+  function openConfirmModal(options) {
+    const opts = options || {};
+    const isDanger = opts.danger !== false;
+    el('confirm-modal-eyebrow').textContent = opts.eyebrow || (isDanger ? 'CONFIRM DESTRUCTIVE ACTION' : 'CONFIRM ACTION');
+    el('confirm-modal-eyebrow').className = `mono-eyebrow ${isDanger ? 'text-danger' : 'text-emerald'}`;
+    el('confirm-modal-title').textContent = opts.title || 'Are you sure?';
+    el('confirm-modal-message').textContent = opts.message || '';
+    const iconBox = el('confirm-modal-icon');
+    iconBox.classList.toggle('confirm-info', !isDanger);
+    const okBtn = el('confirm-modal-ok-btn');
+    okBtn.textContent = opts.confirmLabel || 'Confirm';
+    okBtn.className = isDanger ? 'btn-danger-solid-sm' : 'btn-solid-emerald-sm';
+    el('confirm-modal-cancel-btn').textContent = opts.cancelLabel || 'Cancel';
+    el('confirm-modal-backdrop').classList.remove('hidden');
+    okBtn.focus();
+    return new Promise((resolve) => {
+      pendingConfirmResolver = resolve;
+    });
+  }
+
   const portalViews = window.NockBillPortalViews.createPortalViews({
     el,
     apiRequest,
@@ -1102,6 +1134,7 @@
     syncPillGroup,
     switchTab,
     hasPermission,
+    openConfirmModal,
     getCurrentActor: () => state.actor,
     refreshAll,
   });
@@ -1118,6 +1151,7 @@
     syncPillGroup,
     switchTab,
     hasPermission,
+    openConfirmModal,
     refreshAll,
   });
 
@@ -1204,6 +1238,18 @@
       void loadTickets();
     });
 
+    // In-App Confirmation Modal actions (Cancel / Confirm / Backdrop / Escape)
+    el('confirm-modal-cancel-btn').addEventListener('click', () => closeConfirmModal(false));
+    el('confirm-modal-ok-btn').addEventListener('click', () => closeConfirmModal(true));
+    el('confirm-modal-backdrop').addEventListener('click', (ev) => {
+      if (ev.target === el('confirm-modal-backdrop')) closeConfirmModal(false);
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && !el('confirm-modal-backdrop').classList.contains('hidden')) {
+        closeConfirmModal(false);
+      }
+    });
+
     // Collapsible Left Sidebar (Desktop icons-only collapse + Mobile slide-over drawer)
     el('sidebar-collapse-btn').addEventListener('click', () => {
       el('admin-sidebar').classList.toggle('sidebar-collapsed');
@@ -1231,7 +1277,184 @@
       });
     });
 
-    // Shops Filters & Quick Actions
+    // Shops Filters & Quick Actions + Assisted Manual Shop Onboarding
+    const ONBOARD_PLAN_PRESETS = {
+      ANNUAL: { days: 365, base: 5999, status: 'ACTIVE' },
+      SEMI_ANNUAL: { days: 180, base: 3499, status: 'ACTIVE' },
+      MONTHLY: { days: 30, base: 699, status: 'ACTIVE' },
+      TRIAL: { days: 30, base: 0, status: 'TRIAL' },
+      CUSTOM: { days: 365, base: 4999, status: 'ACTIVE' },
+    };
+
+    function updateOnboardTotalPreview() {
+      const baseRaw = Number.parseFloat(el('ob-base-amount').value || '0');
+      const base = Number.isNaN(baseRaw) || baseRaw < 0 ? 0 : baseRaw;
+      const gstOn = el('ob-gst-check').checked && base > 0;
+      const gst = gstOn ? Math.round(base * 18) / 100 : 0;
+      const total = Math.round((base + gst) * 100) / 100;
+      el('ob-total-preview').textContent = gstOn
+        ? `TOTAL COLLECTED: ${formatInr(total)} (incl. ${formatInr(gst)} GST)`
+        : `TOTAL COLLECTED: ${formatInr(total)} (No GST)`;
+    }
+
+    function renderOnboardedCredentialsCard(res) {
+      const card = el('onboard-credentials-card');
+      clearChildren(card);
+
+      const top = makeEl('div', 'space-between wrap-gap');
+      const left = makeEl('div');
+      const badges = makeEl('div', 'inline-badges');
+      badges.appendChild(makeEl('span', 'badge badge-emerald', 'SHOP ONBOARDED & ACTIVE'));
+      badges.appendChild(makeEl('span', 'mono-label text-cyan', `#SHP-${res.shop_id}`));
+      left.appendChild(badges);
+      left.appendChild(makeEl('h2', 'inspector-title mt-1', `${res.shop_name} — Share Owner Login Credentials`));
+      left.appendChild(
+        makeEl(
+          'p',
+          'text-muted text-sm mt-1',
+          'Save or share this temporary password now. For security, passwords are stored bcrypt-hashed and cannot be viewed again.'
+        )
+      );
+      top.appendChild(left);
+
+      const dismissBtn = makeEl('button', 'btn-outline-xs', 'Dismiss');
+      dismissBtn.type = 'button';
+      dismissBtn.addEventListener('click', () => card.classList.add('hidden'));
+      top.appendChild(dismissBtn);
+      card.appendChild(top);
+
+      const grid = makeEl('div', 'meta-grid-4 mt-3');
+      grid.appendChild(buildMetaBox('PORTAL LOGIN URL', res.login_url || 'https://nockbill.com/login', 'text-emerald'));
+      grid.appendChild(buildMetaBox('OWNER LOGIN EMAIL', res.login_email, 'text-cyan'));
+      grid.appendChild(buildMetaBox('OWNER MOBILE / USERNAME', `+91 ${res.login_phone} • ${res.username}`, ''));
+      grid.appendChild(buildMetaBox('TEMPORARY PASSWORD', res.temporary_password, 'text-danger'));
+      grid.appendChild(buildMetaBox('SUBSCRIPTION PLAN', `${res.plan_name} (${res.subscription_status})`, 'text-emerald'));
+      grid.appendChild(buildMetaBox('VALID UNTIL', formatShortDate(res.subscription_expires_at), 'text-cyan'));
+      grid.appendChild(buildMetaBox('PAYMENT COLLECTED', `${formatInr(res.total_amount)} via ${res.payment_mode}`, 'text-emerald'));
+      grid.appendChild(buildMetaBox('RECEIPT / UTR REF', res.payment_ref || '-', ''));
+      card.appendChild(grid);
+
+      const actions = makeEl('div', 'action-row mt-3');
+      const copyBtn = makeEl('button', 'btn-solid-emerald-sm', 'Copy Credentials Message');
+      copyBtn.type = 'button';
+      copyBtn.addEventListener('click', async () => {
+        if (navigator.clipboard && res.share_message) {
+          try {
+            await navigator.clipboard.writeText(res.share_message);
+            copyBtn.textContent = 'Copied to Clipboard!';
+            window.setTimeout(() => {
+              copyBtn.textContent = 'Copy Credentials Message';
+            }, 2500);
+          } catch {
+            copyBtn.textContent = 'Copy blocked by browser';
+          }
+        }
+      });
+      actions.appendChild(copyBtn);
+
+      if (isSafeHref(res.whatsapp_share_url)) {
+        const waLink = makeEl('a', 'btn-emerald-sm', 'Share Credentials on WhatsApp');
+        waLink.href = res.whatsapp_share_url;
+        waLink.target = '_blank';
+        waLink.rel = 'noopener noreferrer';
+        actions.appendChild(waLink);
+      }
+      if (isSafeHref(res.mailto_share_url)) {
+        const mailLink = makeEl('a', 'btn-outline-sm', 'Send via Email');
+        mailLink.href = res.mailto_share_url;
+        actions.appendChild(mailLink);
+      }
+      card.appendChild(actions);
+      card.classList.remove('hidden');
+      card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    el('open-onboard-shop-btn').addEventListener('click', () => {
+      el('onboard-shop-card').classList.toggle('hidden');
+      updateOnboardTotalPreview();
+    });
+    el('close-onboard-shop-btn').addEventListener('click', () => {
+      el('onboard-shop-card').classList.add('hidden');
+    });
+    el('ob-gen-pw-btn').addEventListener('click', () => {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#';
+      const arr = new Uint32Array(9);
+      window.crypto.getRandomValues(arr);
+      let out = 'Nb@';
+      for (let i = 0; i < arr.length; i += 1) {
+        out += chars[arr[i] % chars.length];
+      }
+      el('ob-password').value = out;
+    });
+    el('ob-plan-key').addEventListener('change', () => {
+      const preset = ONBOARD_PLAN_PRESETS[el('ob-plan-key').value] || ONBOARD_PLAN_PRESETS.ANNUAL;
+      el('ob-duration-days').value = String(preset.days);
+      el('ob-base-amount').value = String(preset.base);
+      el('ob-sub-status').value = preset.status;
+      updateOnboardTotalPreview();
+    });
+    el('ob-base-amount').addEventListener('input', updateOnboardTotalPreview);
+    el('ob-gst-check').addEventListener('change', updateOnboardTotalPreview);
+    sanitizeDigitsInput(el('ob-totp'));
+
+    el('onboard-shop-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const fb = el('ob-feedback');
+      const btn = el('ob-submit-btn');
+      btn.disabled = true;
+      fb.textContent = 'Verifying MFA & provisioning shop account...';
+      try {
+        const durVal = Number.parseInt(el('ob-duration-days').value || '365', 10);
+        const baseVal = Number.parseFloat(el('ob-base-amount').value || '0');
+        const res = await apiRequest('/shops/onboard', {
+          method: 'POST',
+          body: JSON.stringify({
+            shop_name: el('ob-shop-name').value.trim(),
+            proprietor_name: el('ob-owner-name').value.trim(),
+            phone: el('ob-phone').value.trim(),
+            email: el('ob-email').value.trim(),
+            address_line1: el('ob-address').value.trim() || null,
+            city: el('ob-city').value.trim() || null,
+            state: el('ob-state').value.trim() || null,
+            pincode: el('ob-pincode').value.trim() || null,
+            gstin: el('ob-gstin').value.trim() || null,
+            fertilizer_license_no: el('ob-fert-lic').value.trim() || null,
+            pesticide_license_no: el('ob-pest-lic').value.trim() || null,
+            seed_license_no: el('ob-seed-lic').value.trim() || null,
+            upi_id: el('ob-upi').value.trim() || null,
+            invoice_prefix: el('ob-prefix').value.trim() || 'INV',
+            owner_username: el('ob-username').value.trim() || null,
+            owner_password: el('ob-password').value.trim() || null,
+            plan_key: el('ob-plan-key').value,
+            subscription_status: el('ob-sub-status').value,
+            duration_days: Number.isNaN(durVal) ? 365 : durVal,
+            base_amount: Number.isNaN(baseVal) ? 0 : baseVal,
+            gst_applicable: Boolean(el('ob-gst-check').checked),
+            payment_mode: el('ob-pay-mode').value,
+            payment_ref: el('ob-pay-ref').value.trim() || null,
+            reason: el('ob-reason').value.trim(),
+            totp_code: el('ob-totp').value.trim() || null,
+          }),
+        });
+        el('onboard-shop-form').reset();
+        el('ob-prefix').value = 'INV';
+        el('ob-duration-days').value = '365';
+        el('ob-base-amount').value = '5999';
+        el('ob-gst-check').checked = true;
+        el('ob-reason').value = 'Assisted field onboarding with verified offline payment';
+        updateOnboardTotalPreview();
+        el('onboard-shop-card').classList.add('hidden');
+        fb.textContent = '';
+        renderOnboardedCredentialsCard(res);
+        state.selectedShopId = res.shop_id;
+        await refreshAll();
+      } catch (err) {
+        fb.textContent = err.message || 'Shop onboarding failed.';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     el('shop-search').addEventListener('input', () => void loadShops());
     el('shop-plan-pills').querySelectorAll('.filter-pill').forEach((pill) => {
       pill.addEventListener('click', () => {

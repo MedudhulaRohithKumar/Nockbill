@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import io
 import json
+import re
+import secrets
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import quote
 
@@ -32,6 +34,7 @@ from app.models.models import (
     SubscriptionPaymentRecord,
     SupportTicket,
     User,
+    UserRole,
 )
 from admin_security import (
     build_otpauth_uri,
@@ -40,6 +43,7 @@ from admin_security import (
     generate_totp_secret,
     hash_owner_password,
     record_platform_audit,
+    verify_actor_mfa,
 )
 
 ALL_ADMIN_PERMISSIONS: List[str] = [
@@ -59,7 +63,51 @@ _ADMIN_API_PREFIX = "/admin-api"
 _ALLOWED_TEAM_ROLES = {"ADMIN", "STAFF"}
 _ALLOWED_FOLLOWUP_STATUSES = {"NEW", "CONTACTED", "CALLBACK_SCHEDULED", "CONVERTED", "LOST"}
 _ALLOWED_PROMO_TYPES = {"PERCENT", "FLAT"}
-_ALLOWED_GATEWAYS = {"RAZORPAY", "CASHFREE", "UPI", "GATEWAY", "MANUAL"}
+_ALLOWED_GATEWAYS = {"RAZORPAY", "CASHFREE", "UPI", "GATEWAY", "MANUAL", "CASH", "BANK_TRANSFER", "CHEQUE"}
+_ONBOARD_PLAN_DEFAULTS: Dict[str, Dict[str, Any]] = {
+    "ANNUAL": {"plan_id": "plan_annual_pro_1y", "plan_name": "Annual Growth License (12 Months)", "days": 365, "base": Decimal("5999.00"), "status": "ACTIVE"},
+    "SEMI_ANNUAL": {"plan_id": "plan_semi_annual_6m", "plan_name": "6-Month Crop Season Plan", "days": 180, "base": Decimal("3499.00"), "status": "ACTIVE"},
+    "MONTHLY": {"plan_id": "plan_starter_monthly", "plan_name": "Monthly Flex (1 Month)", "days": 30, "base": Decimal("699.00"), "status": "ACTIVE"},
+    "TRIAL": {"plan_id": "plan_trial_1m", "plan_name": "1-Month Free Trial (30 Days)", "days": 30, "base": Decimal("0.00"), "status": "TRIAL"},
+    "CUSTOM": {"plan_id": "plan_custom_manual", "plan_name": "Custom Assisted Plan", "days": 365, "base": Decimal("5999.00"), "status": "ACTIVE"},
+}
+_TEMP_PW_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#!"
+
+
+class AdminShopOnboardRequest(BaseModel):
+    # Complete Shop Profile
+    shop_name: str = Field(..., min_length=2, max_length=200)
+    proprietor_name: str = Field(..., min_length=2, max_length=200)
+    phone: str = Field(..., min_length=10, max_length=20)
+    email: str = Field(..., min_length=5, max_length=150)
+    address_line1: Optional[str] = Field(default=None, max_length=500)
+    address_line2: Optional[str] = Field(default=None, max_length=500)
+    city: Optional[str] = Field(default=None, max_length=100)
+    state: Optional[str] = Field(default=None, max_length=100)
+    pincode: Optional[str] = Field(default=None, max_length=10)
+    gstin: Optional[str] = Field(default=None, max_length=20)
+    fertilizer_license_no: Optional[str] = Field(default=None, max_length=100)
+    pesticide_license_no: Optional[str] = Field(default=None, max_length=100)
+    seed_license_no: Optional[str] = Field(default=None, max_length=100)
+    upi_id: Optional[str] = Field(default=None, max_length=100)
+    bank_name: Optional[str] = Field(default=None, max_length=200)
+    bank_account_no: Optional[str] = Field(default=None, max_length=50)
+    bank_ifsc: Optional[str] = Field(default=None, max_length=20)
+    invoice_prefix: Optional[str] = Field(default="INV", max_length=10)
+    # Owner Account Credentials
+    owner_username: Optional[str] = Field(default=None, max_length=50)
+    owner_password: Optional[str] = Field(default=None, max_length=128)
+    # Manual Subscription & Offline Payment Collection
+    plan_key: str = Field(default="ANNUAL", max_length=30)
+    subscription_status: Optional[str] = Field(default=None, max_length=20)
+    duration_days: Optional[int] = Field(default=None, ge=1, le=1825)
+    base_amount: Optional[Decimal] = Field(default=None, ge=Decimal("0"))
+    gst_applicable: bool = True
+    payment_mode: str = Field(default="UPI", max_length=30)
+    payment_ref: Optional[str] = Field(default=None, max_length=120)
+    payment_notes: Optional[str] = Field(default=None, max_length=300)
+    reason: str = Field(default="Assisted shop onboarding with offline payment", min_length=4, max_length=300)
+    totp_code: Optional[str] = Field(default=None, max_length=12)
 _ROLE_OWNER = "PLATFORM_OWNER"
 _ERR_TEAM_USER_NOT_FOUND = "Admin team user not found."
 _ERR_OWNER_ONLY_ADMIN = "Only the root Platform Owner can create or manage ADMIN accounts."
@@ -1271,3 +1319,224 @@ def register_admin_extension_routes(
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="nockbill_onboarding_health.csv"'},
         )
+
+    # ==================== 4. ASSISTED / MANUAL SHOP ONBOARDING & CREDENTIAL HANDOVER ====================
+    @app.post(f"{_ADMIN_API_PREFIX}/shops/onboard")
+    def onboard_shop_manually(
+        payload: AdminShopOnboardRequest,
+        request: Request,
+        db: Session = Depends(get_admin_db),
+        actor: Dict[str, Any] = Depends(require_permission("shops")),
+    ):
+        root_totp_enabled = bool((getattr(active_cfg, "admin_totp_secret", "") or "").strip())
+        if not verify_actor_mfa(
+            actor,
+            payload.totp_code,
+            db,
+            active_cfg,
+            require_mfa_enabled=root_totp_enabled,
+            allowed_roles=("PLATFORM_OWNER", "ADMIN", "STAFF"),
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Step-up TOTP verification failed for assisted shop onboarding.",
+            )
+
+        clean_phone = _clean_phone_10(payload.phone)
+        if not clean_phone:
+            raise HTTPException(status_code=400, detail="Enter a valid 10-digit shop owner mobile number.")
+
+        clean_email = payload.email.strip().lower()
+        if "@" not in clean_email or "." not in clean_email.split("@")[-1]:
+            raise HTTPException(status_code=400, detail="Enter a valid shop owner email address.")
+
+        clean_shop_name = payload.shop_name.strip()
+        clean_owner_name = payload.proprietor_name.strip()
+
+        raw_username = (payload.owner_username or "").strip().lower()
+        if not raw_username:
+            slug = re.sub(r"[^a-z0-9]+", "", clean_shop_name.lower())[:14] or "shop"
+            raw_username = f"{slug}{clean_phone[-4:]}"
+        clean_username = re.sub(r"[^a-z0-9._-]+", "", raw_username)[:50]
+        if len(clean_username) < 3:
+            raise HTTPException(status_code=400, detail="Owner username must be at least 3 alphanumeric characters.")
+
+        if db.query(User).filter(func.lower(User.email) == clean_email).first():
+            raise HTTPException(status_code=409, detail="A NockBill account with this email already exists.")
+        if db.query(User).filter(func.lower(User.username) == clean_username).first():
+            raise HTTPException(status_code=409, detail=f"Username '{clean_username}' is already taken. Enter another username.")
+        existing_phone_users = db.query(User.id, User.phone).filter(User.phone.isnot(None)).all()
+        if any(_clean_phone_10(p) == clean_phone for _, p in existing_phone_users):
+            raise HTTPException(status_code=409, detail=f"Mobile number +91 {clean_phone} is already registered to another shop.")
+
+        raw_pw = (payload.owner_password or "").strip()
+        if raw_pw and len(raw_pw) < 8:
+            raise HTTPException(status_code=400, detail="Owner password must be at least 8 characters (or leave blank to auto-generate).")
+        temp_password = raw_pw or (
+            "Nb@" + "".join(secrets.choice(_TEMP_PW_ALPHABET) for _ in range(9))
+        )
+
+        plan_key = (payload.plan_key or "ANNUAL").strip().upper()
+        plan_meta = _ONBOARD_PLAN_DEFAULTS.get(plan_key) or _ONBOARD_PLAN_DEFAULTS["CUSTOM"]
+        duration_days = int(payload.duration_days or plan_meta["days"])
+        base_amt = (
+            Decimal(str(payload.base_amount))
+            if payload.base_amount is not None
+            else Decimal(str(plan_meta["base"]))
+        ).quantize(Decimal("0.01"))
+        gst_amt = (
+            (base_amt * Decimal("0.18")).quantize(Decimal("0.01"))
+            if (payload.gst_applicable and base_amt > Decimal("0"))
+            else Decimal("0.00")
+        )
+        total_amt = (base_amt + gst_amt).quantize(Decimal("0.01"))
+
+        sub_status = (payload.subscription_status or plan_meta["status"]).strip().upper()
+        if sub_status not in ("ACTIVE", "TRIAL", "PENDING"):
+            raise HTTPException(status_code=400, detail="Initial subscription status must be ACTIVE, TRIAL, or PENDING.")
+
+        pay_mode = (payload.payment_mode or "UPI").strip().upper()
+        if pay_mode not in _ALLOWED_GATEWAYS:
+            pay_mode = "MANUAL"
+
+        now = datetime.now(timezone.utc)
+        expires_at = now + timedelta(days=duration_days)
+        pay_ref = (
+            (payload.payment_ref or "").strip()[:120]
+            or f"OFFLINE-{now.strftime('%Y%m%d')}-{secrets.token_hex(3).upper()}"
+        )
+
+        addr1 = (payload.address_line1 or "").strip() or None
+        addr2 = (payload.address_line2 or "").strip() or None
+        city_val = (payload.city or "").strip() or None
+        state_val = (payload.state or "").strip() or None
+        pin_val = (payload.pincode or "").strip() or None
+        full_addr = ", ".join(p for p in (addr1, addr2, city_val, state_val, pin_val) if p) or None
+        clean_gstin = (payload.gstin or "").strip().upper()[:20] or None
+        clean_prefix = re.sub(r"[^A-Za-z0-9-]+", "", (payload.invoice_prefix or "INV").strip().upper())[:10] or "INV"
+
+        shop = ShopSettings(
+            shop_name=clean_shop_name,
+            proprietor_name=clean_owner_name,
+            address=full_addr,
+            address_line1=addr1,
+            address_line2=addr2,
+            city=city_val,
+            state=state_val,
+            pincode=pin_val,
+            phone=clean_phone,
+            email=clean_email,
+            gstin=clean_gstin,
+            fertilizer_license_no=(payload.fertilizer_license_no or "").strip()[:100] or None,
+            pesticide_license_no=(payload.pesticide_license_no or "").strip()[:100] or None,
+            seed_license_no=(payload.seed_license_no or "").strip()[:100] or None,
+            upi_id=(payload.upi_id or "").strip()[:100] or None,
+            bank_name=(payload.bank_name or "").strip()[:200] or None,
+            bank_account_no=(payload.bank_account_no or "").strip()[:50] or None,
+            bank_ifsc=(payload.bank_ifsc or "").strip().upper()[:20] or None,
+            invoice_prefix=clean_prefix,
+            subscription_status=sub_status,
+            trial_used=(plan_key == "TRIAL" or sub_status == "TRIAL"),
+            subscription_expires_at=expires_at,
+        )
+        db.add(shop)
+        db.flush()
+
+        owner_user = User(
+            name=clean_owner_name[:100],
+            username=clean_username,
+            password_hash=hash_owner_password(temp_password),
+            role=UserRole.OWNER,
+            email=clean_email,
+            phone=clean_phone,
+            email_verified=True,
+            token_version=1,
+            shop_id=shop.id,
+            subscription_status=sub_status,
+            is_active=True,
+        )
+        db.add(owner_user)
+        db.flush()
+
+        payment_record_id: Optional[int] = None
+        if total_amt > Decimal("0"):
+            pay_rec = SubscriptionPaymentRecord(
+                shop_id=shop.id,
+                plan_name=plan_meta["plan_name"],
+                base_amount=base_amt,
+                gst_amount=gst_amt,
+                total_amount=total_amt,
+                gateway=pay_mode,
+                payment_ref=pay_ref,
+                status="CAPTURED",
+            )
+            db.add(pay_rec)
+            db.flush()
+            payment_record_id = pay_rec.id
+
+        record_platform_audit(
+            db,
+            admin_identity=actor["email"],
+            action="SHOP_MANUAL_ONBOARDED",
+            target_type="ShopSettings",
+            target_id=str(shop.id),
+            shop_id=shop.id,
+            ip_address=extract_client_ip(request, active_cfg),
+            reason=payload.reason.strip(),
+            details=(
+                f"shop={clean_shop_name}, owner={clean_email}, plan={plan_key}, "
+                f"status={sub_status}, days={duration_days}, total=Rs.{total_amt:.2f}, "
+                f"mode={pay_mode}, ref={pay_ref}"
+            ),
+        )
+        db.commit()
+
+        login_url = "https://nockbill.com/login"
+        expiry_label = expires_at.strftime("%d %b %Y")
+        share_lines = [
+            f"Namaskaram {clean_owner_name}!",
+            f"Welcome to *NockBill Solutions* — your store *{clean_shop_name}* is now active and ready for billing.",
+            "",
+            f"Portal Link: {login_url}",
+            f"Login Email: {clean_email}",
+            f"Login Mobile: +91 {clean_phone}",
+            f"Username: {clean_username}",
+            f"Temporary Password: {temp_password}",
+            "",
+            f"Plan: {plan_meta['plan_name']} ({sub_status})",
+            f"Valid Until: {expiry_label}",
+            f"Payment Received: Rs.{total_amt:,.2f} via {pay_mode} (Ref: {pay_ref})",
+            "",
+            "Please sign in and update your password anytime from Store Settings.",
+        ]
+        share_message = "\n".join(share_lines)
+        wa_share_url = f"https://wa.me/91{clean_phone}?text={quote(share_message)}"
+        mailto_subject = quote(f"Welcome to NockBill Solutions — Login Credentials for {clean_shop_name}")
+        mailto_share_url = f"mailto:{clean_email}?subject={mailto_subject}&body={quote(share_message)}"
+
+        return {
+            "success": True,
+            "shop_id": shop.id,
+            "shop_name": shop.shop_name,
+            "user_id": owner_user.id,
+            "proprietor_name": clean_owner_name,
+            "username": clean_username,
+            "login_email": clean_email,
+            "login_phone": clean_phone,
+            "temporary_password": temp_password,
+            "login_url": login_url,
+            "plan_key": plan_key,
+            "plan_name": plan_meta["plan_name"],
+            "subscription_status": sub_status,
+            "duration_days": duration_days,
+            "subscription_expires_at": _to_iso(expires_at),
+            "base_amount": float(base_amt),
+            "gst_amount": float(gst_amt),
+            "total_amount": float(total_amt),
+            "payment_mode": pay_mode,
+            "payment_ref": pay_ref,
+            "payment_record_id": payment_record_id,
+            "share_message": share_message,
+            "whatsapp_share_url": wa_share_url,
+            "mailto_share_url": mailto_share_url,
+        }

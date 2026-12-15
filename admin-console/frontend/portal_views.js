@@ -40,6 +40,7 @@
       buildMetaCell,
       syncPillGroup,
       hasPermission,
+      openConfirmModal,
       getCurrentActor,
       refreshAll,
     } = ctx;
@@ -716,7 +717,14 @@
       const delBtn = makeEl('button', 'btn-danger-outline-sm', 'Delete User');
       delBtn.type = 'button';
       delBtn.addEventListener('click', async () => {
-        if (!window.confirm(`Permanently delete ${u.full_name} (${u.email})?`)) return;
+        const confirmed = await openConfirmModal({
+          eyebrow: 'PERMANENT OPERATOR REMOVAL',
+          title: `Delete ${u.full_name}?`,
+          message: `Permanently delete ${u.full_name} (${u.email}) from NockBill Owner Portal? All active sessions for this user will immediately lose access.`,
+          confirmLabel: 'Delete User',
+          danger: true,
+        });
+        if (!confirmed) return;
         await apiRequest(`/team/users/${u.id}`, { method: 'DELETE' });
         viewState.selectedTeamUserId = null;
         clearChildren(container);

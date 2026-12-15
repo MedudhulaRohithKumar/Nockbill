@@ -7080,6 +7080,89 @@ class TestSecurityAndScalabilitySuite(unittest.TestCase):
             db.commit()
             invalidate_platform_whatsapp_cache()
 
+            # 6f. Assisted / Manual Shop Onboarding from Admin Portal + Offline Payment + Live Owner Login
+            from app.models.models import SubscriptionPaymentRecord
+            from app.utils.auth import verify_password
+
+            r_ob_bad_mfa = admin_client.post(
+                "/admin-api/shops/onboard",
+                json={
+                    "shop_name": "Sri Laxmi Agro Agencies",
+                    "proprietor_name": "Ramesh Reddy",
+                    "phone": "9848001122",
+                    "email": "ramesh@srilaxmiagro.com",
+                    "plan_key": "ANNUAL",
+                    "totp_code": "000000",
+                },
+            )
+            self.assertEqual(r_ob_bad_mfa.status_code, 403)
+
+            r_ob_ok = admin_client.post(
+                "/admin-api/shops/onboard",
+                json={
+                    "shop_name": "Sri Laxmi Agro Agencies",
+                    "proprietor_name": "Ramesh Reddy",
+                    "phone": "9848001122",
+                    "email": "ramesh@srilaxmiagro.com",
+                    "address_line1": "Main Market Road",
+                    "city": "Karimnagar",
+                    "state": "Telangana",
+                    "pincode": "505001",
+                    "gstin": "36AABCU9603R1ZM",
+                    "fertilizer_license_no": "FERT-TS-2026-99",
+                    "pesticide_license_no": "PEST-TS-2026-99",
+                    "seed_license_no": "SEED-TS-2026-99",
+                    "upi_id": "srilaxmi@okicici",
+                    "plan_key": "ANNUAL",
+                    "base_amount": "5999.00",
+                    "gst_applicable": True,
+                    "payment_mode": "UPI",
+                    "payment_ref": "UTR434900011122",
+                    "reason": "Collected Annual payment in person via UPI",
+                    "totp_code": generate_totp_code(owner_totp),
+                },
+            )
+            self.assertEqual(r_ob_ok.status_code, 200, r_ob_ok.text)
+            ob_data = r_ob_ok.json()
+            self.assertTrue(ob_data["success"])
+            self.assertEqual(ob_data["subscription_status"], "ACTIVE")
+            self.assertAlmostEqual(ob_data["gst_amount"], 1079.82, places=2)
+            self.assertAlmostEqual(ob_data["total_amount"], 7078.82, places=2)
+            self.assertTrue(ob_data["temporary_password"].startswith("Nb@"))
+            self.assertIn("https://wa.me/919848001122?text=", ob_data["whatsapp_share_url"])
+            self.assertIn("mailto:ramesh@srilaxmiagro.com?", ob_data["mailto_share_url"])
+            self.assertIsNotNone(ob_data["payment_record_id"])
+
+            # Duplicate email rejected cleanly with 409
+            r_ob_dup = admin_client.post(
+                "/admin-api/shops/onboard",
+                json={
+                    "shop_name": "Duplicate Shop",
+                    "proprietor_name": "Dup Owner",
+                    "phone": "9848009999",
+                    "email": "ramesh@srilaxmiagro.com",
+                    "plan_key": "MONTHLY",
+                    "totp_code": generate_totp_code(owner_totp),
+                },
+            )
+            self.assertEqual(r_ob_dup.status_code, 409)
+
+            # Verify DB payment record & main user-app bcrypt password compatibility
+            db.expire_all()
+            ob_pay = db.query(SubscriptionPaymentRecord).filter(
+                SubscriptionPaymentRecord.id == ob_data["payment_record_id"]
+            ).first()
+            self.assertIsNotNone(ob_pay)
+            assert ob_pay is not None
+            self.assertEqual(ob_pay.payment_ref, "UTR434900011122")
+            self.assertEqual(ob_pay.gateway, "UPI")
+
+            ob_user = db.query(User).filter(User.id == ob_data["user_id"]).first()
+            self.assertIsNotNone(ob_user)
+            assert ob_user is not None
+            self.assertTrue(verify_password(ob_data["temporary_password"], ob_user.password_hash))
+            self.assertEqual(ob_user.shop_id, ob_data["shop_id"])
+
             # 7. H-3 & API Gateway rate-limiting / secrets hardening in both CloudFormation templates
             with open(
                 os.path.abspath(os.path.join(os.path.dirname(__file__), "../../infrastructure/cloudformation_serverless.yaml")),

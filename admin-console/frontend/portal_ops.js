@@ -13,6 +13,7 @@
       buildMetaBox,
       syncPillGroup,
       hasPermission,
+      openConfirmModal,
       refreshAll,
     } = ctx;
 
@@ -660,7 +661,14 @@
       el('lifecycle-archive-btn').addEventListener('click', async () => {
         const sid = el('lifecycle-shop-select').value;
         if (!sid) return;
-        if (!window.confirm(`Soft-archive Shop #${sid}? Its users will be suspended until restored.`)) return;
+        const confirmed = await openConfirmModal({
+          eyebrow: 'SOFT-ARCHIVE TENANT ACCOUNT',
+          title: `Soft-Archive Shop #${sid}?`,
+          message: `Users belonging to Shop #${sid} will be suspended immediately until you restore the account. Billing records and GST archives remain intact.`,
+          confirmLabel: 'Soft-Archive Shop',
+          danger: true,
+        });
+        if (!confirmed) return;
         await apiRequest(`/lifecycle/shops/${encodeURIComponent(sid)}/archive`, {
           method: 'POST',
           body: JSON.stringify({ reason: 'Owner soft-archived tenant via Bulk Data console' }),

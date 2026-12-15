@@ -547,7 +547,189 @@
 
         <!-- ========== TAB 2: CUSTOMER SHOPS & PLANS ========== -->
         <section id="tab-shops" class="tab-panel hidden">
+          <div class="page-head-row">
+            <div>
+              <h1 class="page-title">Customer Shops &amp; Plans</h1>
+              <p class="text-muted text-sm">Manage tenant shops, apply step-up MFA plan overrides, or onboard new shops manually after offline payment.</p>
+            </div>
+            <button type="button" id="open-onboard-shop-btn" class="btn-solid-emerald-sm">+ Onboard New Shop</button>
+          </div>
+
           <div id="shops-kpi-strip" class="bento-kpi-four" aria-label="Shop Plan Telemetry"></div>
+
+          <!-- Assisted / Manual Shop Onboarding Bento Card -->
+          <div id="onboard-shop-card" class="bento-card pad-card hidden">
+            <div class="space-between wrap-gap">
+              <div>
+                <span class="mono-eyebrow text-emerald">ASSISTED SHOP ONBOARDING &amp; OFFLINE PAYMENT</span>
+                <h2 class="section-title mt-1">Provision New Shop, Owner Login &amp; Manual Subscription</h2>
+              </div>
+              <button type="button" id="close-onboard-shop-btn" class="btn-outline-xs">Close</button>
+            </div>
+
+            <form id="onboard-shop-form" class="form-stack mt-3">
+              <span class="mono-eyebrow text-cyan">1. SHOP &amp; PROPRIETOR INFORMATION</span>
+              <div class="grid-2-gap">
+                <div class="field-group">
+                  <label class="field-label" for="ob-shop-name">SHOP / STORE NAME *</label>
+                  <input id="ob-shop-name" type="text" required minlength="2" maxlength="200" placeholder="e.g., Sri Laxmi Agro Agencies" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ob-owner-name">PROPRIETOR / OWNER NAME *</label>
+                  <input id="ob-owner-name" type="text" required minlength="2" maxlength="200" placeholder="e.g., Ramesh Reddy" class="text-input compact" />
+                </div>
+              </div>
+
+              <div class="grid-2-gap">
+                <div class="field-group">
+                  <label class="field-label" for="ob-phone">OWNER MOBILE (10-DIGIT) *</label>
+                  <input id="ob-phone" type="tel" inputmode="numeric" required minlength="10" maxlength="15" placeholder="e.g., 9876543210" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ob-email">OWNER LOGIN EMAIL *</label>
+                  <input id="ob-email" type="email" required maxlength="150" placeholder="owner@srilaxmiagro.com" class="text-input compact" />
+                </div>
+              </div>
+
+              <div class="grid-3-gap">
+                <div class="field-group">
+                  <label class="field-label" for="ob-address">SHOP ADDRESS</label>
+                  <input id="ob-address" type="text" maxlength="500" placeholder="Main Market Road, Near Bus Stand" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ob-city">CITY / MANDAL</label>
+                  <input id="ob-city" type="text" maxlength="100" placeholder="e.g., Karimnagar" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <span class="field-label">STATE &amp; PINCODE</span>
+                  <div class="grid-2-gap">
+                    <label for="ob-state" class="sr-only">State</label>
+                    <input id="ob-state" type="text" maxlength="100" placeholder="Telangana" class="text-input compact" />
+                    <label for="ob-pincode" class="sr-only">Pincode</label>
+                    <input id="ob-pincode" type="text" inputmode="numeric" maxlength="10" placeholder="505001" class="text-input compact" />
+                  </div>
+                </div>
+              </div>
+
+              <span class="mono-eyebrow text-cyan mt-2">2. STATUTORY LICENSES, GSTIN &amp; BANK / UPI (OPTIONAL)</span>
+              <div class="grid-3-gap">
+                <div class="field-group">
+                  <label class="field-label" for="ob-gstin">GSTIN</label>
+                  <input id="ob-gstin" type="text" maxlength="20" placeholder="36AABCU9603R1ZM" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ob-fert-lic">FERTILIZER LICENSE NO.</label>
+                  <input id="ob-fert-lic" type="text" maxlength="100" placeholder="FERT-TS-2026-001" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ob-pest-lic">PESTICIDE LICENSE NO.</label>
+                  <input id="ob-pest-lic" type="text" maxlength="100" placeholder="PEST-TS-2026-001" class="text-input compact" />
+                </div>
+              </div>
+
+              <div class="grid-3-gap">
+                <div class="field-group">
+                  <label class="field-label" for="ob-seed-lic">SEED LICENSE NO.</label>
+                  <input id="ob-seed-lic" type="text" maxlength="100" placeholder="SEED-TS-2026-001" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ob-upi">SHOP UPI ID</label>
+                  <input id="ob-upi" type="text" maxlength="100" placeholder="srilaxmi@okicici" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ob-prefix">INVOICE PREFIX</label>
+                  <input id="ob-prefix" type="text" maxlength="10" value="INV" placeholder="INV" class="text-input compact" />
+                </div>
+              </div>
+
+              <span class="mono-eyebrow text-cyan mt-2">3. OWNER LOGIN CREDENTIALS</span>
+              <div class="grid-2-gap">
+                <div class="field-group">
+                  <label class="field-label" for="ob-username">LOGIN USERNAME (BLANK = AUTO-GENERATE)</label>
+                  <input id="ob-username" type="text" maxlength="50" placeholder="Auto-generated from shop name + mobile" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ob-password">TEMPORARY PASSWORD (BLANK = AUTO-GENERATE STRONG)</label>
+                  <div class="action-row">
+                    <input id="ob-password" type="text" maxlength="128" placeholder="Leave blank or click Generate" class="text-input compact" />
+                    <button type="button" id="ob-gen-pw-btn" class="btn-outline-xs shrink-0">Generate</button>
+                  </div>
+                </div>
+              </div>
+
+              <span class="mono-eyebrow text-cyan mt-2">4. MANUAL SUBSCRIPTION &amp; OFFLINE PAYMENT COLLECTION</span>
+              <div class="grid-3-gap">
+                <div class="field-group">
+                  <label class="field-label" for="ob-plan-key">SUBSCRIPTION PLAN</label>
+                  <select id="ob-plan-key" class="select-input compact">
+                    <option value="ANNUAL">Annual Growth — ₹5,999 / 365 Days</option>
+                    <option value="SEMI_ANNUAL">6-Month Crop Season — ₹3,499 / 180 Days</option>
+                    <option value="MONTHLY">Monthly Flex — ₹699 / 30 Days</option>
+                    <option value="TRIAL">1-Month Free Trial — ₹0 / 30 Days</option>
+                    <option value="CUSTOM">Custom Plan / Founding Offer</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ob-duration-days">VALIDITY DURATION (DAYS)</label>
+                  <input id="ob-duration-days" type="number" min="1" max="1825" value="365" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ob-sub-status">INITIAL STATUS</label>
+                  <select id="ob-sub-status" class="select-input compact">
+                    <option value="ACTIVE">ACTIVE (Full Access Immediately)</option>
+                    <option value="TRIAL">TRIAL</option>
+                    <option value="PENDING">PENDING</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid-3-gap">
+                <div class="field-group">
+                  <label class="field-label" for="ob-base-amount">BASE AMOUNT COLLECTED (INR, EXCL. GST)</label>
+                  <input id="ob-base-amount" type="number" min="0" step="0.01" value="5999" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ob-pay-mode">PAYMENT COLLECTION MODE</label>
+                  <select id="ob-pay-mode" class="select-input compact">
+                    <option value="UPI">UPI (PhonePe / GPay / Paytm)</option>
+                    <option value="CASH">Cash Collected</option>
+                    <option value="BANK_TRANSFER">Bank Transfer (IMPS / NEFT)</option>
+                    <option value="CHEQUE">Cheque</option>
+                    <option value="MANUAL">Manual / Promo</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ob-pay-ref">UTR / RECEIPT REFERENCE (OPTIONAL)</label>
+                  <input id="ob-pay-ref" type="text" maxlength="120" placeholder="e.g., UTR434912345678" class="text-input compact" />
+                </div>
+              </div>
+
+              <div class="space-between wrap-gap">
+                <label class="checkbox-row" for="ob-gst-check">
+                  <input id="ob-gst-check" type="checkbox" checked />
+                  <span>Add 18% GST and record in Revenue &amp; GSTR-1 Ledger</span>
+                </label>
+                <span id="ob-total-preview" class="mono-code text-emerald">TOTAL COLLECTED: ₹7,078.82 (incl. ₹1,079.82 GST)</span>
+              </div>
+
+              <div class="grid-2-gap">
+                <div class="field-group">
+                  <label class="field-label" for="ob-reason">AUDIT REASON / SALES NOTES</label>
+                  <input id="ob-reason" type="text" required minlength="4" maxlength="300" value="Assisted field onboarding with verified offline payment" class="text-input compact" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ob-totp">FRESH 6-DIGIT MFA CODE (TOTP)</label>
+                  <input id="ob-totp" type="text" inputmode="numeric" maxlength="6" placeholder="000000" class="text-input compact totp-input-sm" />
+                </div>
+              </div>
+
+              <p id="ob-feedback" class="feedback-line"></p>
+              <button type="submit" id="ob-submit-btn" class="btn-emerald-cta compact-cta">Verify MFA, Onboard Shop &amp; Generate Credentials</button>
+            </form>
+          </div>
+
+          <!-- Post-Onboarding Credentials Share Card (Shown Once Upon Creation) -->
+          <div id="onboard-credentials-card" class="bento-card pad-card hidden"></div>
 
           <div class="split-grid-shops">
             <!-- Left 5-col Directory -->
@@ -1733,6 +1915,37 @@
         </div>
       </div>
     </aside>
+
+    <!-- In-App Midnight Emerald Confirmation Modal (Zero Browser window.confirm/alert Popups) -->
+    <div id="confirm-modal-backdrop" class="confirm-modal-backdrop hidden" role="presentation">
+      <div
+        id="confirm-modal"
+        class="confirm-modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-modal-title"
+        aria-describedby="confirm-modal-message"
+      >
+        <div class="confirm-modal-head">
+          <div class="confirm-modal-icon" id="confirm-modal-icon" aria-hidden="true">
+            <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+              <line x1="12" y1="9" x2="12" y2="13" />
+              <line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
+          </div>
+          <div>
+            <span id="confirm-modal-eyebrow" class="mono-eyebrow text-danger">CONFIRM ACTION</span>
+            <h2 id="confirm-modal-title" class="section-title mt-1">Confirm Action</h2>
+          </div>
+        </div>
+        <p id="confirm-modal-message" class="confirm-modal-body"></p>
+        <div class="confirm-modal-actions">
+          <button type="button" id="confirm-modal-cancel-btn" class="btn-outline-sm">Cancel</button>
+          <button type="button" id="confirm-modal-ok-btn" class="btn-danger-solid-sm">Confirm</button>
+        </div>
+      </div>
+    </div>
 
     <script src="/static/portal_views.js" defer></script>
     <script src="/static/portal_ops.js" defer></script>
